@@ -2,6 +2,8 @@
 
 [日本語](README.md) | English
 
+[![X](https://img.shields.io/badge/X-elecxzy-black)](https://x.com/elecxzy)
+
 A Chrome extension (Manifest V3) that lets you read and write Gmail in the browser from a terminal-style screen, like an Emacs mail client, using only the keyboard.
 
 Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), the Emacs mail client. It uses no Wanderlust code and is not affiliated with the Wanderlust developers.

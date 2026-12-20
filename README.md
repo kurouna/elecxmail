@@ -2,6 +2,8 @@
 
 日本語 | [English](README.en.md)
 
+[![X](https://img.shields.io/badge/X-elecxzy-black)](https://x.com/elecxzy)
+
 ブラウザ版 Gmail を、Emacs のメールクライアントのような端末風の画面で、キーボードだけで読み書きできる Chrome 拡張機能です (Manifest V3)。
 
 Emacs のメールクライアント [Wanderlust](https://github.com/wanderlust/wanderlust) の操作感にインスパイアされています。Wanderlust のコードは使っておらず、Wanderlust の開発者とは関係ありません。
