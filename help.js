@@ -1,6 +1,7 @@
 // キーの一覧のウィンドウ (Gmail のタブで別ウィンドウ (Picture-in-Picture) を開けないときに、ここを開く)
 const t = (key) => chrome.i18n.getMessage(key) || key;
-exmHelpDoc(document, t);
+// 開いたらすぐ絞り込みの文字を打てるように
+exmHelpDoc(document, t).focus();
 
 // 端末風の画面と同じテーマにする (auto は OS の設定に合わせる)
 function applyTheme(theme) {
@@ -16,7 +17,7 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => appl
 
 // C-? (Ctrl+Shift+/) で閉じる (Gmail のタブと同じキー)
 addEventListener('keydown', (e) => {
-  if (e.ctrlKey && !e.altKey && !e.metaKey && (e.key === '?' || (e.code === 'Slash' && e.shiftKey))) {
+  if (exmHelpWindowKey(e)) {
     e.preventDefault();
     window.close();
   }

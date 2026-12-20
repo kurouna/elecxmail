@@ -89,8 +89,14 @@
   "help_options": {
     "message": "Open the options"
   },
+  "help_gmailSettings": {
+    "message": "Open the Gmail settings (hides the terminal screen)"
+  },
   "undoHint": {
     "message": "(C-/: undo)"
+  },
+  "desktopNotifyHint": {
+    "message": "(To enable: press C-O to open the Gmail settings, choose \"New mail notifications on\" under \"Desktop notifications\" in General, save, and allow notifications when Chrome asks)"
   },
   "opening": {
     "message": "Opening $NAME$...",
@@ -413,8 +419,11 @@
   "help_unmark": {
     "message": "Unmark this line / unmark by mark / unmark all"
   },
+  "help_snooze": {
+    "message": "Snooze: now / mark (time like 9:00 or 12/24 0900)"
+  },
   "help_target": {
-    "message": "Turn * lines into d / o / mark all lines with *"
+    "message": "Turn * lines into d / o / z / mark all lines with *"
   },
   "cannotMarkHere": {
     "message": "Cannot put d or o marks in $FOLDER$ (it may delete forever)",
@@ -498,5 +507,67 @@
   },
   "helpWindowClosed": {
     "message": "Closed the key list window"
+  },
+  "promptSnooze": {
+    "message": "Snooze until: "
+  },
+  "snoozeFormats": {
+    "message": "9:00 / 0900 = next such time  12/24 9:00 = that date and time  12/24 = that date"
+  },
+  "snoozeBadTime": {
+    "message": "Cannot read $TEXT$ as a date or time (use 9:00 / 0900 / 12/24 9:00)",
+    "placeholders": {
+      "text": {
+        "content": "$1"
+      }
+    }
+  },
+  "snoozing": {
+    "message": "Snoozing..."
+  },
+  "snoozedUntil": {
+    "message": "Snoozed until $WHEN$",
+    "placeholders": {
+      "when": {
+        "content": "$1"
+      }
+    }
+  },
+  "snoozeMark": {
+    "message": "Will snooze until $WHEN$ (x to execute)",
+    "placeholders": {
+      "when": {
+        "content": "$1"
+      }
+    }
+  },
+  "snoozeFailed": {
+    "message": "Could not snooze: $WHY$",
+    "placeholders": {
+      "why": {
+        "content": "$1"
+      }
+    }
+  },
+  "snoozeInboxOnly": {
+    "message": "Snooze works only in the inbox (and its tabs)"
+  },
+  "snoozeNoMenu": {
+    "message": "The Gmail snooze menu did not open"
+  },
+  "snoozeNoDialog": {
+    "message": "The Gmail \"Pick date & time\" dialog did not open"
+  },
+  "snoozeRejected": {
+    "message": "Gmail did not accept the date and time"
+  },
+  "snoozeNotGone": {
+    "message": "Could not confirm the snooze (the line is still in the list)"
+  },
+  "helpFilter": {
+    "message": "Filter (part of a key or description; Escape clears)"
+  },
+  "helpNoMatch": {
+    "message": "No matching keys"
   }
 }

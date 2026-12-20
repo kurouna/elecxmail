@@ -105,6 +105,10 @@
     forward: ['転送', 'Forward'],
     archive: ['アーカイブ', 'Archive'],
     trash: ['削除', 'Delete'],
+    snooze: ['スヌーズ', 'Snooze'],
+    pickDate: ['日付と時間を選択', 'Pick date & time'],
+    save: ['保存', 'Save'],
+    cancel: ['キャンセル', 'Cancel'],
   };
   const labelOf = (el) => (el.getAttribute('data-tooltip') || el.getAttribute('aria-label') || el.textContent || '').trim();
   const isLabel = (el, key) => LABEL[key].includes(labelOf(el));
@@ -166,9 +170,15 @@
   }
 
   // 一覧の全数 (Gmail の「1–50 / 1,234 行」の最後の数)。分からなければ *
-  function listTotal() {
+  // Gmail の「1–50 / 1,234 行」の数 (最後の行の番号と全数)。分からなければ 0
+  function pagerNums() {
     const ts = firstShown('.Dj')?.querySelectorAll('.ts');
-    return ts?.[2]?.textContent.replace(/\D/g, '') || '*';
+    const num = (i) => Number(ts?.[i]?.textContent.replace(/\D/g, '')) || 0;
+    return { end: num(1), all: num(2) };
+  }
+
+  function listTotal() {
+    return String(pagerNums().all || '*');
   }
 
   // 本体の一覧 (見えているもの)。分割表示でない Gmail でスレッドを開くと一覧は隠れるので、空になる
@@ -275,7 +285,7 @@
     format: null, // メッセージの表示: html | text。M で切り替える (null は設定の既定)
     htmlShown: false, // メッセージ欄に HTML のメールを出しているか (モード行に出す)
     draft: null, // 書きかけのメール { root, editor, ta, dirty, kind }
-    mini: null, // ミニバッファで入力中なら { prompt, onDone, complete }
+    mini: null, // ミニバッファで入力中なら、その入力のしるし
     pending: null, // 「…を開いています...」のように、終わったら「完了」を付ける表示 { text, done(), until }
     thread: null, // メッセージ欄に出しているスレッド (readThread の結果)
     full: new Map(), // 途中で切られたメールの全体 (「メッセージ全体を表示」のリンク → { el, text })
@@ -327,10 +337,11 @@
       if (!line || state.busy) return;
       state.focus = 'folder';
       state.folderCur = Number(line.dataset.i);
-      renderPanes();
       // 下書きを書いている間は、カーソルを動かすだけ (下書きバッファは閉じない)
-      if (state.view === 'draft') return state.draft?.ta.focus({ preventScroll: true });
+      if (state.view === 'draft') return backToDraft();
       openFolder();
+      // 印を聞いている間 (フォルダはまだ開いていない) も、カーソルとモード行を合わせる
+      if (state.focus === 'folder') renderPanes();
     });
     summary.buf.addEventListener('click', (e) => {
       const ci = e.target.closest('[data-ci]');
@@ -344,9 +355,10 @@
       if (!line || state.busy) return;
       state.focus = 'summary';
       state.rowCur = Number(line.dataset.i);
-      renderPanes();
-      if (state.view === 'draft') return state.draft?.ta.focus({ preventScroll: true });
+      if (state.view === 'draft') return backToDraft();
       displayCurrent();
+      // フォルダ欄から移ったときは、フォルダ欄のモード行を暗くする (サマリは displayCurrent が描く)
+      if (ui.folder.mode.classList.contains('exm-active')) renderFolders();
     });
     // メッセージ欄のモード行の位置表示 (Top / 42% / Bot) を、マウスでのスクロールにも合わせる
     message.buf.addEventListener('scroll', () => renderMessageMode(), { passive: true });
@@ -358,6 +370,12 @@
   function renderPanes() {
     renderFolders();
     renderSummary();
+  }
+
+  // 下書きを書いている間に別の欄をクリックしたとき: 欄を描き直して、入力は下書きに戻す
+  function backToDraft() {
+    renderPanes();
+    state.draft?.ta.focus({ preventScroll: true });
   }
 
   // ---------- 欄の幅と高さ ----------
@@ -469,6 +487,24 @@
     state.mprefix = state.universal = state.ctlx = state.resizeRepeat = false;
   }
 
+  // C-O: 端末風の画面を閉じて、Gmail の設定を開く (書きかけの下書きを書き写せず、閉じなかったときは開かない)。
+  // 設定から出たら (「キャンセル」や保存の後など)、また端末風の画面を出す
+  const inSettings = () => location.hash.startsWith('#settings');
+  async function gmailSettings() {
+    const back = location.hash;
+    await setOn(false);
+    if (state.on) return;
+    if (!back.startsWith('#settings')) state.beforeSettings = back;
+    state.backFromSettings = true;
+    location.hash = '#settings/general';
+  }
+  // 設定から一覧などへ移ったら、端末風の画面に戻る (設定のタブを移っている間は戻らない)
+  function leftSettings() {
+    if (state.on || !state.backFromSettings || inSettings()) return;
+    state.backFromSettings = false;
+    setOn(true);
+  }
+
   async function setOn(on) {
     if (!ui) ui = buildUi();
     if (state.switching) return; // 下書きを書き写して閉じる途中 (ツールバーのボタンを続けて押したときなど)
@@ -493,6 +529,9 @@
     if (on) observer.observe(document.body, { childList: true, subtree: true, characterData: true });
     else observer.disconnect();
     if (on) {
+      // Gmail の設定を開いたままなら、設定を開く前の一覧に戻る (設定の画面には、端末風の画面で見るものがない)
+      state.backFromSettings = false;
+      if (inSettings()) location.hash = state.beforeSettings || '#inbox';
       refresh(true);
       const d = state.draft;
       if (d) {
@@ -683,8 +722,26 @@
   const SAFE_URL = /^(https?:|mailto:|tel:|cid:)/i;
   const SAFE_SRC = /^(https?:|data:image\/|cid:)/i;
   // srcset の候補の URL。候補は「URL 説明 (2x など)」をカンマで区切ったもので、URL の中にもカンマがありうる
-  // (画像の CDN の width=600,quality=80 など)。HTML の決まりと同じく、URL は空白までの文字として読む
-  const srcsetUrls = (v) => [...v.matchAll(/(?:^|,)\s*([^\s,][^\s]*)/g)].map((m) => m[1].replace(/,+$/, ''));
+  // (画像の CDN の width=600,quality=80 など)。HTML の決まりと同じく、URL は空白までの文字として読み、
+  // 末尾がカンマなら説明のない候補、そうでなければ次のカンマまでを説明として飛ばす
+  function srcsetUrls(v) {
+    const urls = [];
+    let i = 0;
+    for (;;) {
+      while (i < v.length && /[\s,]/.test(v[i])) i++;
+      if (i >= v.length) return urls;
+      const start = i;
+      while (i < v.length && !/\s/.test(v[i])) i++;
+      const url = v.slice(start, i);
+      urls.push(url.replace(/,+$/, ''));
+      if (url.endsWith(',')) continue;
+      // 説明を飛ばす (かっこの中のカンマは区切りではない)
+      for (let paren = false; i < v.length && (paren || v[i] !== ','); i++) {
+        if (v[i] === '(') paren = true;
+        else if (v[i] === ')') paren = false;
+      }
+    }
+  }
   function cleanHtml(root) {
     const drop = 'script, iframe, frame, object, embed, applet, input, button, textarea, select, base, link, meta, style, svg animate, svg set, [role="button"]';
     for (const el of root.querySelectorAll(drop)) el.remove();
@@ -796,7 +853,8 @@
     echo(t('loadingFull'));
     try {
       const ok = (await Promise.all(clips.map(loadFull))).every(Boolean);
-      state.view = 'message';
+      // 読み込んでいる間に下書きを始めていたら、下書きのまま (メールは次に表示したときに全体で出る)
+      if (state.view !== 'draft') state.view = 'message';
       state.threadKey = '';
       refresh();
       echo(ok ? t('loadingFull') + t('done') : t('loadFullFailed'), ok ? '' : 'exm-warn');
@@ -892,18 +950,18 @@
     }
   }
   // 別ウィンドウにフォーカスがあるときのキー。Gmail のタブにフォーカスを戻してから、端末風の画面の操作にする
-  // (ミニバッファの入力欄などに文字を打てるように)。下書きを書いている間は C-? だけ (文字は下書きに入らないので)
+  // (ミニバッファの入力欄などに文字を打てるように)。
+  // 下書きを書いている間は C-? だけ (文字は下書きに入らないので、ほかのキーは別ウィンドウのスクロールなどに使う)。
+  // 絞り込みの欄に打っている間も C-? だけ (ほかのキーは欄に入れる)
   function helpWindowKeydown(e) {
     if (MODIFIERS.includes(e.key)) return;
+    const filtering = isElement(e.target) && e.target.matches('input');
+    if ((filtering || state.view === 'draft') && !exmHelpWindowKey(e)) return;
     window.focus();
     if (state.view !== 'draft') return onKeydown(e);
-    if (!helpWindowKey(e)) return;
     e.preventDefault();
     helpWindow();
   }
-
-  // C-? (Ctrl+Shift+/)。配列によって e.key が ? にならないこともあるので、キーの位置でも見る
-  const helpWindowKey = (e) => e.ctrlKey && !e.altKey && !e.metaKey && (e.key === '?' || (e.code === 'Slash' && e.shiftKey));
 
   function renderMessageMode() {
     if (state.view === 'draft') return renderDraftMode();
@@ -999,7 +1057,9 @@
     const text = el ? el.textContent.trim() : '';
     if (state.pending) return; // 「…しています」の表示中は写さない (終わってから写す)
     if (text && text !== lastToast) {
-      mirrored = text + (document.getElementById('link_undo') ? `  ${t('undoHint')}` : '');
+      // 「デスクトップ通知を有効にしてください」には、有効にする手順を添える (Gmail の通知だけでは、どこで有効にするか分からない)
+      const notify = /デスクトップ通知|desktop notification/i.test(text) ? `  ${t('desktopNotifyHint')}` : '';
+      mirrored = text + (document.getElementById('link_undo') ? `  ${t('undoHint')}` : '') + notify;
       echo(mirrored);
     } else if (!text && mirrored && ui.echo.textContent === mirrored) {
       echo('');
@@ -1092,9 +1152,9 @@
   // ---------- 印 (Wanderlust の一時的な印) ----------
   //  d: 廃棄 (Gmail のゴミ箱へ)、o: refile (行き先は %all = アーカイブ か %trash)、*: target。
   //  x でまとめて実行し、u で外す。印を付けるとカーソルは次の行へ進む (Wanderlust と同じ)。
-  //  d と o の付いた行には、外すまでほかの印を付けられない
+  //  d と o と z (スヌーズ) の付いた行には、外すまでほかの印を付けられない
 
-  const RESERVED = ['d', 'o'];
+  const RESERVED = ['d', 'o', 'z'];
   const REFILE_TO = { '%all': '#all', '%trash': '#trash' };
 
   // 印は、いま見ている一覧 (フォルダとページ) の行に付ける。ほかのページに移ったら効かない
@@ -1111,13 +1171,15 @@
   const markOf = (r) => (marksHere() && state.marks.get(r.id)?.mark) || '';
 
   // d / o の印を付けられる一覧か。ゴミ箱・迷惑メール・下書きでは、行の削除ボタンが「完全に削除」や「下書きを破棄」になることがあるので付けない。
-  // アーカイブ (%all への refile) は受信トレイだけ (ほかの一覧ではアーカイブしても行が消えず、実行できたか分からない)
+  // アーカイブ (%all への refile) とスヌーズ (z) は受信トレイだけ (ほかの一覧では行が消えず、実行できたか分からない)
   function markRefused(mark, dest) {
     if (mark === '*') return '';
-    if (['#trash', '#spam', '#drafts'].includes(state.listFolder) || /^#search\/.*\bin(%3A|:)(trash|spam|drafts?|anywhere)\b/i.test(state.listFolder))
+    // 検索は # を文字に戻して (?from:bob in:trash の形) 見る。in: の前が英数字なら別の語 (login: など)
+    if (['#trash', '#spam', '#drafts'].includes(state.listFolder) || /^\?(?:.*[^\w])?in:(trash|spam|drafts?|anywhere)\b/i.test(folderName(state.listFolder)))
       return t('cannotMarkHere', folderName(state.listFolder));
     const inbox = state.listFolder === '#inbox' || state.listFolder.startsWith('#category/');
     if (mark === 'o' && dest === '#all' && !inbox) return t('archiveInboxOnly');
+    if (mark === 'z' && !inbox) return t('snoozeInboxOnly');
     return '';
   }
 
@@ -1131,6 +1193,7 @@
     if (RESERVED.includes(cur)) return echo(t('alreadyMarked', cur), 'exm-warn');
     state.marks.set(r.id, { mark, dest, tid: r.tid });
     if (mark === 'o') echo(t('refileTo', folderName(dest)));
+    if (mark === 'z') echo(t('snoozeMark', whenText(dest)));
     state.rowCur = Math.min(state.rowCur + 1, state.rows.length - 1);
     renderSummary();
   }
@@ -1192,7 +1255,7 @@
     renderSummary();
   }
 
-  // m d / m o: target の印 (*) の付いた行に、d や o の印を付け直す
+  // m d / m o / m z: target の印 (*) の付いた行に、d や o や z の印を付け直す (dest は o の行き先か、z の日時)
   function markTargets(mark, dest = '') {
     const refused = markRefused(mark, dest);
     if (refused) return echo(refused, 'exm-warn');
@@ -1239,7 +1302,15 @@
     return !!(await waitFor(() => !el.isConnected || !shown(el), 3000));
   }
 
-  // x: 印をまとめて実行する (d → o の順。Wanderlust の印の実行の順と同じ)
+  // 分割表示でない Gmail でスレッドを開いていると一覧が見えない。行のボタンを押す前に一覧に戻る
+  async function showList() {
+    if (!visibleRowEls().length && parseHash().thread) {
+      location.hash = listHash();
+      await waitFor(() => visibleRowEls().length, 5000);
+    }
+  }
+
+  // x: 印をまとめて実行する (d → o → z の順。d → o は Wanderlust の印の実行の順と同じ)
   async function execMarks() {
     if (state.busy) return false;
     state.cancel = false;
@@ -1253,25 +1324,33 @@
     state.busy = true;
     let failed = 0;
     let label = '';
+    let cancelled = false;
+    let reason = ''; // スヌーズできなかった理由 (Gmail のエラーなど)
     try {
-      // 分割表示でない Gmail でスレッドを開いていると一覧が見えない。一覧に戻ってから実行する
-      if (!visibleRowEls().length && parseHash().thread) {
-        location.hash = listHash();
-        await waitFor(() => visibleRowEls().length, 5000);
-      }
-      for (const mark of ['d', 'o']) {
+      await showList();
+      for (const mark of ['d', 'o', 'z']) {
         const list = todo.filter(([, m]) => m.mark === mark);
         if (!list.length) continue;
-        label = t(mark === 'd' ? 'disposing' : 'refiling');
+        label = t({ d: 'disposing', o: 'refiling', z: 'snoozing' }[mark]);
         echo(label);
         for (const [id, m] of list) {
-          if (state.cancel) break;
+          if ((cancelled = state.cancel)) break;
           const kind = mark === 'd' || m.dest === '#trash' ? 'trash' : 'archive';
           // Gmail の画面が別の一覧に変わっていたり、ここでは付けられない印だったりしたら実行しない
           if (parseHash().folder !== state.listFolder || markRefused(mark, m.dest)) failed++;
-          else if (await actOnRow(id, kind)) state.marks.delete(id);
+          else if (mark === 'z') {
+            const res = await snoozeRow(id, m.dest);
+            if (res === true) state.marks.delete(id);
+            else if (res == null) cancelled = true;
+            else {
+              failed++;
+              reason = res;
+            }
+            if (cancelled) break;
+          } else if (await actOnRow(id, kind)) state.marks.delete(id);
           else failed++;
         }
+        if (cancelled) break;
       }
     } finally {
       state.busy = false;
@@ -1279,10 +1358,208 @@
     }
     refresh();
     renderSummary();
-    if (failed) echo(t('execFailed', String(failed)), 'exm-warn');
+    // C-g で止めたときは、残りの印を残したまま失敗として返す (印を聞いてからフォルダを移るときも、移らない)
+    if (cancelled) {
+      echo(t('quit'));
+      return false;
+    }
+    if (failed) echo(t('execFailed', String(failed)) + (reason ? ` (${reason})` : ''), 'exm-warn');
     else echo(label + t('done'));
     return !failed;
   }
+
+  // ---------- スヌーズ ----------
+  //  z: カーソルの行を、聞いた日時まですぐスヌーズする。Z: スヌーズの印 z を付けて、x でまとめて実行する。
+  //  Gmail の「日付と時間を選択」の画面に日時を書き込んで保存する。過去の日時などは Gmail の画面のエラーをそのまま見せる
+
+  // 日時の書き方を読む。読めなければ null
+  //   9:00 / 09:00 / 0900 / 900  次のその時刻 (今日のその時刻が過ぎていれば明日)
+  //   12/24 9:00 / 12/24 0900    その日のその時刻 (年を書かずに今日より前の日なら来年)
+  //   2027/1/5 9:00 / 12/24      年も書ける。時刻を書かなければ、Gmail の欄の時刻 (8:00) のまま
+  //   全角の数字や「：」「／」も使える
+  function parseWhen(text, now = new Date()) {
+    const m = text
+      .normalize('NFKC')
+      .trim()
+      .match(/^(?:(?:(\d{4})[/-])?(\d{1,2})[/-](\d{1,2}))?\s*(?:(\d{1,2}):?(\d{2}))?$/);
+    if (!m || (!m[3] && !m[5])) return null;
+    const time = m[5] ? { h: Number(m[4]), m: Number(m[5]) } : null;
+    if (time && (time.h > 23 || time.m > 59)) return null;
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (!m[3]) {
+      const date = new Date(today);
+      if (date.getTime() + (time.h * 60 + time.m) * 60000 <= now.getTime()) date.setDate(date.getDate() + 1);
+      return { date, time };
+    }
+    const [mo, d] = [Number(m[2]) - 1, Number(m[3])];
+    // 2/30 のような日は Date が次の月にずらすので、ずれたら読めない日
+    const day = (y) => {
+      const date = new Date(y, mo, d);
+      return date.getMonth() === mo && date.getDate() === d ? date : null;
+    };
+    let date = day(m[1] ? Number(m[1]) : now.getFullYear());
+    if (date && !m[1] && date < today) date = day(now.getFullYear() + 1);
+    return date ? { date, time } : null;
+  }
+
+  // 日時を見せる形 (12/24(木) 9:00)
+  function whenText({ date, time }) {
+    const wd = t('weekdays').split(',')[date.getDay()];
+    const hm = time ? ` ${time.h}:${String(time.m).padStart(2, '0')}` : '';
+    return `${date.getMonth() + 1}/${date.getDate()}(${wd})${hm}`;
+  }
+
+  // Gmail の日付・時刻の欄と同じ書き方で書く。欄に最初から入っている値 (sample) と同じになる書き方を、
+  // Intl の書き方から探す (日本語なら 2026/12/24 と 9:00、英語なら Dec 24, 2026 と 9:00 AM など)。見つからなければ 2026/12/24 と 9:00
+  function sameFormat(sample, probes, target, optionSets) {
+    const norm = (s) => s.replace(/[\u202f\u00a0]/g, ' ').trim();
+    const locales = [...new Set([document.documentElement.lang, navigator.language, 'ja-JP', 'en-US', 'en-GB'].filter(Boolean))];
+    for (const loc of locales) {
+      for (const o of optionSets) {
+        let f;
+        try {
+          f = new Intl.DateTimeFormat(loc, o);
+        } catch {
+          continue;
+        }
+        if (probes.some((p) => norm(f.format(p)) === norm(sample))) return norm(f.format(target));
+      }
+    }
+    return null;
+  }
+  // 日付の欄には、最初は今日の日付が入っている
+  const gmailDateText = (sample, date) =>
+    sameFormat(sample, [new Date()], date, [
+      { year: 'numeric', month: '2-digit', day: '2-digit' },
+      { year: 'numeric', month: 'numeric', day: 'numeric' },
+      { year: 'numeric', month: 'short', day: 'numeric' },
+      { year: 'numeric', month: 'long', day: 'numeric' },
+    ]) ?? `${date.getFullYear()}/${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')}`;
+  // 時刻の欄には、最初は 8:00 などが入っている (何時かは決めずに、0 時から 23 時まで試す)
+  function gmailTimeText(sample, { h, m }) {
+    const at = (hh, mm) => new Date(2000, 0, 1, hh, mm);
+    const mm = Number(sample.match(/:(\d{2})/)?.[1] ?? 0);
+    const probes = Array.from({ length: 24 }, (_, hh) => at(hh, mm));
+    return (
+      sameFormat(sample, probes, at(h, m), [
+        { hour: 'numeric', minute: '2-digit' },
+        { hour: 'numeric', minute: '2-digit', hour12: false },
+        { hour: 'numeric', minute: '2-digit', hour12: true },
+        { hour: '2-digit', minute: '2-digit', hour12: false },
+      ]) ?? `${h}:${String(m).padStart(2, '0')}`
+    );
+  }
+
+  // 欄に書き込んで、Gmail に読ませる (欄を離れたときに Gmail が値を確かめる)
+  function setField(input, value) {
+    input.focus();
+    input.value = value;
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    input.blur();
+  }
+
+  // 中の文字のある要素の文字 (見えていない要素のものも含む)
+  const leafTexts = (root) =>
+    [...root.querySelectorAll('*')].filter((e) => !e.children.length).map((e) => e.textContent.trim()).filter(Boolean);
+
+  // Gmail の「日付と時間を選択」の画面 (文字の欄が 2 つあるダイアログ。作成ウィンドウと端末風の画面は除く)
+  const snoozeDialog = () =>
+    [...document.querySelectorAll('[role="dialog"]')].find(
+      (d) => !ui.root.contains(d) && shown(d) && !d.querySelector('input[name="subjectbox"]') && d.querySelectorAll('input[type="text"]').length >= 2,
+    );
+
+  // 行をスヌーズする。できたら true、C-g で止めたら null、できなければ理由の文言
+  async function snoozeRow(id, when) {
+    const el = findRowEl(id);
+    if (!el || !shown(el)) return t('noTarget');
+    const cand = el.querySelector('td.bq4 li.brv') || [...el.querySelectorAll('td.bq4 li')].find((li) => isLabel(li, 'snooze'));
+    if (!cand || !isLabel(cand, 'snooze')) return t('noButton');
+    press(cand);
+    const menu = await waitFor(
+      () => [...document.querySelectorAll('[role="menu"]')].find((m) => !ui.root.contains(m) && shown(m) && m.querySelector('[role="menuitem"]')),
+      2000,
+    );
+    if (!menu) return state.cancel ? null : t('snoozeNoMenu');
+    // 「日付と時間を選択」(文言で探し、見つからなければメニューの最後の項目)
+    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+    press(items.find((i) => isLabel(i, 'pickDate')) || items.at(-1));
+    const dlg = await waitFor(snoozeDialog, 3000);
+    if (!dlg) return state.cancel ? null : t('snoozeNoDialog');
+    const button = (key) => [...dlg.querySelectorAll('button, [role="button"]')].find((b) => isLabel(b, key));
+    const giveUp = (why) => {
+      const c = button('cancel');
+      if (c) press(c);
+      ui.root.focus({ preventScroll: true });
+      return why;
+    };
+    const [dateIn, timeIn] = dlg.querySelectorAll('input[type="text"]');
+    const before = new Set(leafTexts(dlg));
+    setField(dateIn, gmailDateText(dateIn.value, when.date));
+    if (when.time) setField(timeIn, gmailTimeText(timeIn.value, when.time));
+    ui.root.focus({ preventScroll: true });
+    // Gmail が出したエラー: 書き込む前になかった、数字のない文字 (カレンダーの月や日は数字があるので除く)
+    const errors = () => [...new Set(leafTexts(dlg).filter((s) => !before.has(s) && !/\d/.test(s)))].join(' ');
+    const invalid = () => [dateIn, timeIn].some((i) => i.getAttribute('aria-invalid') === 'true') || !!errors();
+    await sleep(300);
+    if (state.cancel) return giveUp(null);
+    if (invalid()) return giveUp(errors() || t('snoozeRejected'));
+    const save = button('save');
+    if (!save) return giveUp(t('noButton'));
+    press(save);
+    if (!(await waitFor(() => !dlg.isConnected || !shown(dlg), 3000))) return giveUp(state.cancel ? null : errors() || t('snoozeRejected'));
+    if (state.shownId === id) state.shownId = '';
+    return (await waitFor(() => !el.isConnected || !shown(el), 3000)) ? true : state.cancel ? null : t('snoozeNotGone');
+  }
+
+  // スヌーズする日時をミニバッファで聞く。Tab で、どう読んだかを見せる
+  function askSnooze(done, { here = true } = {}) {
+    if (here) {
+      if (!markable()) return echo(t('noTarget'), 'exm-warn');
+      const refused = markRefused('z');
+      if (refused) return echo(refused, 'exm-warn');
+    }
+    prompt(t('promptSnooze'), {
+      complete(v) {
+        const w = parseWhen(v);
+        return { value: v, hint: w ? whenText(w) : t('snoozeFormats') };
+      },
+      onDone(v) {
+        const w = parseWhen(v);
+        if (!w) return echo(t('snoozeBadTime', v), 'exm-warn');
+        done(w);
+      },
+    });
+  }
+
+  // z: カーソルの行を、聞いた日時まですぐスヌーズする
+  function snoozeNow() {
+    if (state.busy) return echo(t('marksBusy'), 'exm-warn');
+    const r = state.rows[state.rowCur];
+    askSnooze(async (when) => {
+      if (state.busy) return echo(t('marksBusy'), 'exm-warn');
+      state.busy = true;
+      state.cancel = false;
+      let res;
+      try {
+        echo(t('snoozing'));
+        await showList();
+        res = await snoozeRow(r.id, when);
+      } finally {
+        state.busy = false;
+        state.cancel = false;
+      }
+      if (res === true) state.marks.delete(r.id);
+      refresh();
+      renderSummary();
+      if (res === true) echo(t('snoozedUntil', whenText(when)));
+      else if (res == null) echo(t('quit'));
+      else echo(t('snoozeFailed', res), 'exm-warn');
+    });
+  }
+
+  // Z: スヌーズの印 z を付ける (日時を聞いてから)
+  const markSnooze = () => askSnooze((when) => setMark('z', when));
 
   // フォルダやページを移る前に、まだ実行していない印を聞く (Wanderlust と同じく n なら印を捨てる)
   function leaveFolder(next) {
@@ -1549,7 +1826,7 @@
   async function pushDraft() {
     const d = state.draft;
     if (!d || !d.editor.isConnected) return 'gone';
-    if (d.busy) return 'busy';
+    if (d.busy || d.completing) return 'busy'; // completing: 宛先の補完で Gmail の宛先欄を使っている
     const value = d.ta.value;
     const v = parseDraft(value);
     const body = v.body.replace(/\n+$/, '');
@@ -1851,7 +2128,13 @@
       token = v.slice(start, pos);
       if (!token) return echo(t('noMatch'), 'exm-warn');
       echo(t('completing'));
-      const got = await gmailSuggest(token);
+      let got;
+      d.completing = true;
+      try {
+        got = await gmailSuggest(token);
+      } finally {
+        d.completing = false;
+      }
       ta.focus({ preventScroll: true });
       ta.setSelectionRange(pos, pos);
       if (state.draft !== d || ta.value !== v) return; // 待っている間に書き換えられた
@@ -1910,7 +2193,7 @@
     }
     if (d.comp && completionKey(e)) return;
     if (repeatResize(e, 'message', d)) return e.preventDefault();
-    if (helpWindowKey(e) && !d.prefix) {
+    if (exmHelpWindowKey(e) && !d.prefix) {
       e.preventDefault();
       return helpWindow();
     }
@@ -1934,8 +2217,8 @@
       else if (chord === 'C-c C-k') draftKill();
       else if (chord === 'C-c C-z') draftSaveExit();
       else if (chord === 'C-x C-s') draftSave();
-      else if (k !== 'g') echo(t('undefinedKey', chord), 'exm-warn');
-      else echo(t('quit'));
+      else if (chord.endsWith(' C-g')) echo(t('quit'));
+      else echo(t('undefinedKey', chord), 'exm-warn');
       return;
     }
     // テキストを選んでいるときの Ctrl+C / Ctrl+X は、ふつうのコピー・切り取りにする
@@ -2174,9 +2457,7 @@
 
   // 一覧の最後のページを見ているか (Gmail の「1–50 / 1,234 行」で、50 と 1,234 が同じ)
   function lastPage() {
-    const ts = firstShown('.Dj')?.querySelectorAll('.ts');
-    const end = Number(ts?.[1]?.textContent.replace(/\D/g, ''));
-    const all = Number(ts?.[2]?.textContent.replace(/\D/g, ''));
+    const { end, all } = pagerNums();
     return !!end && !!all && end >= all;
   }
 
@@ -2207,7 +2488,7 @@
     const input = h('input', { class: 'exm-input', type: 'text', spellcheck: 'false', autocomplete: 'off' });
     // 1 文字で答える確認では、日本語入力が始まらないように読み取り専用にする (キーは届く)
     if (single) input.readOnly = true;
-    state.mini = { onDone, complete };
+    state.mini = {}; // 入力中のしるし (どの入力かは、このオブジェクトで見分ける)
     ui.echo.className = 'exm-echo';
     ui.echo.replaceChildren(span('exm-prompt', label), input);
     const finish = (value) => {
@@ -2217,7 +2498,7 @@
       if (value != null) onDone(value);
       else onCancel?.();
     };
-    const quitKey = (e) => e.key === 'Escape' || (e.ctrlKey && e.code === 'KeyG');
+    const quitKey = (e) => e.key === 'Escape' || (e.ctrlKey && (e.key.toLowerCase() === 'g' || (e.key === 'Process' && e.code === 'KeyG')));
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
       // y-or-n-p: 1 文字で答える。入力欄には何も入れず、Enter でも決めない。
@@ -2337,6 +2618,8 @@
     e: () => setMark('o', '#all'),
     o: () => askRefile((dest) => setMark('o', dest)),
     '*': () => setMark('*'),
+    z: snoozeNow,
+    Z: markSnooze,
     x: execMarks,
     u: unmark,
     U: unmarkAll,
@@ -2357,7 +2640,7 @@
   };
 
   // サマリの行 (カーソルのメールや印) に使うキー。フォルダ欄では使わない
-  const SUMMARY_KEYS = new Set(['a', 'A', 'f', 'x', 'U', 'm', '!', '$', 'd', 'e', 'o', '*', 'u']);
+  const SUMMARY_KEYS = new Set(['a', 'A', 'f', 'x', 'U', 'm', '!', '$', 'd', 'e', 'o', 'z', 'Z', '*', 'u']);
 
   // 要素か。キーの一覧の別ウィンドウの要素は別のウィンドウの Element なので、instanceof Element では見分けられない
   const isElement = (el) => el?.nodeType === Node.ELEMENT_NODE;
@@ -2412,6 +2695,14 @@
     }
     if (e.altKey || e.metaKey) return;
     if (MODIFIERS.includes(e.key)) return;
+    // 下書きを書いている間に、フォーカスが下書きの外 (モード行のクリックなど) にあるとき。
+    // サマリのキーでメッセージ欄を描き換えると下書きが消えるので、キーは捨てて下書きに戻す (C-? だけは使える)
+    if (state.view === 'draft' && state.draft?.ta.isConnected && !exmHelpWindowKey(e)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      state.draft.ta.focus({ preventScroll: true });
+      return;
+    }
     // C-x の続き (C-x } / C-x { / C-x ^)
     if (state.ctlx) {
       e.preventDefault();
@@ -2445,7 +2736,7 @@
       if (e.ctrlKey && e.key.toLowerCase() === 'g') state.cancel = true;
       return;
     }
-    // m の続き (m d / m o / m u / m a)
+    // m の続き (m d / m o / m z / m u / m a)
     if (state.mprefix) {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -2454,6 +2745,11 @@
       const sub = {
         d: () => markTargets('d'),
         o: () => askRefile((dest) => markTargets('o', dest), { here: false }),
+        z: () => {
+          const refused = markRefused('z');
+          if (refused) return echo(refused, 'exm-warn');
+          askSnooze((when) => markTargets('z', when), { here: false });
+        },
         u: clearMarks,
         a: targetAll,
       }[e.ctrlKey ? '' : e.key];
@@ -2470,7 +2766,8 @@
       // Emacs 風の Ctrl キー。ブラウザが使うもの (Ctrl+N など) は取れないので、取れるものだけ。
       // Ctrl と一緒の文字は大文字・小文字を区別しない (CapsLock がオンでも効くように)
       const map = { v: 'PageDown', g: 'Quit', u: 'Universal', '/': 'Undo', _: 'Undo' };
-      key = helpWindowKey(e) ? 'HelpWindow' : map[e.key.toLowerCase()];
+      // C-O (Ctrl+Shift+O): Gmail の設定。Shift なしの Ctrl+O (CapsLock がオンのときを含む) は使わない
+      key = exmHelpWindowKey(e) ? 'HelpWindow' : e.shiftKey && e.key.toLowerCase() === 'o' ? 'GmailSettings' : map[e.key.toLowerCase()];
       if (!key) return;
     }
     if (!e.ctrlKey && state.focus === 'folder' && SUMMARY_KEYS.has(key)) {
@@ -2490,6 +2787,7 @@
       Quit: () => echo(t('quit')),
       Undo: undo,
       HelpWindow: helpWindow,
+      GmailSettings: gmailSettings,
       Universal: () => {
         state.universal = true;
         echo('C-u-');
@@ -2535,7 +2833,10 @@
     }, 120);
   });
 
-  addEventListener('hashchange', () => state.on && setTimeout(() => refresh(true), 50));
+  addEventListener('hashchange', () => {
+    if (state.on) setTimeout(() => refresh(true), 50);
+    else leftSettings();
+  });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applySettings);
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -2548,10 +2849,14 @@
 
   chrome.storage.sync.get(EXM_DEFAULTS, (s) => {
     settings = { ...EXM_DEFAULTS, ...s };
-    if (settings.enabled) {
-      setOn(true);
-      echo(t('welcome'));
+    if (!settings.enabled) return;
+    // Gmail の設定を開いたまま読み込まれた (設定を保存した後の再読み込みなど) ときは、設定から出るまで待つ
+    if (inSettings()) {
+      state.backFromSettings = true;
+      return;
     }
+    setOn(true);
+    echo(t('welcome'));
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {

@@ -12,9 +12,12 @@
 //   fontSize, theme, htmlDark   設定
 //   rejectSet=1      chrome.storage.sync.set を失敗させる
 //   pip=1            Document Picture-in-Picture のウィンドウの代わりに、iframe を開く
+//   hash=#...        Gmail を開いたときの # (エンコードして渡す)
+//   clipdelay=ms     「メッセージ全体を表示」のページを、ms だけ遅らせて返す (clip=1 と一緒に)
 (async () => {
   const q = new URLSearchParams(location.search);
   const lang = q.get('lang') || 'ja';
+  if (q.get('hash')) location.hash = q.get('hash'); // Gmail を開いたときの # (#settings/general など)
   const D = window.MOCK_DATA[lang];
   document.documentElement.lang = lang;
   const fx = (window.FX = { acted: [], sent: 0, discarded: 0, closed: 0, setCalls: [], listener: null, data: D, lang });
@@ -40,8 +43,8 @@
     return `${WD_EN[dt.getDay()]}, ${MON[mo - 1]} ${d}, 2026, ${h12}:${String(mm).padStart(2, '0')} ${hh < 12 ? 'AM' : 'PM'}`;
   };
   const L = lang === 'ja'
-    ? { archive: 'アーカイブ', trash: '削除', reply: '返信', replyAll: '全員に返信', forward: '転送', clip: '[メッセージの一部が表示されています]', clipLink: 'メッセージ全体を表示' }
-    : { archive: 'Archive', trash: 'Delete', reply: 'Reply', replyAll: 'Reply all', forward: 'Forward', clip: '[Message clipped]', clipLink: 'View entire message' };
+    ? { archive: 'アーカイブ', trash: '削除', snooze: 'スヌーズ', reply: '返信', replyAll: '全員に返信', forward: '転送', clip: '[メッセージの一部が表示されています]', clipLink: 'メッセージ全体を表示' }
+    : { archive: 'Archive', trash: 'Delete', snooze: 'Snooze', reply: 'Reply', replyAll: 'Reply all', forward: 'Forward', clip: '[Message clipped]', clipLink: 'View entire message' };
 
   // ---- フォルダ ----
   const nav = el('div', { class: 'aeN' });
@@ -73,11 +76,12 @@
         r.attach ? el('span', { class: 'brd' }) : null,
       ),
       el('td', { class: 'xW' }, noDate ? el('span', { text: '' }) : el('span', { title: title(r.at), text: '' })),
-      el('td', { class: 'bq4' }, el('ul', {}, el('li', { class: 'brq', 'data-tooltip': L.archive }), el('li', { class: 'bru', 'data-tooltip': L.trash }))),
+      el('td', { class: 'bq4' }, el('ul', {}, el('li', { class: 'brq', 'data-tooltip': L.archive }), el('li', { class: 'bru', 'data-tooltip': L.trash }), el('li', { class: 'brv', 'data-tooltip': L.snooze }))),
     );
     for (const li of tr.querySelectorAll('td.bq4 li')) {
       li.addEventListener('click', (ev) => {
         ev.stopPropagation();
+        if (li.classList.contains('brv')) return openSnooze(r, tr);
         fx.acted.push(`${li.className}:${r.id}`);
         if (slow) setTimeout(() => tr.remove(), slow);
         else tr.remove();
@@ -91,8 +95,95 @@
   const pager = el('div', { class: 'Dj' }, el('span', { class: 'ts', text: '1' }), '–', el('span', { class: 'ts', text: String(rows.length) }), ' / ', el('span', { class: 'ts', text: total }));
   main.append(pager, el('table', {}, tbody), threadPane);
 
+  // ---- スヌーズ (行のボタン → メニュー → 「日付と時間を選択」の画面)。実際の Gmail で調べた形 ----
+  const S = lang === 'ja'
+    ? { menu: 'スヌーズ メニュー', items: [['明日', '月 8:00'], ['今週中', '水 8:00'], ['今週末', '土 8:00'], ['来週', '月 8:00'], ['日付と時間を選択', '']], title: '日付と時間を選択', date: '日付', time: '時間', save: '保存', cancel: 'キャンセル', badDate: '日付が無効です', badTime: '無効な時間です' }
+    : { menu: 'Snooze menu', items: [['Tomorrow', 'Mon, 8:00 AM'], ['Later this week', 'Wed, 8:00 AM'], ['This weekend', 'Sat, 8:00 AM'], ['Next week', 'Mon, 8:00 AM'], ['Pick date & time', '']], title: 'Pick date & time', date: 'Date', time: 'Time', save: 'Save', cancel: 'Cancel', badDate: 'Invalid date', badTime: 'Invalid time' };
+  fx.snoozed = [];
+  fx.snoozeCancelled = 0;
+  // 日付の欄の書き方 (ja: 2026/12/22、en: Dec 22, 2026)
+  const fmtDate = (d) =>
+    lang === 'ja'
+      ? `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`
+      : `${MON[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+  fx.fmtDate = fmtDate;
+  const parseDate = (s) => {
+    const m = lang === 'ja' ? s.match(/^(\d{4})\/(\d{2})\/(\d{2})$/) : s.match(/^([A-Z][a-z]{2}) (\d{1,2}), (\d{4})$/);
+    if (!m) return null;
+    const d = lang === 'ja' ? new Date(+m[1], m[2] - 1, +m[3]) : new Date(+m[3], MON.indexOf(m[1]), +m[2]);
+    return fmtDate(d) === s ? d : null;
+  };
+  const parseTime = (s) => {
+    const m = lang === 'ja' ? s.match(/^(\d{1,2}):(\d{2})$/) : s.match(/^(\d{1,2}):(\d{2}) (AM|PM)$/);
+    if (!m) return null;
+    let h = +m[1];
+    if (lang !== 'ja') {
+      if (h < 1 || h > 12) return null;
+      h = (h % 12) + (m[3] === 'PM' ? 12 : 0);
+    }
+    return h > 23 || +m[2] > 59 ? null : [h, +m[2]];
+  };
+  function openSnooze(r, tr) {
+    const menu = el('div', { class: 'J-M brx', role: 'menu', 'aria-label': S.menu });
+    for (const [a, b] of S.items) {
+      const it = el('div', { class: 'J-N', role: 'menuitem' }, el('div', { class: 'J-N-Jz' }, el('div', { class: 'bry' }, el('div', { class: 'bsK', text: a }), el('div', { class: 'brz', text: b }))));
+      it.addEventListener('click', () => {
+        menu.remove();
+        if (b) fx.acted.push(`preset:${r.id}`);
+        else pickDate(r, tr);
+      });
+      menu.append(it);
+    }
+    document.body.append(menu);
+  }
+  function pickDate(r, tr) {
+    const date = el('input', { type: 'text', 'aria-label': S.date });
+    date.value = fmtDate(new Date());
+    const time = el('input', { type: 'text', 'aria-label': S.time });
+    time.value = lang === 'ja' ? '8:00' : '8:00 AM';
+    const dlg = el('div', { class: 'uW2Fw-bHo', role: 'dialog' }, el('div', { text: S.title }), el('div', {}, date), el('div', {}, time));
+    // 実際の Gmail と同じく、欄を離れたときに確かめて、欄の下に (同じ文言を 2 つ) 出す
+    const check = () => {
+      for (const e of dlg.querySelectorAll('.err')) e.remove();
+      const d = parseDate(date.value);
+      const tm = parseTime(time.value);
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const dBad = !d || d < today;
+      const tBad = !tm || (!dBad && new Date(d.getFullYear(), d.getMonth(), d.getDate(), tm[0], tm[1]) <= new Date());
+      date.setAttribute('aria-invalid', String(dBad));
+      time.setAttribute('aria-invalid', String(tBad));
+      if (dBad) date.parentElement.append(el('div', { class: 'err', text: S.badDate }), el('div', { class: 'err', text: S.badDate }));
+      if (tBad) time.parentElement.append(el('div', { class: 'err', text: S.badTime }), el('div', { class: 'err', text: S.badTime }));
+      return !dBad && !tBad;
+    };
+    for (const i of [date, time]) {
+      i.addEventListener('change', check);
+      i.addEventListener('blur', check);
+    }
+    const btn = (text, fn) => {
+      const b = el('button', { text });
+      b.addEventListener('click', fn);
+      return b;
+    };
+    dlg.append(
+      btn(S.cancel, () => {
+        dlg.remove();
+        fx.snoozeCancelled++;
+      }),
+      btn(S.save, () => {
+        if (!check()) return;
+        dlg.remove();
+        fx.snoozed.push({ id: r.id, date: date.value, time: time.value });
+        tr.remove();
+      }),
+    );
+    document.body.append(dlg);
+  }
+
   function clipped(div) {
-    if (q.get('clip')) div.append(el('div', { class: 'iX' }, el('span', { text: L.clip }), ' ', el('a', { href: '/print.html?ui=2&view=lg&permmsgid=x', target: '_blank', text: L.clipLink })));
+    const delay = q.get('clipdelay') ? `&delay=${q.get('clipdelay')}` : '';
+    if (q.get('clip')) div.append(el('div', { class: 'iX' }, el('span', { text: L.clip }), ' ', el('a', { href: `/print.html?ui=2&view=lg&permmsgid=x${delay}`, target: '_blank', text: L.clipLink })));
     return div;
   }
 
@@ -106,6 +197,8 @@
       { class: 'a3s' },
       el('table', {}, el('tr', {}, el('td', {}, el('b', { text: 'EVIL-MAIL' })))),
       el('img', { id: 'evil-srcset', src: 'https://example.com/a.png', srcset: 'javascript:alert(1) 1x, https://example.com/b.png 2x' }),
+      // 説明 (2x など) のない候補が続く srcset。2 つ目が危ない
+      el('img', { id: 'evil-srcset2', src: 'https://example.com/f.png', srcset: 'https://example.com/f.png, javascript:alert(2)' }),
       el('picture', {}, el('img', { id: 'evil-pic', src: 'https://example.com/c.png' })),
       // URL の中にカンマがある画像 (画像の CDN でよくある形)。消してはいけない
       el('img', { id: 'good-srcset', src: 'https://example.com/d.png', srcset: 'https://example.com/cdn-cgi/image/width=600,quality=80/d.jpg 2x, https://example.com/e.jpg 3x' }),

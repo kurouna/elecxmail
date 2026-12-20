@@ -54,6 +54,21 @@
   // y / n で答える
   const answer = (k) => key(k, { code: `Key${k.toUpperCase()}` }, $('.exm-echo input'));
 
+  // スヌーズ: Gmail もどきの日付の欄の書き方と、次の h:m
+  const gmailDate = (d) => window.FX.fmtDate(d);
+  function nextAt(h, m) {
+    const now = new Date();
+    const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m);
+    if (at <= now) at.setDate(at.getDate() + 1);
+    return at;
+  }
+  async function snoozeAnswer(text) {
+    const input = await until(() => $('.exm-echo input'), 2000, 'prompt');
+    input.value = text;
+    key('Enter', {}, input);
+  }
+  const tmarks = () => $$('.exm-summary-buf .exm-tmark').map((e) => e.textContent);
+
   const cases = [
     // ---------- 指摘 1: C-g のあとに state.cancel が残り、送信が失敗と表示される ----------
     {
@@ -548,6 +563,28 @@
       },
     },
     {
+      name: 'helpwin: while drafting, scroll keys in the window stay in the window',
+      query: 'pip=1',
+      async run() {
+        await newDraft();
+        key('?', { ctrlKey: true, shiftKey: true, code: 'Slash' }, ta());
+        const f = await until(() => $('iframe.fake-pip'), 2000, 'window');
+        let focused = 0;
+        const orig = window.focus;
+        window.focus = () => focused++;
+        try {
+          for (const k of ['ArrowDown', 'PageDown', ' ']) {
+            const e = new f.contentWindow.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true });
+            f.contentWindow.dispatchEvent(e);
+            ok(!e.defaultPrevented, `${k} not prevented`);
+          }
+        } finally {
+          window.focus = orig;
+        }
+        eq(focused, 0, 'focus not taken');
+      },
+    },
+    {
       name: 'helpwin: C-? in the window while drafting is not passed to the page',
       query: 'pip=1',
       async run() {
@@ -649,6 +686,458 @@
         const text = $('.exm-message-buf').textContent;
         for (const [k] of window.EXM_HELP_ROWS) ok(text.includes(t(k)), `missing ${k}`);
         ok(text.includes('C-?'), 'C-? row');
+      },
+    },
+
+    // ---------- 3 回目のレビュー ----------
+    {
+      name: 'marks: C-g during x from the leave-folder question stays in the folder',
+      query: 'slow=500',
+      async run() {
+        keys('d d');
+        $$('.exm-folder-buf [data-i]')[3].click();
+        await until(() => $('.exm-echo input'), 2000, 'question');
+        answer('y');
+        await sleep(100);
+        key('g', { ctrlKey: true });
+        await sleep(1500);
+        eq(location.hash, '', 'hash');
+        eq(echo(), t('quit'), 'echo');
+        ok($$('.exm-summary-buf .exm-tmark').some((e) => e.textContent === 'd'), 'remaining mark kept');
+      },
+    },
+    {
+      name: 'marks: the leave-folder question n drops the marks and moves',
+      async run() {
+        keys('d');
+        $$('.exm-folder-buf [data-i]')[3].click();
+        await until(() => $('.exm-echo input'), 2000, 'question');
+        answer('n');
+        await until(() => location.hash === '#sent', 2000, 'moved');
+        eq(window.FX.acted.length, 0, 'nothing done');
+      },
+    },
+    {
+      name: 'marks: the leave-folder question y runs the marks then moves',
+      async run() {
+        keys('d');
+        $$('.exm-folder-buf [data-i]')[3].click();
+        await until(() => $('.exm-echo input'), 2000, 'question');
+        answer('y');
+        await until(() => location.hash === '#sent', 4000, 'moved');
+        eq(window.FX.acted.join(','), 'bru:t01', 'acted');
+      },
+    },
+    ...[['#trash', 'trash'], ['#search/from%3Abob%20in%3Atrash', 'search with in:trash'], ['#search/foo%20in%3Aanywhere', 'search with in:anywhere']].map(([hash, label]) => ({
+      name: `marks: d is refused in ${label}`,
+      async run() {
+        location.hash = hash;
+        await until(() => $('.exm-summary .exm-mode').textContent.includes(hash === '#trash' ? '%trash' : '?'), 2000, 'list');
+        keys('d');
+        ok($('.exm-echo').classList.contains('exm-warn'), `echo: ${echo()}`);
+        ok(!$$('.exm-summary-buf .exm-tmark').some((e) => e.textContent === 'd'), 'no mark');
+      },
+    })),
+    {
+      name: 'marks: archive is refused outside the inbox',
+      async run() {
+        location.hash = '#all';
+        await until(() => $('.exm-summary .exm-mode').textContent.includes('%all'), 2000, 'list');
+        keys('e');
+        eq(echo(), t('archiveInboxOnly'), 'echo');
+      },
+    },
+    {
+      name: 'marks: o asks the destination with completion',
+      async run() {
+        keys('o');
+        const input = await until(() => $('.exm-echo input'), 2000, 'prompt');
+        input.value = '%tr';
+        key('Tab', {}, input);
+        eq(input.value, '%trash', 'completed');
+        key('Enter', {}, input);
+        eq($$('.exm-summary-buf .exm-tmark')[0].textContent, 'o', 'mark');
+      },
+    },
+    {
+      name: 'marks: m a then m d turns every row into d',
+      async run() {
+        keys('m a');
+        keys('m d');
+        ok($$('.exm-summary-buf .exm-tmark').every((e) => e.textContent === 'd'), 'all d');
+      },
+    },
+    {
+      name: 'reply: C-u a replies to all',
+      async run() {
+        keys('SPC');
+        await sleep(300);
+        key('u', { ctrlKey: true });
+        keys('a');
+        await until(() => ta(), 5000, 'draft');
+        eq(window.FX.lastReply, window.FX.lang === 'ja' ? '全員に返信' : 'Reply all', 'button');
+      },
+    },
+    {
+      name: 'draft: C-c C-k asks yes or no again, then discards',
+      async run() {
+        const area = await newDraft();
+        area.focus();
+        key('c', { ctrlKey: true }, area);
+        key('k', { ctrlKey: true }, area);
+        let input = await until(() => $('.exm-echo input'), 2000, 'prompt');
+        input.value = 'maybe';
+        key('Enter', {}, input);
+        input = await until(() => $('.exm-echo input'), 2000, 'asked again');
+        ok(echo().includes(t('answerYesNo')), 'hint');
+        input.value = 'yes';
+        key('Enter', {}, input);
+        await until(() => !ta(), 2000, 'closed');
+        eq(window.FX.discarded, 1, 'discarded');
+      },
+    },
+    {
+      name: 'draft: saving after Gmail closed the compose window warns and keeps the text',
+      async run() {
+        const area = await newDraft();
+        area.value += 'keep me';
+        area.dispatchEvent(new Event('input'));
+        $('[role="dialog"].compose').remove();
+        area.focus();
+        key('x', { ctrlKey: true }, area);
+        key('s', { ctrlKey: true }, area);
+        await sleep(200);
+        eq(echo(), t('composeGone'), 'echo');
+        ok(ta()?.value.includes('keep me'), 'text kept');
+      },
+    },
+    {
+      name: 'draft: . finishing while drafting keeps the draft buffer',
+      query: 'clip=1&clipdelay=1200',
+      async run() {
+        keys('SPC');
+        await until(() => $('.exm-message-buf').textContent.includes(t('clippedHint').trim()), 3000, 'hint');
+        keys('.');
+        await newDraft();
+        await sleep(1800);
+        ok(ta()?.isConnected, 'draft buffer kept');
+        ok(html.classList.contains('exm-drafting'), 'drafting');
+      },
+    },
+    {
+      name: 'draft: keys while focus left the draft go back to the draft',
+      async run() {
+        await newDraft();
+        $('#exm').focus();
+        for (const k of ['n', ' ', '?', 'M']) keys(k === ' ' ? 'SPC' : k);
+        await sleep(100);
+        ok(ta()?.isConnected, 'draft buffer kept');
+        eq(document.activeElement, ta(), 'focus back in the draft');
+      },
+    },
+    {
+      name: 'draft: saving during address completion waits for it',
+      async run() {
+        const area = await newDraft('al');
+        area.focus();
+        area.setSelectionRange(6, 6);
+        key('Tab', {}, area);
+        key('x', { ctrlKey: true }, area);
+        key('s', { ctrlKey: true }, area);
+        await sleep(50);
+        ok(!echo().includes(t('pushMismatch')), `echo: ${echo()}`);
+        eq(echo(), t('draftBusy'), 'busy');
+      },
+    },
+    {
+      name: 'keys: C-g quits the minibuffer by the letter, not the key position',
+      async run() {
+        keys('g');
+        const input = await until(() => $('.exm-echo input'), 2000, 'prompt');
+        key('g', { ctrlKey: true, code: 'KeyI' }, input); // Dvorak などで g の位置が違う
+        ok(!$('.exm-echo input'), 'closed');
+        eq(echo(), t('quit'), 'echo');
+      },
+    },
+    {
+      name: 'draft: C-c followed by plain g is an undefined key',
+      async run() {
+        const area = await newDraft();
+        area.focus();
+        key('c', { ctrlKey: true }, area);
+        key('g', {}, area);
+        eq(echo(), t('undefinedKey', 'C-c g'), 'echo');
+      },
+    },
+
+    // ---------- スヌーズ ----------
+    ...['0900', '09:00', '9:00', '０９：００'].map((text) => ({
+      name: `snooze: z ${text} snoozes the row until the next 9:00`,
+      async run() {
+        const id = window.FX.data.rows[0].id;
+        keys('z');
+        await snoozeAnswer(text);
+        await until(() => window.FX.snoozed.length, 4000, 'snoozed');
+        const s = window.FX.snoozed[0];
+        eq(s.id, id, 'row');
+        eq(s.date, gmailDate(nextAt(9, 0)), 'date');
+        eq(s.time, '9:00', 'time');
+        await until(() => !$('.exm-echo').classList.contains('exm-warn') && echo().includes('9:00'), 2000, `echo: ${echo()}`);
+        eq(window.FX.acted.length, 0, 'no preset or other button');
+      },
+    })),
+    {
+      name: 'snooze: z with month/day and time',
+      async run() {
+        const d = new Date();
+        d.setDate(d.getDate() + 1);
+        keys('z');
+        await snoozeAnswer(`${d.getMonth() + 1}/${d.getDate()} 2330`);
+        await until(() => window.FX.snoozed.length, 4000, 'snoozed');
+        eq(window.FX.snoozed[0].date, gmailDate(d), 'date');
+        eq(window.FX.snoozed[0].time, '23:30', 'time');
+      },
+    },
+    {
+      name: 'snooze: a past time shows the error from Gmail and cancels',
+      async run() {
+        const d = new Date();
+        const n = lines().length;
+        keys('z');
+        await snoozeAnswer(`${d.getMonth() + 1}/${d.getDate()} 0:00`);
+        await until(() => window.FX.snoozeCancelled, 4000, 'cancelled');
+        ok(echo().includes(window.FX.lang === 'ja' ? '無効な時間です' : 'Invalid time'), `echo: ${echo()}`);
+        ok($('.exm-echo').classList.contains('exm-warn'), 'warn');
+        eq(window.FX.snoozed.length, 0, 'not snoozed');
+        ok(!$('[role="dialog"].uW2Fw-bHo'), 'dialog closed');
+        eq(lines().length, n, 'row kept');
+      },
+    },
+    {
+      name: 'snooze: an unreadable time is refused before touching Gmail',
+      async run() {
+        keys('z');
+        await snoozeAnswer('abc');
+        eq(echo(), t('snoozeBadTime', 'abc'), 'echo');
+        ok(!$('[role="menu"].brx'), 'no menu');
+      },
+    },
+    {
+      name: 'snooze: Tab shows how the time is read',
+      async run() {
+        keys('z');
+        const input = await until(() => $('.exm-echo input'), 2000, 'prompt');
+        input.value = '0900';
+        key('Tab', {}, input);
+        ok(echo().includes('9:00'), `echo: ${echo()}`);
+        eq(input.value, '0900', 'input kept');
+      },
+    },
+    {
+      name: 'snooze: Z marks the row and x snoozes it',
+      async run() {
+        keys('Z');
+        await snoozeAnswer('0900');
+        eq(tmarks()[0], 'z', 'mark');
+        eq(window.FX.snoozed.length, 0, 'not yet');
+        keys('x');
+        await until(() => window.FX.snoozed.length, 4000, 'snoozed');
+        eq(window.FX.snoozed[0].time, '9:00', 'time');
+      },
+    },
+    {
+      name: 'snooze: m z turns * lines into z',
+      async run() {
+        keys('* *');
+        keys('m z');
+        await snoozeAnswer('1830');
+        eq(tmarks().filter((m) => m === 'z').length, 2, 'two z');
+        keys('x');
+        await until(() => window.FX.snoozed.length === 2, 6000, 'snoozed two');
+        ok(window.FX.snoozed.every((s) => s.time === '18:30'), 'time');
+      },
+    },
+    {
+      name: 'snooze: refused outside the inbox',
+      async run() {
+        location.hash = '#all';
+        await until(() => $('.exm-summary .exm-mode').textContent.includes('%all'), 2000, 'list');
+        keys('z');
+        eq(echo(), t('snoozeInboxOnly'), 'echo');
+        ok(!$('.exm-echo input'), 'no prompt');
+      },
+    },
+    {
+      name: 'snooze: English Gmail gets its own date and time format',
+      query: 'lang=en',
+      async run() {
+        keys('z');
+        await snoozeAnswer('0900');
+        await until(() => window.FX.snoozed.length, 4000, 'snoozed');
+        eq(window.FX.snoozed[0].date, gmailDate(nextAt(9, 0)), 'date');
+        eq(window.FX.snoozed[0].time, '9:00 AM', 'time');
+      },
+    },
+
+    // ---------- キーの一覧の絞り込みと、Gmail の設定 (C-O) ----------
+    {
+      name: 'helpwin: the filter box narrows the rows',
+      query: 'pip=1',
+      async run() {
+        key('?', { ctrlKey: true, shiftKey: true, code: 'Slash' });
+        const f = await until(() => $('iframe.fake-pip'), 2000, 'window');
+        await sleep(50);
+        const doc = f.contentDocument;
+        const input = doc.querySelector('input.exm-filter');
+        ok(input, 'filter box');
+        const rows = () => [...doc.querySelectorAll('tr')].filter((tr) => !tr.hidden);
+        const keyRows = () => rows().filter((tr) => tr.querySelector('td.k'));
+        const all = keyRows().length;
+        const type = (v) => {
+          input.value = v;
+          input.dispatchEvent(new f.contentWindow.Event('input'));
+        };
+        type('c-c');
+        ok(keyRows().length > 1 && keyRows().length < all, `rows: ${keyRows().length}`);
+        ok(keyRows().every((tr) => tr.textContent.toLowerCase().includes('c-c')), 'only C-c rows');
+        ok(rows().some((tr) => tr.textContent === t('helpSec_draft')), 'draft section shown');
+        ok(!rows().some((tr) => tr.textContent === t('helpSec_view')), 'view section hidden');
+        type(t('help_snooze').slice(0, 4));
+        ok(keyRows().some((tr) => tr.textContent.includes('z  Z')), 'by description');
+        type('nothing-matches-this');
+        eq(keyRows().length, 0, 'none');
+        ok(!doc.querySelector('.exm-nomatch').hidden, 'no match note');
+        eq(doc.querySelector('.exm-nomatch').textContent, t('helpNoMatch'), 'note text');
+        input.dispatchEvent(new f.contentWindow.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        eq(input.value, '', 'Escape clears');
+        eq(keyRows().length, all, 'all rows back');
+        ok(doc.querySelector('.exm-nomatch').hidden, 'note hidden');
+      },
+    },
+    {
+      name: 'helpwin: typing in the filter box stays in the window',
+      query: 'pip=1',
+      async run() {
+        key('?', { ctrlKey: true, shiftKey: true, code: 'Slash' });
+        const f = await until(() => $('iframe.fake-pip'), 2000, 'window');
+        await sleep(50);
+        const input = f.contentDocument.querySelector('input.exm-filter');
+        const before = $('.exm-summary-buf .exm-cur').dataset.i;
+        let focused = 0;
+        const orig = window.focus;
+        window.focus = () => focused++;
+        try {
+          for (const k of ['j', 'd', 'x']) {
+            const e = new f.contentWindow.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true });
+            input.dispatchEvent(e);
+            ok(!e.defaultPrevented, `${k} not prevented`);
+          }
+        } finally {
+          window.focus = orig;
+        }
+        eq(focused, 0, 'focus not taken');
+        eq($('.exm-summary-buf .exm-cur').dataset.i, before, 'cursor not moved');
+        ok(!$$('.exm-summary-buf .exm-tmark').some((e) => e.textContent === 'd'), 'no mark');
+      },
+    },
+    {
+      name: 'helpwin: the fallback page has the filter box too',
+      async run() {
+        const f = window.FX.el('iframe', { src: '/helppage.html' });
+        document.body.append(f);
+        const input = await until(() => f.contentDocument?.querySelector('input.exm-filter'), 3000, 'filter box');
+        input.value = 'C-x';
+        input.dispatchEvent(new f.contentWindow.Event('input'));
+        const shown = [...f.contentDocument.querySelectorAll('tr')].filter((tr) => !tr.hidden && tr.querySelector('td.k'));
+        ok(shown.length && shown.every((tr) => tr.textContent.toLowerCase().includes('c-x')), 'filtered');
+      },
+    },
+    {
+      name: 'keys: C-O hides the screen and opens the Gmail settings',
+      async run() {
+        key('O', { ctrlKey: true, shiftKey: true, code: 'KeyO' });
+        await until(() => !html.classList.contains('exm-on'), 2000, 'hidden');
+        eq(location.hash, '#settings/general', 'hash');
+        // また表示すると、設定の前の一覧に戻る
+        window.FX.listener({ type: 'exm-toggle' }, {}, () => {});
+        await until(() => html.classList.contains('exm-on'), 2000, 'shown');
+        await until(() => !location.hash.startsWith('#settings'), 2000, `back to the list: ${location.hash}`);
+      },
+    },
+    {
+      name: 'keys: C-o without Shift does not open the Gmail settings',
+      async run() {
+        key('O', { ctrlKey: true, code: 'KeyO' }); // CapsLock がオンのときの Ctrl+o
+        key('o', { ctrlKey: true, code: 'KeyO' });
+        await sleep(200);
+        ok(html.classList.contains('exm-on'), 'still shown');
+        ok(!location.hash.startsWith('#settings'), 'no settings');
+      },
+    },
+
+    ...[['ja', 'Gmail のデスクトップ通知を有効にしてください。'], ['en', 'Enable desktop notifications for Gmail.']].map(([lang, text]) => ({
+      name: `toast: the desktop notification request tells how to enable it (${lang})`,
+      query: `lang=${lang}`,
+      async run() {
+        document.body.append(window.FX.el('div', { class: 'bAq', text }));
+        await until(() => echo().includes(text), 2000, 'mirrored');
+        ok(echo().includes(t('desktopNotifyHint')), `echo: ${echo()}`);
+      },
+    })),
+    {
+      name: 'toast: other Gmail notices get no notification hint',
+      async run() {
+        document.body.append(window.FX.el('div', { class: 'bAq', text: 'スレッドをゴミ箱に移動しました。' }));
+        await until(() => echo().includes('ゴミ箱'), 2000, 'mirrored');
+        ok(!echo().includes(t('desktopNotifyHint')), `echo: ${echo()}`);
+      },
+    },
+
+    {
+      name: 'keys: leaving the Gmail settings opened by C-O (Cancel) shows the screen again',
+      async run() {
+        location.hash = '#sent';
+        await until(() => $('.exm-summary .exm-mode').textContent.includes('%sent'), 2000, 'list');
+        key('O', { ctrlKey: true, shiftKey: true, code: 'KeyO' });
+        await until(() => location.hash === '#settings/general', 2000, 'settings');
+        ok(!html.classList.contains('exm-on'), 'hidden');
+        // Gmail の設定の「キャンセル」は、設定を開く前の一覧に戻る
+        location.hash = '#sent';
+        await until(() => html.classList.contains('exm-on'), 2000, 'shown again');
+        eq(location.hash, '#sent', 'hash');
+      },
+    },
+    {
+      name: 'keys: moving between settings tabs keeps the Gmail settings shown',
+      async run() {
+        key('O', { ctrlKey: true, shiftKey: true, code: 'KeyO' });
+        await until(() => location.hash === '#settings/general', 2000, 'settings');
+        location.hash = '#settings/labels';
+        await sleep(300);
+        ok(!html.classList.contains('exm-on'), 'still hidden');
+      },
+    },
+    {
+      name: 'keys: the screen hidden with ` stays hidden when leaving the settings',
+      async run() {
+        keys('`');
+        await until(() => !html.classList.contains('exm-on'), 2000, 'hidden');
+        location.hash = '#settings/general';
+        await sleep(100);
+        location.hash = '#inbox';
+        await sleep(300);
+        ok(!html.classList.contains('exm-on'), 'still hidden');
+      },
+    },
+    {
+      name: 'start: Gmail opened on its settings waits until the settings are left',
+      query: 'hash=%23settings%2Fgeneral',
+      async run() {
+        await sleep(300);
+        ok(!html.classList.contains('exm-on'), 'hidden on the settings');
+        eq(location.hash, '#settings/general', 'settings kept');
+        location.hash = '#inbox';
+        await until(() => html.classList.contains('exm-on'), 2000, 'shown after leaving');
       },
     },
 

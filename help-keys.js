@@ -18,7 +18,8 @@ const EXM_HELP = [
   ['help_mark', 'd  o  e  *'],
   ['help_exec', 'x'],
   ['help_unmark', 'u  U  m u'],
-  ['help_target', 'm d  m o  m a'],
+  ['help_snooze', 'z  Z'],
+  ['help_target', 'm d  m o  m z  m a'],
   ['help_toggleUnread', '!'],
   ['help_star', '$'],
   ['help_undo', 'C-/'],
@@ -36,6 +37,7 @@ const EXM_HELP = [
   ['help_window', 'C-?'],
   ['help_hide', '`  Q'],
   ['help_options', 'O'],
+  ['help_gmailSettings', 'C-O'],
   ['help_resize', 'C-x }  C-x {  C-x ^'],
 ];
 
@@ -60,7 +62,17 @@ th { text-align: left; color: var(--sec); font-weight: bold; padding: 10px 0 2px
 td { padding: 1px 0; vertical-align: top; }
 td.k { color: var(--key); white-space: pre; padding-right: 2ch; width: 1%; }
 p { color: var(--dim); margin: 10px 0 0; }
+header { position: sticky; top: 0; background: var(--bg); padding-bottom: 4px; }
+input.exm-filter {
+  width: 100%; box-sizing: border-box; font: inherit; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--line); padding: 2px 6px; outline: none;
+}
+input.exm-filter:focus { border-color: var(--key); }
+input.exm-filter::placeholder { color: var(--dim); }
 `;
+
+// C-? (Ctrl+Shift+/) か。配列によって e.key が ? にならないこともあるので、キーの位置でも見る
+const exmHelpWindowKey = (e) => e.ctrlKey && !e.altKey && !e.metaKey && (e.key === '?' || (e.code === 'Slash' && e.shiftKey));
 
 // キーの一覧を doc の中に作る (innerHTML は使わない)。t は文言を返す関数
 function exmHelpDoc(doc, t) {
@@ -71,13 +83,18 @@ function exmHelpDoc(doc, t) {
     return e;
   };
   const table = el('table');
+  const sections = []; // [見出しの行, [キーの行と、絞り込みに使う文字]]
   for (const [key, keys] of EXM_HELP) {
     const tr = el('tr');
     if (keys == null) {
       const th = el('th', '', t(key));
       th.colSpan = 2;
       tr.append(th);
-    } else tr.append(el('td', 'k', keys), el('td', '', t(key)));
+      sections.push([tr, []]);
+    } else {
+      tr.append(el('td', 'k', keys), el('td', '', t(key)));
+      sections.at(-1)[1].push([tr, `${keys} ${t(key)}`.toLowerCase()]);
+    }
     table.append(tr);
   }
   doc.title = `${t('appName')} - ${t('helpTitle')}`;
@@ -85,5 +102,38 @@ function exmHelpDoc(doc, t) {
   const sheet = new doc.defaultView.CSSStyleSheet();
   sheet.replaceSync(EXM_HELP_CSS);
   doc.adoptedStyleSheets = [sheet];
-  doc.body.replaceChildren(el('h1', '', doc.title), table, el('p', '', t('helpWindowNote')));
+
+  // 絞り込み: 空白で区切った語をすべて含む行 (キーか説明。大文字・小文字は区別しない) だけを出す。Escape で空にする
+  const filter = el('input', 'exm-filter');
+  filter.type = 'search';
+  filter.placeholder = t('helpFilter');
+  filter.spellcheck = false;
+  filter.autocomplete = 'off';
+  const none = el('p', 'exm-nomatch', t('helpNoMatch'));
+  none.hidden = true;
+  const apply = () => {
+    const words = filter.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let any = false;
+    for (const [head, rows] of sections) {
+      let hit = false;
+      for (const [tr, text] of rows) {
+        tr.hidden = !words.every((w) => text.includes(w));
+        hit ||= !tr.hidden;
+      }
+      head.hidden = !hit;
+      any ||= hit;
+    }
+    none.hidden = any;
+  };
+  filter.addEventListener('input', apply);
+  filter.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !filter.value) return;
+    e.preventDefault();
+    filter.value = '';
+    apply();
+  });
+  const header = el('header');
+  header.append(el('h1', '', doc.title), filter);
+  doc.body.replaceChildren(header, table, none, el('p', '', t('helpWindowNote')));
+  return filter;
 }

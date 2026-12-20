@@ -89,8 +89,14 @@
   "help_options": {
     "message": "設定を開く"
   },
+  "help_gmailSettings": {
+    "message": "Gmail の設定を開く (端末風の画面を閉じる)"
+  },
   "undoHint": {
     "message": "(C-/ で取り消し)"
+  },
+  "desktopNotifyHint": {
+    "message": "(有効にするには: C-O で Gmail の設定を開き、「全般」の「デスクトップ通知」で「新着メール通知 ON」を選んで保存。Chrome が聞いてきたら「許可」)"
   },
   "opening": {
     "message": "$NAME$ を開いています...",
@@ -413,8 +419,11 @@
   "help_unmark": {
     "message": "印を外す / 指定した印をすべて外す / すべて外す"
   },
+  "help_snooze": {
+    "message": "スヌーズ: すぐ / 印を付ける (日時は 9:00 や 12/24 0900)"
+  },
   "help_target": {
-    "message": "* の行に d / o の印を付ける / すべての行に *"
+    "message": "* の行に d / o / z の印を付ける / すべての行に *"
   },
   "cannotMarkHere": {
     "message": "$FOLDER$ では d や o の印を付けられません (完全に削除になることがあるため)",
@@ -498,5 +507,67 @@
   },
   "helpWindowClosed": {
     "message": "キーの一覧のウィンドウを閉じました"
+  },
+  "promptSnooze": {
+    "message": "スヌーズ (日時): "
+  },
+  "snoozeFormats": {
+    "message": "9:00 / 0900 = 次のその時刻  12/24 9:00 = その日時  12/24 = その日"
+  },
+  "snoozeBadTime": {
+    "message": "$TEXT$ は日時として読めません (9:00 / 0900 / 12/24 9:00 の形で)",
+    "placeholders": {
+      "text": {
+        "content": "$1"
+      }
+    }
+  },
+  "snoozing": {
+    "message": "スヌーズしています..."
+  },
+  "snoozedUntil": {
+    "message": "$WHEN$ までスヌーズしました",
+    "placeholders": {
+      "when": {
+        "content": "$1"
+      }
+    }
+  },
+  "snoozeMark": {
+    "message": "$WHEN$ までスヌーズします (x で実行)",
+    "placeholders": {
+      "when": {
+        "content": "$1"
+      }
+    }
+  },
+  "snoozeFailed": {
+    "message": "スヌーズできませんでした: $WHY$",
+    "placeholders": {
+      "why": {
+        "content": "$1"
+      }
+    }
+  },
+  "snoozeInboxOnly": {
+    "message": "スヌーズは受信トレイ (とそのタブ) でだけ使えます"
+  },
+  "snoozeNoMenu": {
+    "message": "Gmail のスヌーズのメニューが開きませんでした"
+  },
+  "snoozeNoDialog": {
+    "message": "Gmail の「日付と時間を選択」が開きませんでした"
+  },
+  "snoozeRejected": {
+    "message": "Gmail が日時を受け付けませんでした"
+  },
+  "snoozeNotGone": {
+    "message": "スヌーズできたか確かめられませんでした (行が一覧に残っています)"
+  },
+  "helpFilter": {
+    "message": "絞り込み (キーや説明の一部。Escape で消す)"
+  },
+  "helpNoMatch": {
+    "message": "合うキーはありません"
   }
 }

@@ -19,8 +19,16 @@ const fixture = join(here, 'fixture');
 const filter = process.argv[2] || '';
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png' };
-const server = createServer((req, res) => {
-  const p = decodeURIComponent(req.url.split('?')[0]);
+const server = createServer(async (req, res) => {
+  let p;
+  try {
+    p = decodeURIComponent(req.url.split('?')[0]);
+  } catch {
+    res.writeHead(400);
+    return res.end('bad request');
+  }
+  const delay = Number(new URL(req.url, 'http://x').searchParams.get('delay') || 0);
+  if (delay) await new Promise((r) => setTimeout(r, delay));
   const base = p.startsWith('/ext/') ? root : fixture;
   const file = normalize(join(base, p.startsWith('/ext/') ? p.slice(5) : p));
   if (!file.startsWith(base + sep) || !existsSync(file)) {
@@ -107,7 +115,11 @@ try {
     let result;
     try {
       await open(`case=${encodeURIComponent(c.name)}&${c.query}`);
-      result = await evaluate(`window.__run(${JSON.stringify(c.name)})`);
+      // 1 つのテストが止まっても全体が止まらないように、30 秒で打ち切る
+      result = await Promise.race([
+        evaluate(`window.__run(${JSON.stringify(c.name)})`),
+        new Promise((resolve) => setTimeout(() => resolve({ ok: false, error: 'timed out (30 s)' }), 30000)),
+      ]);
       if (process.env.EXM_SHOTS) {
         const shot = await send('Page.captureScreenshot', { format: 'png' });
         writeFileSync(join(process.env.EXM_SHOTS, `${c.name.replace(/\W+/g, '_')}.png`), Buffer.from(shot.result.data, 'base64'));
@@ -135,4 +147,5 @@ try {
   }
 }
 console.log(`\n${passed} passed, ${failed} failed`);
-process.exit(failed ? 1 : 0);
+if (!passed && !failed) console.error(`"${filter}" に合うテストがありません`);
+process.exit(failed || !passed ? 1 : 0);

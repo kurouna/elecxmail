@@ -22,7 +22,7 @@ Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), 
 - **Minibuffer**: type folder names and searches in the echo area at the bottom. `Tab` completes folder names.
 - **Terminal-style drafts**: new mail, replies and forwards are written as plain text, headers and body, in a draft buffer in the message pane. `C-c C-c` sends.
 - **Gmail stays Gmail**: data is read from the Gmail page you have open, and actions press Gmail's own buttons. Drafts are copied into Gmail's compose window, kept behind the screen, and sent from there.
-- **Wanderlust-style marks**: `d` (trash) and `e` (archive) only put a mark on the line, and `x` executes all marks. Summary lines and mode lines follow Wanderlust's format too.
+- **Wanderlust-style marks**: `d` (trash) and `e` (archive) only put a mark on the line, and `x` executes all marks. `z` snoozes until a time you type, like `9:00` or `12/24 0900`. Summary lines and mode lines follow Wanderlust's format too.
 - **Back to Gmail any time**: `` ` `` (backquote) hides the terminal screen and shows it again. The toolbar button toggles it too.
 - **Themes**: dark (Emacs-like), light, or follow the system.
 - **Japanese and English**: the interface follows your browser language (Japanese, otherwise English).
@@ -51,9 +51,11 @@ Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), 
 | `o` | Put the refile mark `o` (to `%all` = archive, or `%trash`) |
 | `e` | Put the archive mark (an `o` to `%all`) |
 | `*` | Put the target mark `*` |
+| `z` | Snooze (asks until when, and snoozes at once) |
+| `Z` | Put the snooze mark `z` (asks until when; `x` executes) |
 | `x` | Execute the marks |
 | `u` / `U` | Unmark this line / unmark lines by mark |
-| `m d` `m o` | Turn `*` lines into `d` / `o` |
+| `m d` `m o` `m z` | Turn `*` lines into `d` / `o` / `z` |
 | `m a` / `m u` | Mark all lines with `*` / remove all marks |
 | `!` | Toggle read / unread |
 | `$` | Toggle star |
@@ -66,14 +68,28 @@ Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), 
 | `C-?` | Keep the keys open in a separate window (press again to close) |
 | `` ` `` / `Q` | Hide the terminal screen (`` ` `` shows it again) |
 | `O` | Open the options |
+| `C-O` | Hide the terminal screen and open the Gmail settings (Ctrl+Shift+O; leaving the settings, with Cancel for example, brings the terminal screen back) |
 | `C-x }` `C-x {` | Make the current pane wider / narrower |
 | `C-x ^` | Make the current pane taller |
 
 ### Marks
 
-As in Wanderlust, trash and archive do not run at once: you put a mark at the left of the line and execute all marks with `x`. Putting a mark moves the cursor to the next line, and `n` / `p` skip lines marked `d`. A line marked `d` or `o` refuses other marks until you remove it with `u`. If you leave the folder or page with marks, you are asked `Execute marks in %inbox?` (`n` discards them).
+As in Wanderlust, trash and archive do not run at once: you put a mark at the left of the line and execute all marks with `x`. Putting a mark moves the cursor to the next line, and `n` / `p` skip lines marked `d`. A line marked `d`, `o` or `z` refuses other marks until you remove it with `u`. If you leave the folder or page with marks, you are asked `Execute marks in %inbox?` (`n` discards them).
 
 Gmail has no folders to move mail into, so `o` can only refile to `%all` (archive) and `%trash`. Move mail to labels in Gmail itself. Archiving (`e` and `o %all`) works only in `%inbox` and its category tabs (elsewhere archived rows stay in the list, so success cannot be checked). In `%trash`, `%spam`, `%drafts` and searches with `in:trash`, `in:anywhere` and the like, the row's delete button may delete forever, so `d` and `o` marks are refused there. `x` also checks that the button it presses says Delete or Archive. `C-g` stops the rest of `x`.
+
+### Snooze
+
+`z` asks in the minibuffer until when, and snoozes the line at once. To snooze several lines together, put the mark `z` with `Z` and execute with `x` (`m z` for `*` lines). `x` runs `d`, then `o`, then `z`.
+
+| Input | Until |
+| --- | --- |
+| `9:00` `09:00` `0900` `900` | The next 9:00 (tomorrow if 9:00 today has passed) |
+| `12/24 9:00` `12/24 0900` | December 24 at 9:00 (next year if that day is before today and no year is given) |
+| `2027/1/5 9:00` | With a year |
+| `12/24` | December 24 (at Gmail's default time, 8:00 AM) |
+
+Full-width digits work too. `Tab` shows how the input is read (like `12/24(Thu) 9:00`). The date and time are typed into Gmail's own "Pick date & time" dialog and saved, so when Gmail refuses them (a time in the past, for example) its error (like "Invalid time") is shown in the echo area and nothing is snoozed. Snooze works only in `%inbox` and its category tabs (as with archiving, elsewhere the line stays in the list, so success cannot be checked). Snoozed mail is in `%snoozed`.
 
 ### Display
 
@@ -85,14 +101,15 @@ Right after `C-x }` and friends, `}` `{` `^` repeat without `C-x` (like Emacs re
 
 Keys are ignored while you type in a text box. Ctrl keys such as `C-v` work with `CapsLock` on.
 
-`a` `A` `C-u a` `f` `d` `e` `o` `*` `u` `U` `m` `x` `!` `$` act on summary lines, so they do nothing in the folder pane (press `Tab` to move to the summary first).
+`a` `A` `C-u a` `f` `d` `e` `o` `z` `Z` `*` `u` `U` `m` `x` `!` `$` act on summary lines, so they do nothing in the folder pane (press `Tab` to move to the summary first).
 
 ### Key list window
 
 `C-?` (Ctrl+Shift+/) opens the key list in a small separate window. It stays on top of other windows (Chrome's Picture-in-Picture), so you can keep it in view while you work in the Gmail tab. Use it as a cheat sheet until the keys become second nature.
 
-- Keys pressed while that window has focus still drive the terminal screen.
-- Press `C-?` again or close the window to hide it. It also closes when the Gmail tab is closed or reloaded.
+- Type in the box at the top to show only lines whose key or description contains the text (like `C-c` or `snooze`; words separated by spaces must all match). `Escape` clears it.
+- Keys pressed while that window has focus still drive the terminal screen (except while typing in the filter box).
+- Press `C-?` again or close the window to hide it. It also closes when the Gmail tab is closed or reloaded (the normal window described below stays; close it yourself).
 - `C-?` works in the draft buffer too.
 - If a Picture-in-Picture window cannot be opened, a normal window is used instead (it goes behind Gmail when you click the Gmail window).
 
@@ -200,7 +217,7 @@ Set `CHROME` to point at another Chrome. Set `EXM_SHOTS` to a folder to save a P
 
 ## Changelog
 
-- **0.1.0** (2026-12-20): First version, including the `C-?` key list window, `` C-c ` `` from the draft and the tests.
+- **0.1.0** (2026-12-20): First version, including the `C-?` key list window, `` C-c ` `` from the draft, `z` / `Z` snooze and the tests.
 
 ## Trademarks
 
