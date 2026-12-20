@@ -1264,6 +1264,25 @@
       },
     },
 
+    // ---------- メッセージの Date: に曜日 ----------
+    ...['ja', 'en'].map((lang) => ({
+      name: `message: the Date header shows the weekday in English (${lang})`,
+      query: `lang=${lang}`,
+      async run() {
+        keys('SPC');
+        await until(() => $$('.exm-message-buf .exm-hdr').length, 3000, 'message');
+        const r = window.FX.data.rows[0];
+        const th = window.FX.data.threads[r.thread];
+        const [mo, d, hh, mm] = (th ? th.messages[0] : r).at;
+        const at = new Date(2026, mo - 1, d, hh, mm);
+        const off = -at.getTimezoneOffset();
+        const tz = `${off < 0 ? '-' : '+'}${String(Math.floor(Math.abs(off) / 60)).padStart(2, '0')}${String(Math.abs(off) % 60).padStart(2, '0')}`;
+        const want = `Date: ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][at.getDay()]}, ${d} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][mo - 1]} 2026 ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${tz}`;
+        const got = $$('.exm-message-buf .exm-hdr').map((e) => e.textContent).find((s) => s.startsWith('Date: '));
+        eq(got, want, 'Date');
+      },
+    })),
+
     // ---------- これまでの機能 (デグレの確認) ----------
     {
       name: 'regression: d d e then x trashes and archives',

@@ -45,6 +45,8 @@
     const h12 = hh % 12 || 12;
     return `${WD_EN[dt.getDay()]}, ${MON[mo - 1]} ${d}, 2026, ${h12}:${String(mm).padStart(2, '0')} ${hh < 12 ? 'AM' : 'PM'}`;
   };
+  // スレッドの中の日時 (.g3 の title)。日本語の Gmail では 2026/12/20 9:13 の形で、曜日がない
+  const threadTitle = (at) => (lang === 'ja' ? `2026/${String(at[0]).padStart(2, '0')}/${String(at[1]).padStart(2, '0')} ${at[2]}:${String(at[3]).padStart(2, '0')}` : title(at));
   const L = lang === 'ja'
     ? { archive: 'アーカイブ', trash: '削除', snooze: 'スヌーズ', reply: '返信', replyAll: '全員に返信', forward: '転送', clip: '[メッセージの一部が表示されています]', clipLink: 'メッセージ全体を表示' }
     : { archive: 'Archive', trash: 'Delete', snooze: 'Snooze', reply: 'Reply', replyAll: 'Reply all', forward: 'Forward', clip: '[Message clipped]', clipLink: 'View entire message' };
@@ -238,7 +240,7 @@
         { role: 'listitem', class: 'adn', 'data-legacy-message-id': i === th.messages.length - 1 ? `${r.id}m` : `${r.id}m${i}` },
         el('span', { class: 'gD', email: m.from[1], name: m.from[0], text: m.from[0] }),
         ...m.to.map(([n, a]) => el('span', { class: 'g2', email: a, name: n, text: n })),
-        el('span', { class: 'g3', title: title(m.at), text: '' }),
+        el('span', { class: 'g3', title: threadTitle(m.at), text: '' }),
         r.thread === 'evil' ? evilMail() : m.html ? newsletter(m.html) : m.body ? clipped(el('div', { class: 'a3s', text: m.body })) : el('span', { class: 'iA g6', text: m.snippet }),
       ),
     );

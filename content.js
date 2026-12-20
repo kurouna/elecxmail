@@ -162,6 +162,18 @@
     return Number.isNaN(d.getTime()) ? null : d;
   }
 
+  // メッセージの Date: の形 (メールのヘッダーと同じ RFC 5322 の書き方。曜日と月は言語によらず英語)。
+  // 例: Sun, 20 Dec 2026 09:13 +0900。読めない日時は Gmail の文字のまま
+  function headerDate(s) {
+    const d = parseDate(s);
+    if (!d) return s;
+    const off = -d.getTimezoneOffset();
+    const tz = `${off < 0 ? '-' : '+'}${pad2(Math.floor(Math.abs(off) / 60))}${pad2(Math.abs(off) % 60)}`;
+    const wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()];
+    const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()];
+    return `${wd}, ${d.getDate()} ${mon} ${d.getFullYear()} ${pad2(d.getHours())}:${pad2(d.getMinutes())} ${tz}`;
+  }
+
   function formatDate(d) {
     // 日時のない行は、曜日の幅 (日本語は全角 1 文字、英語は 3 文字) に合わせた空白にして、桁をそろえる
     const wd = fit(t('weekdays').split(',')[d ? d.getDay() : 0] || '', 3).trimEnd();
@@ -169,7 +181,6 @@
     return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}(${wd})${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
   }
 
-  // 一覧の全数 (Gmail の「1–50 / 1,234 行」の最後の数)。分からなければ *
   // Gmail の「1–50 / 1,234 行」の数 (最後の行の番号と全数)。分からなければ 0
   function pagerNums() {
     const ts = firstShown('.Dj')?.querySelectorAll('.ts');
@@ -874,7 +885,7 @@
       header('From', m.from);
       header('To', m.to);
       header('Subject', th.subject);
-      header('Date', m.date);
+      header('Date', headerDate(m.date));
       if (m.body == null) {
         lines.push(h('div', { class: 'exm-dim' }, `  ${m.snippet}  ${t('collapsed')}`));
         return;
