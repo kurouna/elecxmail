@@ -193,6 +193,7 @@ Sounds good. See you on Tuesday!
 | `help-keys.js` | キーの一覧 (`?` の画面と `C-?` のウィンドウで共有) |
 | `help.html` / `help.js` | キーの一覧のウィンドウ (Picture-in-Picture を開けないとき) |
 | `tests/` | テスト (下記) |
+| `demo/` | 紹介動画用のデモ (下記) |
 | `options.html` / `options.js` | 設定画面 |
 | `_locales/` | 画面の文言と、ストアなどに表示する名前・概要 (日本語・英語) |
 
@@ -208,6 +209,20 @@ node tests/run.mjs draft     # 名前に draft を含むテストだけ
 ```
 
 Chrome の場所は環境変数 `CHROME` で変えられます。`EXM_SHOTS` にフォルダを入れると、各テストの終わりの画面を PNG で保存します。
+
+## デモ (紹介動画の録画用)
+
+テストと同じダミーのデータの Gmail もどきで、決まった順にキーを押して主な機能を見せます。画面の下に字幕、右下に押したキーを表示します。実際の Gmail やメールは使いません。
+
+```sh
+node demo/run.mjs               # 日本語のデモを Chrome の別ウィンドウ (1280x720) で開く
+node demo/run.mjs en            # 英語のデモ
+node demo/run.mjs --speed=1.5   # 速さを変える
+node demo/run.mjs --size=1920x1080
+node demo/run.mjs --no-open     # Chrome を開かずに URL だけ出す
+```
+
+開いたウィンドウを画面の録画 (Windows なら Win+Alt+R や Snipping Tool) で撮り始めてから、ウィンドウをクリックすると始まります (約 70 秒)。Chrome のウィンドウを閉じると終わります。ふだんの Chrome とは別のプロファイルで開くので、入れてある拡張機能は動きません。
 
 ## 注意
 

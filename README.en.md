@@ -193,6 +193,7 @@ Click the toolbar button on a non-Gmail tab, or press `O` on the terminal screen
 | `help-keys.js` | Key list (shared by the `?` screen and the `C-?` window) |
 | `help.html` / `help.js` | Key list window (when Picture-in-Picture cannot be used) |
 | `tests/` | Tests (see below) |
+| `demo/` | Demo for an introduction video (see below) |
 | `options.html` / `options.js` | Options page |
 | `_locales/` | Interface text, plus the name and summary shown in the store (Japanese and English) |
 
@@ -208,6 +209,20 @@ node tests/run.mjs draft     # only tests with "draft" in the name
 ```
 
 Set `CHROME` to point at another Chrome. Set `EXM_SHOTS` to a folder to save a PNG of the screen at the end of each test.
+
+## Demo (for recording a video)
+
+On the same Gmail look-alike with dummy data as the tests, the demo presses keys in a fixed order to show the main features, with captions at the bottom and the pressed keys at the bottom right. No real Gmail or mail is used.
+
+```sh
+node demo/run.mjs               # Japanese demo in a separate Chrome window (1280x720)
+node demo/run.mjs en            # English demo
+node demo/run.mjs --speed=1.5   # change the speed
+node demo/run.mjs --size=1920x1080
+node demo/run.mjs --no-open     # print the URL without opening Chrome
+```
+
+Start your screen recording, then click the window to start (about 70 seconds). Closing the Chrome window ends it. It opens with a separate Chrome profile, so your installed extensions do not run.
 
 ## Notes
 
