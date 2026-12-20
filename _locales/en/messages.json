@@ -90,7 +90,7 @@
     "message": "Open the options"
   },
   "undoHint": {
-    "message": "(u: undo)"
+    "message": "(C-/: undo)"
   },
   "opening": {
     "message": "Opening $NAME$...",
@@ -229,9 +229,6 @@
   "draftSaved": {
     "message": "Draft saved."
   },
-  "help_draft": {
-    "message": "Draft: send / discard / save and close / save"
-  },
   "undefinedKey": {
     "message": "$KEY$ is undefined.",
     "placeholders": {
@@ -294,10 +291,10 @@
     "message": "Copying to the compose window. Please wait"
   },
   "pushMismatch": {
-    "message": "Could not copy the draft to the Gmail compose window. Press ` to go back to Gmail and check the recipients and body"
+    "message": "Could not copy the draft to the Gmail compose window. Press ` (C-c ` in the draft) to go back to Gmail and check the recipients and body"
   },
   "sendFailed": {
-    "message": "Could not send. Press ` to go back to Gmail and check"
+    "message": "Could not send. Press ` (C-c ` in the draft) to go back to Gmail and check"
   },
   "draftResumed": {
     "message": "Back to your unfinished draft (C-c C-k to discard)"
@@ -447,5 +444,59 @@
   },
   "help_full": {
     "message": "View the entire clipped message"
+  },
+  "lastPage": {
+    "message": "Already on the last page"
+  },
+  "summaryOnly": {
+    "message": "This key works in the summary (Tab to move there)"
+  },
+  "helpSec_view": {
+    "message": "Moving and reading"
+  },
+  "helpSec_folder": {
+    "message": "Folders and lists"
+  },
+  "helpSec_mark": {
+    "message": "Marks (x runs them)"
+  },
+  "helpSec_write": {
+    "message": "Writing and replying"
+  },
+  "helpSec_draft": {
+    "message": "Draft buffer"
+  },
+  "helpSec_other": {
+    "message": "Other"
+  },
+  "help_send": {
+    "message": "Send (asks y or n)"
+  },
+  "help_kill": {
+    "message": "Discard the draft (asks yes or no)"
+  },
+  "help_saveExit": {
+    "message": "Save and close"
+  },
+  "help_save": {
+    "message": "Save"
+  },
+  "help_back": {
+    "message": "Go back to Gmail, keeping the draft"
+  },
+  "help_complete": {
+    "message": "Complete an address or header name (on To: and similar lines)"
+  },
+  "help_window": {
+    "message": "Keep the key list open in a separate window (again to close)"
+  },
+  "helpWindowNote": {
+    "message": "Keep this window open while you work in the Gmail tab. C-? (Ctrl+Shift+/) also closes it."
+  },
+  "helpWindowOpened": {
+    "message": "Opened the key list in a separate window (C-? closes it)"
+  },
+  "helpWindowClosed": {
+    "message": "Closed the key list window"
   }
 }

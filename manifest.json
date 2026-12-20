@@ -19,7 +19,7 @@
   "content_scripts": [
     {
       "matches": ["https://mail.google.com/*"],
-      "js": ["defaults.js", "content.js"],
+      "js": ["defaults.js", "help-keys.js", "content.js"],
       "css": ["elecxmail.css"],
       "run_at": "document_idle"
     }

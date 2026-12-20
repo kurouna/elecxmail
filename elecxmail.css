@@ -8,6 +8,7 @@
   --exm-fg: #c5c8c6;
   --exm-dim: #7c7f7d;
   --exm-cur: #373b41;
+  --exm-cur-dim: #2a2d31; /* 選んでいない欄のカーソルの行 */
   --exm-mode-bg: #2a2d31;
   --exm-mode-fg: #969896;
   --exm-mode-active-bg: #4b5560;
@@ -35,6 +36,7 @@
   --exm-fg: #2b2b2b;
   --exm-dim: #8a8a85;
   --exm-cur: #e4e1d6;
+  --exm-cur-dim: #efede4;
   --exm-mode-bg: #e9e6dc;
   --exm-mode-fg: #6b6b66;
   --exm-mode-active-bg: #3a4a5a;
@@ -178,6 +180,11 @@ html.exm-on.exm-drafting [role='dialog']:not(:has(input[name='subjectbox'])) {
 
 .exm-line.exm-cur.exm-shown {
   background: var(--exm-cur);
+}
+
+/* 選んでいない欄 (モード行が明るくない欄) のカーソルの行は、薄く出す */
+.exm-pane:has(> .exm-mode:not(.exm-active)) .exm-line.exm-cur {
+  background: var(--exm-cur-dim);
 }
 
 .exm-unread {
@@ -423,7 +430,7 @@ html.exm-dragging.exm-drag-h #exm {
 
 #exm[data-theme='dark']
   .exm-html[data-invert]
-  :is(img, video, picture, svg, [background], [style*='url(']):not(:is([background], [style*='url(']) *) {
+  :is(img, video, picture, svg, [background], [style*='url(']):not(:is(picture, svg, [background], [style*='url(']) *) {
   filter: invert(1) hue-rotate(180deg);
 }
 
@@ -444,4 +451,13 @@ html.exm-dragging.exm-drag-h #exm {
 
 .exm-line.exm-m-t :is(.exm-subj, .exm-from) {
   color: var(--exm-mark);
+}
+
+/* キーの一覧 (?) の見出しの行 */
+.exm-help-sec {
+  margin-top: 0.6em;
+}
+
+.exm-help-sec .exm-hk {
+  color: var(--exm-group);
 }

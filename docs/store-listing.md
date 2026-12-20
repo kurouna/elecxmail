@@ -47,7 +47,7 @@ Gmail の画面の上に重ねて表示するだけなので、Gmail の機能�
 左にフォルダ、右上にサマリ、右下にメッセージを表示します。全角文字は半角 2 文字ぶんの幅でそろえます。
 
 ・キーボードだけで操作
-n / p で次と前のメール、Space で読み進め、a で返信、d と x で印を付けてまとめてゴミ箱へ、g でフォルダへ移動、/ で検索。? でキーの一覧を表示します。
+n / p で次と前のメール、Space で読み進め、a で返信、d と x で印を付けてまとめてゴミ箱へ、g でフォルダへ移動、/ で検索。? でキーの一覧を表示し、Ctrl+Shift+/ なら一覧を別ウィンドウに出したまま操作できます。
 
 ・HTML メールも表示
 書式のあるメールは HTML のまま表示し、M キーで文字だけの表示と切り替えられます。HTML は明るい背景の上に出すので、暗いテーマでも読めます。
@@ -89,7 +89,7 @@ It is drawn on top of Gmail, so every Gmail feature keeps working. Press ` (back
 FEATURES
 
 - Three-pane terminal screen: folders on the left, the summary at the top right and the message at the bottom right. Full-width (CJK) characters take two columns so the columns line up.
-- Keyboard only: n / p for the next and previous message, Space to read on, a to reply, d then x to mark and trash in a batch (as in Wanderlust), g to go to a folder, / to search. ? shows all keys.
+- Keyboard only: n / p for the next and previous message, Space to read on, a to reply, d then x to mark and trash in a batch (as in Wanderlust), g to go to a folder, / to search. ? shows all keys, and Ctrl+Shift+/ keeps them open in a separate window while you work.
 - HTML mail too: formatted mail is shown as HTML, and M switches to plain text and back. HTML is shown on a light background, so it stays readable in the dark theme.
 - Terminal-style drafts: new mail, replies and forwards are written as plain-text headers and body in a draft buffer. C-c C-c sends, C-c C-k discards, C-c C-z saves and closes. TAB completes addresses.
 - Minibuffer: type folder names and searches in the echo area at the bottom. Tab completes folder names.

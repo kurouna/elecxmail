@@ -87,6 +87,9 @@
     return out + ' '.repeat(w - cw);
   }
 
+  // 見た目の幅 (半角の文字数)
+  const width = (s) => [...s].reduce((n, ch) => n + (isWide(ch.codePointAt(0)) ? 2 : 1), 0);
+
   const pad2 = (n) => String(n).padStart(2, '0');
 
   // ---------- Gmail の画面を読む ----------
@@ -156,9 +159,10 @@
   }
 
   function formatDate(d) {
-    if (!d) return '  /  (   )  :  ';
-    const wd = t('weekdays').split(',')[d.getDay()] || '';
-    return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}(${fit(wd, 3).trimEnd()})${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    // 日時のない行は、曜日の幅 (日本語は全角 1 文字、英語は 3 文字) に合わせた空白にして、桁をそろえる
+    const wd = fit(t('weekdays').split(',')[d ? d.getDay() : 0] || '', 3).trimEnd();
+    if (!d) return `  /  (${fit('', width(wd))})  :  `;
+    return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}(${wd})${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
   }
 
   // 一覧の全数 (Gmail の「1–50 / 1,234 行」の最後の数)。分からなければ *
@@ -183,7 +187,7 @@
 
   function readRow(el) {
     const who = el.querySelector('.yW');
-    const from = (who?.innerText || '').replace(/\s*\(\d+\)\s*$/, '').replace(/\s+/g, ' ').trim();
+    const from = (who?.textContent || '').replace(/\s*\(\d+\)\s*$/, '').replace(/\s+/g, ' ').trim();
     const star = el.querySelector('td.apU [role="button"], td.apU [aria-label]');
     return {
       ...rowIds(el), // id (行の ID)、tid (スレッドの ID)、mid (最後のメールの ID)
@@ -280,7 +284,8 @@
     resizeRepeat: false, // 欄の大きさを変えた直後 ({ } ^ を続けて押せる)
     total: '*', // 一覧の全数 (Gmail の表示から)
     listPage: 1, // サマリに出している一覧のページ
-    cancel: false, // C-g で、待っている操作をやめる
+    cancel: false, // C-g で、待っている操作をやめる (操作を始めるときと終えたときに戻す)
+    switching: false, // 表示を切り替える途中 (下書きを書き写している)
     fullLoading: false, // 途中で切られたメールの全体を読み込んでいる途中
     busy: false, // 印を実行している途中
     marks: new Map(), // 一時的な印 (行の ID → { mark: d | o | *, dest })。Wanderlust と同じく x でまとめて実行する
@@ -290,10 +295,12 @@
   };
 
   let ui = null;
+  let observer = null; // Gmail の画面の変化を見る (起動のところで作る)
 
   function buildUi() {
     const pane = (name) => {
-      const buf = h('div', { class: `exm-buf exm-${name}-buf`, role: 'listbox' });
+      // フォルダとサマリは行を選ぶリスト、メッセージ欄は読む文書
+      const buf = h('div', { class: `exm-buf exm-${name}-buf`, role: name === 'message' ? 'document' : 'listbox' });
       const mode = h('div', { class: 'exm-mode' });
       return { el: h('section', { class: `exm-pane exm-${name}` }, buf, mode), buf, mode };
     };
@@ -320,6 +327,8 @@
       if (!line || state.busy) return;
       state.focus = 'folder';
       state.folderCur = Number(line.dataset.i);
+      // 下書きを書いている間は、カーソルを動かすだけ (下書きバッファは閉じない)
+      if (state.view === 'draft') return backToDraft(renderFolders);
       openFolder();
     });
     summary.buf.addEventListener('click', (e) => {
@@ -334,6 +343,7 @@
       if (!line || state.busy) return;
       state.focus = 'summary';
       state.rowCur = Number(line.dataset.i);
+      if (state.view === 'draft') return backToDraft(renderSummary);
       displayCurrent();
     });
     // メッセージ欄のモード行の位置表示 (Top / 42% / Bot) を、マウスでのスクロールにも合わせる
@@ -342,12 +352,18 @@
     return { root, pill, folder, summary, message, echo, frame, right };
   }
 
+  // 下書きを書いている間に別の欄をクリックしたとき: その欄を描き直して、入力は下書きに戻す
+  function backToDraft(render) {
+    render();
+    renderFolders();
+    state.draft?.ta.focus({ preventScroll: true });
+  }
+
   // ---------- 欄の幅と高さ ----------
   //  境目のドラッグと、Emacs の C-x } / C-x { / C-x ^ で変える。変えた値は設定に保存する
 
-  const LAYOUT = { folderWidth: [16, 60], summaryHeight: [15, 85] };
   const clampLayout = (key, v) => {
-    const [min, max] = LAYOUT[key];
+    const [min, max] = EXM_LIMITS[key];
     return Math.min(max, Math.max(min, Math.round(Number(v)) || EXM_DEFAULTS[key]));
   };
 
@@ -359,7 +375,7 @@
     // 保存はまとめて (ドラッグ中に何度も書き込まない)
     clearTimeout(layoutTimer);
     layoutTimer = setTimeout(() => {
-      if (alive()) chrome.storage.sync.set({ folderWidth: settings.folderWidth, summaryHeight: settings.summaryHeight });
+      if (alive()) chrome.storage.sync.set({ folderWidth: settings.folderWidth, summaryHeight: settings.summaryHeight }).catch(() => {});
     }, 400);
   }
 
@@ -408,6 +424,17 @@
     );
   }
 
+  // 大きさを変えた直後は、C-x なしで { } ^ を続けて押せる (Emacs の repeat-mode と同じ)。続けて押したら真。
+  //  holder: その状態を持つもの (ふだんは state、下書きでは下書き。下書きのキーより先に state の分は消されるため)
+  function repeatResize(e, where, holder = state) {
+    if (!holder.resizeRepeat || MODIFIERS.includes(e.key)) return false;
+    holder.resizeRepeat = false;
+    if (!['{', '}', '^'].includes(e.key) || e.ctrlKey) return false;
+    holder.resizeRepeat = true;
+    resizePane(e.key, where);
+    return true;
+  }
+
   // Emacs の enlarge-window と同じ考え方で、いまいる欄を大きく / 小さくする。
   //  where: folder | summary | message (下書きを書いている間は message)
   function resizePane(key, where) {
@@ -428,9 +455,10 @@
       settings.theme === 'dark' || (settings.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
     ui.root.dataset.theme = dark ? 'dark' : 'light';
     ui.pill.dataset.theme = ui.root.dataset.theme;
+    if (helpWin && !helpWin.closed) helpWin.document.documentElement.dataset.theme = ui.root.dataset.theme;
     // 「Gmail を開いたら表示する」をオフにしたら、戻るためのボタンも出さない (` かツールバーのボタンで出せる)
     ui.pill.hidden = !settings.enabled;
-    ui.root.style.setProperty('--exm-size', `${Math.min(24, Math.max(10, Number(settings.fontSize) || 14))}px`);
+    ui.root.style.setProperty('--exm-size', `${clampLayout('fontSize', settings.fontSize)}px`);
     ui.root.style.setProperty('--exm-folder', `${clampLayout('folderWidth', settings.folderWidth)}ch`);
     ui.root.style.setProperty('--exm-summary', `${clampLayout('summaryHeight', settings.summaryHeight)}%`);
   }
@@ -442,16 +470,27 @@
 
   async function setOn(on) {
     if (!ui) ui = buildUi();
+    if (state.switching) return; // 下書きを書き写して閉じる途中 (ツールバーのボタンを続けて押したときなど)
     resetPrefixes();
     applySettings();
     // 書きかけの下書きは、Gmail の画面に戻る前に作成ウィンドウへ書き写す
     // 書き写せなかったときは Gmail の画面に戻らない (書きかけのまま Gmail から送ってしまわないように)
     if (!on && state.on && state.draft?.dirty) {
-      const result = await pushDraft();
-      if (result && result !== 'gone') return pushed(result);
+      // 書き写せないと伝えた後は、もう一度押せば Gmail の画面に戻る (Gmail の画面で確かめられるように)
+      const leave = state.draft.leaveAnyway;
+      state.switching = true;
+      try {
+        const result = await pushDraft();
+        if (result === 'busy' || (result === 'mismatch' && !leave)) return pushed(result);
+      } finally {
+        state.switching = false;
+      }
     }
     state.on = on;
     html.classList.toggle('exm-on', on);
+    // 表示している間だけ、Gmail の画面の変化を見る
+    if (on) observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    else observer.disconnect();
     if (on) {
       refresh(true);
       const d = state.draft;
@@ -526,7 +565,7 @@
   }
 
   function lineEl(i, cur, cls, ...parts) {
-    return h('div', { class: `exm-line ${cls}${cur ? ' exm-cur' : ''}`, 'data-i': String(i), role: 'option' }, ...parts);
+    return h('div', { class: `exm-line ${cls}${cur ? ' exm-cur' : ''}`, 'data-i': String(i), role: 'option', 'aria-selected': String(cur) }, ...parts);
   }
 
   const span = (cls, text) => h('span', { class: cls }, text);
@@ -568,15 +607,16 @@
       buf.replaceChildren(h('div', { class: 'exm-line exm-dim' }, state.folders.length && state.listFolder ? t('noMessages') : t('waiting')));
     } else {
       buf.replaceChildren(
-        ...state.rows.map((r, i) =>
-          lineEl(
+        ...state.rows.map((r, i) => {
+          const mk = markOf(r);
+          return lineEl(
             i,
             i === state.rowCur,
-            `${r.unread ? 'exm-unread' : ''}${r.id && r.id === state.shownId ? ' exm-shown' : ''}${markOf(r) ? ` exm-m-${markOf(r) === '*' ? 't' : markOf(r)}` : ''}`,
+            `${r.unread ? 'exm-unread' : ''}${r.id && r.id === state.shownId ? ' exm-shown' : ''}${mk ? ` exm-m-${mk === '*' ? 't' : mk}` : ''}`,
             // Wanderlust の既定の書式 "%n%T%P%M/%D(%W)%h:%m %t%[%17(%c %f%) %] %s" に合わせる。
             // %T は一時的な印 (d o *)、%P は持続する印 ($ が U より優先)、%c はスレッドの残りの数 (+2:)
             span('exm-num', String(i + 1).padStart(5)),
-            span('exm-tmark', markOf(r) || ' '),
+            span('exm-tmark', mk || ' '),
             span('exm-mark', r.starred ? '$' : r.unread ? 'U' : ' '),
             span('exm-date', formatDate(r.date)),
             ' [',
@@ -584,8 +624,8 @@
             '] ',
             r.attach ? span('exm-attach', '@') : '',
             span('exm-subj', r.subject || t('noSubject')),
-          ),
-        ),
+          );
+        }),
       );
     }
     // Wanderlust のサマリのモード行 "%f {%t}(%n/%u/%a)" に合わせる。
@@ -640,6 +680,7 @@
   // Gmail の操作に使う属性やボタンは外し、リンクは新しいタブで開く
   // メールの HTML から、動くもの・ページ全体に効くもの・Gmail の操作に使うものを除く (Gmail が消毒した後でも念のため)
   const SAFE_URL = /^(https?:|mailto:|tel:|cid:)/i;
+  const SAFE_SRC = /^(https?:|data:image\/|cid:)/i;
   function cleanHtml(root) {
     const drop = 'script, iframe, frame, object, embed, applet, input, button, textarea, select, base, link, meta, style, svg animate, svg set, [role="button"]';
     for (const el of root.querySelectorAll(drop)) el.remove();
@@ -647,9 +688,13 @@
     for (const f of root.querySelectorAll('form')) f.replaceWith(...f.childNodes);
     for (const el of [root, ...root.querySelectorAll('*')]) {
       for (const a of [...el.attributes]) {
-        if (/^(id|tabindex|contenteditable|role|aria-.*|js.*|on.*|formaction|action|srcdoc|xlink:href)$/i.test(a.name)) el.removeAttribute(a.name);
-        // 画像は http(s) と data: の画像だけ、リンクは http(s) / mailto / tel だけ
-        else if (a.name === 'src' && !/^(https?:|data:image\/|cid:)/i.test(a.value.trim())) el.removeAttribute('src');
+        const v = a.value.trim();
+        if (/^(id|tabindex|contenteditable|role|aria-.*|js.*|on.*|formaction|action|srcdoc|ping|xlink:href)$/i.test(a.name)) el.removeAttribute(a.name);
+        // 画像などは http(s) と data: の画像だけ (srcset は候補をひとつずつ)
+        else if (/^(src|poster|background)$/i.test(a.name) && !SAFE_SRC.test(v)) el.removeAttribute(a.name);
+        else if (a.name === 'srcset' && v.split(',').some((c) => c.trim() && !SAFE_SRC.test(c.trim()))) el.removeAttribute(a.name);
+        // リンク (SVG の画像や use の href も) は http(s) / mailto / tel だけ
+        else if (a.name === 'href' && !SAFE_URL.test(v)) el.removeAttribute(a.name);
       }
     }
     return root;
@@ -659,13 +704,10 @@
     const clone = cleanHtml(src.cloneNode(true));
     // Gmail の本文の枠の class (.a3s など) は外す。Gmail の CSS (小さい文字、はみ出しを隠す) がかからないように
     clone.removeAttribute('class');
+    // リンクは新しいタブで開く (http(s) / mailto / tel 以外のリンクは cleanHtml で外してある)
     for (const a of clone.querySelectorAll('a[href], area[href]')) {
-      // ページ内のリンク (#...) や、http(s) / mailto / tel 以外のリンクは外す。ほかは新しいタブで開く
-      if (!SAFE_URL.test(a.getAttribute('href').trim())) a.removeAttribute('href');
-      else {
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-      }
+      a.setAttribute('target', '_blank');
+      a.setAttribute('rel', 'noopener noreferrer');
     }
     // 「メッセージ全体を表示」のリンクは、新しいタブを開かずにここで全体を読み込む
     for (const a of clone.querySelectorAll('.iX a')) {
@@ -804,36 +846,13 @@
   }
 
   function renderHelp() {
-    const rows = [
-      ['help_move', 'j k  n p  ↑ ↓'],
-      ['help_unread', 'N P'],
-      ['help_show', 'Space  Enter'],
-      ['help_scroll', 'Space  C-v  Backspace  < >'],
-      ['help_folder', 'q  Tab  g'],
-      ['help_page', '[ ]'],
-      ['help_search', '/'],
-      ['help_write', 'w'],
-      ['help_reply', 'a  A  C-u a  f'],
-      ['help_mark', 'd  o  e  *'],
-      ['help_exec', 'x'],
-      ['help_unmark', 'u  U  m u'],
-      ['help_target', 'm d  m o  m a'],
-      ['help_toggleUnread', '!'],
-      ['help_star', '$'],
-      ['help_undo', 'C-/'],
-      ['help_expand', 'E'],
-      ['help_format', 'M'],
-      ['help_full', '.'],
-      ['help_sync', 's'],
-      ['help_hide', '`  Q'],
-      ['help_options', 'O'],
-      ['help_resize', 'C-x }  C-x {  C-x ^'],
-      ['help_draft', 'C-c C-c  C-c C-k  C-c C-z  C-x C-s'],
-    ];
     ui.message.buf.replaceChildren(
       h('div', { class: 'exm-hdr' }, span('exm-hk', t('appName')), span('exm-hv', `  ${t('helpTitle')}`)),
       h('div', { class: 'exm-blank' }, ' '),
-      ...rows.map(([k, keys]) => h('div', { class: 'exm-text' }, span('exm-key exm-help-key', keys), t(k))),
+      // 一覧は help-keys.js (C-? の別ウィンドウと同じもの)。見出しの行はキーなし
+      ...EXM_HELP.map(([k, keys]) =>
+        keys == null ? h('div', { class: 'exm-hdr exm-help-sec' }, span('exm-hk', t(k))) : h('div', { class: 'exm-text' }, span('exm-key exm-help-key', keys), t(k)),
+      ),
       h('div', { class: 'exm-blank' }, ' '),
       h('div', { class: 'exm-dim' }, t('helpNote')),
     );
@@ -842,6 +861,33 @@
     state.threadKey = '';
     modeline(ui.message.mode, 'Help', '*help*', false);
   }
+
+  // ---------- キーの一覧の別ウィンドウ (C-?) ----------
+  //  Document Picture-in-Picture のウィンドウ (ほかのウィンドウより手前に出続ける) に一覧を出し、見ながら操作できるようにする。
+  //  開けないとき (古い Chrome など) は、拡張機能のページを別ウィンドウで開く (background.js)。もう一度押すと閉じる
+  let helpWin = null;
+  async function helpWindow() {
+    if (helpWin && !helpWin.closed) {
+      helpWin.close();
+      helpWin = null;
+      return echo(t('helpWindowClosed'));
+    }
+    try {
+      const w = await window.documentPictureInPicture.requestWindow({ width: 480, height: 680 });
+      exmHelpDoc(w.document, t);
+      helpWin = w;
+      applySettings();
+      w.addEventListener('pagehide', () => helpWin === w && (helpWin = null));
+      // 別ウィンドウにフォーカスがあるときに押したキーも、端末風の画面の操作にする (下書きを書いている間は除く)
+      w.addEventListener('keydown', (e) => (state.view === 'draft' ? helpWindowKey(e) && helpWindow() : onKeydown(e)), true);
+      echo(t('helpWindowOpened'));
+    } catch {
+      // Picture-in-Picture のウィンドウを開けない
+      if (alive()) chrome.runtime.sendMessage({ type: 'exm-help-window' }).catch(() => {});
+    }
+  }
+  // C-? (Ctrl+Shift+/)。配列によって e.key が ? にならないこともあるので、キーの位置でも見る
+  const helpWindowKey = (e) => e.ctrlKey && !e.altKey && !e.metaKey && (e.key === '?' || (e.code === 'Slash' && e.shiftKey));
 
   function renderMessageMode() {
     if (state.view === 'draft') return renderDraftMode();
@@ -866,9 +912,11 @@
   function refresh(force = false) {
     if (!ui || !state.on) return;
     const folders = readFolders();
-    if (visibleRowEls().length) state.total = listTotal();
-    const fkey = folders.map((f) => f.hash + f.unread).join('|') + parseHash().folder + state.total;
-    const { folder } = parseHash();
+    const rowEls = visibleRowEls();
+    if (rowEls.length) state.total = listTotal();
+    const hash = parseHash();
+    const { folder } = hash;
+    const fkey = folders.map((f) => f.hash + f.unread).join('|') + folder + state.total;
     const foldersChanged = force || fkey !== state.folderKey;
     let rowsChanged = force;
     if (foldersChanged) {
@@ -880,12 +928,11 @@
       }
     }
 
-    const rowEls = visibleRowEls();
     const threadOpen = !!firstShown('h2.hP');
     // 一覧が見えていないとき (分割表示でない Gmail でスレッドを開いている間) は、前の一覧をそのまま使う
     if (rowEls.length || !threadOpen) {
       const rows = rowEls.map(readRow);
-      const key = folder + parseHash().page + state.total + rows.map((r) => r.id + (r.unread ? 'U' : '') + (r.starred ? '$' : '') + r.subject).join('|');
+      const key = folder + hash.page + state.total + rows.map((r) => r.id + (r.unread ? 'U' : '') + (r.starred ? '$' : '') + r.subject).join('|');
       if (force || key !== state.rowsKey) {
         rowsChanged = true;
         const curId = state.rows[state.rowCur]?.id;
@@ -895,7 +942,7 @@
         const sameList = folder === state.listFolder;
         state.listFolder = folder;
         // スレッドを開いた # にはページが入らないので、そのときは前のページのままにする
-        if (!parseHash().thread || !sameList) state.listPage = parseHash().page;
+        if (!hash.thread || !sameList) state.listPage = hash.page;
         remapMarks(rows);
         // 同じ行を探す。スレッドに新しいメールが届くと行の ID が変わるので、見つからなければ同じスレッドの行
         let keep = rows.findIndex((r) => r.id === curId);
@@ -1021,6 +1068,7 @@
 
   // Space: まだ出していなければ出す。出していればスクロールし、最後まで読んだら次のメールへ
   function space() {
+    if (state.view === 'help' && scrollMessage(1)) return;
     if (!isShown()) return displayCurrent();
     if (!scrollMessage(1)) nextMessage(1, false);
   }
@@ -1211,6 +1259,7 @@
       }
     } finally {
       state.busy = false;
+      state.cancel = false;
     }
     refresh();
     renderSummary();
@@ -1387,11 +1436,14 @@
         hd[last] = m[2];
       } else if (last && /^\s/.test(line)) hd[last] += ' ' + line.trim(); // 折り返した行
     }
-    const addrs = (v) =>
-      splitAddrs(v)
+    const addrs = (v) => {
+      const seen = new Set();
+      return splitAddrs(v)
         .map((a) => a.trim())
         .filter(Boolean)
-        .map((a) => (a.match(/<([^>]+)>/)?.[1] || a).trim());
+        .map((a) => (a.match(/<([^>]+)>/)?.[1] || a).trim())
+        .filter((a) => !seen.has(a.toLowerCase()) && seen.add(a.toLowerCase()));
+    };
     return { to: addrs(hd.to), cc: addrs(hd.cc), bcc: addrs(hd.bcc), subject: hd.subject.trim(), body: lines.slice(sep + 1).join('\n') };
   }
 
@@ -1400,7 +1452,7 @@
     const box = root.querySelector(`div[name="${name}"]`);
     if (!box) return;
     let input = box.querySelector('input');
-    if (want.length && !shown(input)) {
+    if ((want.length || chipAddrs(root, name).length) && !shown(input)) {
       // 返信では宛先がまとめて 1 行で表示されている。押すと入力欄が開く。Cc / Bcc は欄を出すボタンを押す
       const opener =
         name === 'to'
@@ -1505,6 +1557,7 @@
       d.syncedBody = editorText(d.editor);
       d.synced = readCompose(d.root, d.editor);
       d.dirty = d.ta.value !== value;
+      d.leaveAnyway = false;
       return '';
     } finally {
       d.busy = false;
@@ -1521,6 +1574,8 @@
     if (!result) return true;
     if (result === 'busy') echo(t('draftBusy'), 'exm-warn');
     else echo(t(result === 'gone' ? 'composeGone' : 'pushMismatch'), 'exm-warn');
+    // 書き写せなかったと伝えたので、次に Gmail の画面に戻る操作 (` / C-c `) は止めない
+    if (result === 'mismatch' && state.draft) state.draft.leaveAnyway = true;
     return false;
   }
 
@@ -1573,6 +1628,7 @@
         if (editor) await openTrimmed(editor);
       } finally {
         state.opening = false;
+        state.cancel = false;
       }
       return;
     }
@@ -1592,6 +1648,7 @@
       await openDraftNow(start, kind);
     } finally {
       state.opening = false;
+      state.cancel = false;
       // 途中で失敗したときに、作成ウィンドウを裏に隠したままにしない
       if (!state.draft) html.classList.remove('exm-drafting');
     }
@@ -1603,6 +1660,12 @@
     if ((await start()) === false) return html.classList.remove('exm-drafting');
     echo(t('draftOpening'));
     const editor = await waitEditor(before);
+    // C-g でやめたら、開いた作成ウィンドウは Gmail の画面にそのまま残す (下書きバッファは作らない)
+    const quit = () => {
+      html.classList.remove('exm-drafting');
+      echo(t('quit'));
+    };
+    if (state.cancel) return quit();
     if (!editor) {
       html.classList.remove('exm-drafting');
       return echo(t('noButton'), 'exm-warn');
@@ -1610,12 +1673,13 @@
     // 引用付きの返信 (A): Gmail が「…」に畳んでいる元のメールを開いて、本文に入れる
     if (kind === 'cite') await openTrimmed(editor);
     // Gmail が宛先や署名を入れ終わるのを待つ (中身が 0.4 秒変わらなくなるまで、長くても 3 秒)
-    for (let last = '', same = 0, end = Date.now() + 3000; same < 4 && Date.now() < end; ) {
+    for (let last = '', same = 0, end = Date.now() + 3000; same < 4 && Date.now() < end && !state.cancel; ) {
       await sleep(100);
       const now = editor.innerText + composeRoot(editor).querySelectorAll('[data-hovercard-id]').length;
       same = now === last ? same + 1 : 0;
       last = now;
     }
+    if (state.cancel) return quit();
     const root = composeRoot(editor);
     const ta = h('textarea', { class: 'exm-draft', spellcheck: 'false', autocomplete: 'off' });
     ta.value = readCompose(root, editor);
@@ -1660,7 +1724,7 @@
         h('div', { class: `exm-line${i === c.idx ? ' exm-cur' : ''}`, 'data-ci': i }, span('exm-num', `${String(i + 1).padStart(2)} `), x),
       ),
     );
-    buf.querySelector('.exm-cur')?.scrollIntoView({ block: 'nearest' });
+    scrollCur(buf);
     modeline(mode, 'Completion List', '*Completions*', false);
   }
 
@@ -1738,7 +1802,7 @@
 
   const formatAddr = ({ name, email }) => {
     if (!name || name === email) return email;
-    const n = /[",<>@;:()[\]\\]/.test(name) || name.includes(',') ? `"${name.replace(/["\\]/g, '\\$&')}"` : name;
+    const n = /[",<>@;:()[\]\\]/.test(name) ? `"${name.replace(/["\\]/g, '\\$&')}"` : name;
     return `${n} <${email}>`;
   };
 
@@ -1747,8 +1811,9 @@
     const ta = d.ta;
     const v = ta.value;
     const pos = ta.selectionStart;
-    const sep = v.split('\n').indexOf(DRAFT_SEP);
-    const sepAt = v.split('\n').slice(0, sep).join('\n').length + (sep > 0 ? 1 : 0);
+    const all = v.split('\n');
+    const sep = all.indexOf(DRAFT_SEP);
+    const sepAt = all.slice(0, sep).join('\n').length + (sep > 0 ? 1 : 0);
     // 本文では字下げ (タブ文字を入れる)
     if (sep < 0 || pos >= sepAt || ta.selectionStart !== ta.selectionEnd) return replaceRange(pos, ta.selectionEnd, '\t');
     const ls = v.lastIndexOf('\n', pos - 1) + 1;
@@ -1827,13 +1892,10 @@
       return;
     }
     if (d.comp && completionKey(e)) return;
-    if (d.resizeRepeat && !MODIFIERS.includes(e.key)) {
-      d.resizeRepeat = false;
-      if (['{', '}', '^'].includes(e.key) && !e.ctrlKey) {
-        e.preventDefault();
-        d.resizeRepeat = true;
-        return resizePane(e.key, 'message');
-      }
+    if (repeatResize(e, 'message', d)) return e.preventDefault();
+    if (helpWindowKey(e) && !d.prefix) {
+      e.preventDefault();
+      return helpWindow();
     }
     if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey && !d.prefix) {
       e.preventDefault();
@@ -1851,6 +1913,7 @@
         return resizePane(e.key, 'message');
       }
       if (chord === 'C-c C-c') draftSend();
+      else if (chord === 'C-c `') setOn(false); // 下書きを書き写して Gmail の画面に戻る
       else if (chord === 'C-c C-k') draftKill();
       else if (chord === 'C-c C-z') draftSaveExit();
       else if (chord === 'C-x C-s') draftSave();
@@ -1905,7 +1968,11 @@
       }
     });
     ta.addEventListener('input', (e) => {
-      if (intact(ta.value)) return;
+      // 内容の分からない入力 (日本語の変換など) の後も、戻す先を新しくしておく
+      if (intact(ta.value)) {
+        good = { value: ta.value, start: ta.selectionStart, end: ta.selectionEnd };
+        return;
+      }
       e.stopImmediatePropagation();
       ta.value = good.value;
       ta.setSelectionRange(good.start, good.end);
@@ -1918,8 +1985,9 @@
   //  y-or-n-p: y か n を 1 文字押すだけ (送信)
   //  yes-or-no-p: yes か no を入力して Enter (下書きの破棄。Wanderlust の C-c C-k と同じ)
   function ask(question, yes, { full = false, onNo = null } = {}) {
-    const ta = state.draft?.ta;
-    const back = () => ta?.focus({ preventScroll: true });
+    const back = () => {
+      if (state.view === 'draft' && state.draft?.ta.isConnected) state.draft.ta.focus({ preventScroll: true });
+    };
     const no = () => {
       if (onNo) return onNo();
       echo(t('quit'));
@@ -1959,6 +2027,7 @@
     const list = all.join(', ');
     ask(`${t('askSend')} → ${list.length > 60 ? `${list.slice(0, 59)}…` : list}`, async () => {
       if (state.draft !== d || d.sending) return;
+      state.cancel = false;
       d.sending = true;
       d.ta.readOnly = true;
       echo(t('sending'));
@@ -2001,12 +2070,20 @@
 
   async function draftSaveExit() {
     const d = state.draft;
-    if (!pushed(await pushDraft())) return;
-    await sleep(300);
-    const close = d.root.closest('[role="dialog"]')?.querySelector('.Ha');
-    if (close) press(close);
-    closeDraft();
-    echo(t('draftSaved'));
+    if (d.sending) return echo(t('draftBusy'), 'exm-warn');
+    d.sending = true; // 閉じるまで打てない (送信の途中と同じ扱い)
+    d.ta.readOnly = true;
+    try {
+      if (!pushed(await pushDraft())) return;
+      await sleep(300);
+      const close = d.root.closest('[role="dialog"]')?.querySelector('.Ha');
+      if (close) press(close);
+      if (state.draft === d) closeDraft();
+      echo(t('draftSaved'));
+    } finally {
+      d.sending = false;
+      if (d.ta.isConnected) d.ta.readOnly = false;
+    }
   }
 
   // 返信・全員に返信・転送。スレッドを開いてから、下の返信ボタンを押す
@@ -2078,14 +2155,24 @@
     else echo(t('noButton'), 'exm-warn');
   }
 
+  // 一覧の最後のページを見ているか (Gmail の「1–50 / 1,234 行」で、50 と 1,234 が同じ)
+  function lastPage() {
+    const ts = firstShown('.Dj')?.querySelectorAll('.ts');
+    const end = Number(ts?.[1]?.textContent.replace(/\D/g, ''));
+    const all = Number(ts?.[2]?.textContent.replace(/\D/g, ''));
+    return !!end && !!all && end >= all;
+  }
+
   function page(delta) {
     const folder = state.listFolder;
     const p = state.listPage;
     const next = Math.max(1, p + delta);
     if (next === p) return echo(t('firstPage'));
+    if (delta > 0 && lastPage()) return echo(t('lastPage'));
     // 印は、表示しているページの行に付けたもの。ページを移る前に実行するか捨てる
     leaveFolder(() => {
       state.rowCur = 0;
+      state.shownId = '';
       location.hash = next === 1 ? folder : `${folder}/p${next}`;
     });
   }
@@ -2188,6 +2275,7 @@
         leaveFolder(() => {
           state.focus = 'summary';
           state.rowCur = 0;
+          state.shownId = '';
           location.hash = `#search/${encodeURIComponent(v)}`;
           progress(t('searching', v), listReady(parseHash().folder));
         });
@@ -2204,8 +2292,8 @@
     ArrowUp: () => moveCursor(-1),
     n: () => (state.focus === 'folder' ? moveCursor(1) : nextMessage(1, false)),
     p: () => (state.focus === 'folder' ? moveCursor(-1) : nextMessage(-1, false)),
-    N: () => nextMessage(1, true),
-    P: () => nextMessage(-1, true),
+    N: () => (state.focus === 'folder' ? moveCursor(1) : nextMessage(1, true)),
+    P: () => (state.focus === 'folder' ? moveCursor(-1) : nextMessage(-1, true)),
     ' ': () => (state.focus === 'folder' ? openFolder() : space()),
     Enter: () => (state.focus === 'folder' ? openFolder() : isShown() ? ui.message.buf.scrollBy({ top: lineHeight() }) : displayCurrent()),
     Backspace: () => scrollMessage(-1),
@@ -2251,6 +2339,9 @@
     '`': () => setOn(false),
   };
 
+  // サマリの行 (カーソルのメールや印) に使うキー。フォルダ欄では使わない
+  const SUMMARY_KEYS = new Set(['a', 'A', 'f', 'x', 'U', 'm', '!', '$']);
+
   // Gmail 自身のダイアログの中か (作成ウィンドウと、端末風の画面の中は除く)
   const gmailDialog = (el) =>
     el instanceof Element &&
@@ -2259,144 +2350,142 @@
 
   const editing = (el) => el instanceof Element && !!el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]');
 
-  addEventListener(
-    'keydown',
-    (e) => {
-      // 拡張機能を更新・再読み込みしたあとに残った古いスクリプトは、画面を片づけて何もしない
-      if (!alive()) {
-        const cleanUp = () => {
-          ui?.root.remove();
-          ui?.pill.remove();
-          html.classList.remove('exm-on', 'exm-drafting');
-          state.on = false;
-        };
-        // 書きかけの下書きは、片づける前に Gmail の作成ウィンドウへ書き写す
-        if (state.draft?.dirty) pushDraft().finally(cleanUp);
-        else cleanUp();
-        return;
-      }
-      // m や C-u や C-x の続きは、次のキーが入力欄などへ行ったら取り消す
-      if (state.mini || e.isComposing || editing(e.target)) resetPrefixes();
-      if (state.mini || e.isComposing) return;
-      // Gmail 自身のダイアログ (「送信できません」など) は、Gmail のキー操作のまま使えるようにする
-      if (gmailDialog(e.target)) return;
-      // 書き写しの途中は、裏の Gmail の欄にフォーカスがあっても打てないようにする
-      if (state.on && (state.draft?.busy || state.draft?.sending || state.opening) && !MODIFIERS.includes(e.key)) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        // 作成ウィンドウを開くのを待っている間は、C-g でやめられる
-        if (state.opening && e.ctrlKey && e.key.toLowerCase() === 'g') {
-          state.cancel = true;
-          echo(t('quit'));
-        }
-        return;
-      }
-      if (editing(e.target)) return;
-      if (!state.on) {
-        if (e.key === '`' && !e.ctrlKey && !e.altKey && !e.metaKey) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          setOn(true);
-        }
-        return;
-      }
-      if (e.altKey || e.metaKey) return;
-      if (MODIFIERS.includes(e.key)) return;
-      // C-x の続き (C-x } / C-x { / C-x ^)
-      if (state.ctlx) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        state.ctlx = false;
-        clearEcho();
-        if (['{', '}', '^'].includes(e.key) && !e.ctrlKey) {
-          state.resizeRepeat = true;
-          resizePane(e.key, state.focus);
-        } else if (e.ctrlKey && e.key.toLowerCase() === 'g') echo(t('quit'));
-        else echo(t('undefinedKey', `C-x ${e.ctrlKey ? 'C-' : ''}${e.key}`), 'exm-warn');
-        return;
-      }
-      // 大きさを変えた直後は、C-x なしで { } ^ を続けて押せる (Emacs の repeat-mode と同じ)
-      if (state.resizeRepeat) {
-        state.resizeRepeat = false;
-        if (['{', '}', '^'].includes(e.key) && !e.ctrlKey) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          state.resizeRepeat = true;
-          resizePane(e.key, state.focus);
-          return;
-        }
-      }
-      if (e.ctrlKey && e.key.toLowerCase() === 'x') {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        state.ctlx = true;
-        state.mprefix = state.universal = false;
-        echo('C-x-');
-        return;
-      }
-      // 印を実行している途中は、ほかの操作をしない (C-g で残りをやめる)
-      if (state.busy) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        if (e.ctrlKey && e.key.toLowerCase() === 'g') state.cancel = true;
-        return;
-      }
-      // m の続き (m d / m o / m u / m a)
-      if (state.mprefix) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        state.mprefix = false;
-        clearEcho();
-        const sub = {
-          d: () => markTargets('d'),
-          o: () => askRefile((dest) => markTargets('o', dest), { here: false }),
-          u: clearMarks,
-          a: targetAll,
-        }[e.ctrlKey ? '' : e.key];
-        if (sub) sub();
-        else if (e.ctrlKey && e.key.toLowerCase() === 'g') echo(t('quit'));
-        else echo(t('undefinedKey', `m ${e.ctrlKey ? 'C-' : ''}${e.key}`), 'exm-warn');
-        return;
-      }
-      // C-u の続き。C-u a は全員に返信 (Wanderlust と同じ)
-      const universal = state.universal;
-      state.universal = false;
-      if (universal && e.key === 'a' && !e.ctrlKey) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        clearEcho();
-        return replyAction('replyAll');
-      }
-      let key = e.key;
-      if (e.ctrlKey) {
-        // Emacs 風の Ctrl キー。ブラウザが使うもの (Ctrl+N など) は取れないので、取れるものだけ
-        const map = { v: 'PageDown', g: 'Quit', u: 'Universal', '/': 'Undo', _: 'Undo' };
-        key = map[e.key];
-        if (!key) return;
-      }
-      if (e.shiftKey && key === ' ') key = 'Backspace';
-      const CTRL = {
-        PageDown: () => scrollMessage(1),
-        Quit: () => echo(t('quit')),
-        Undo: undo,
-        Universal: () => {
-          state.universal = true;
-          echo('C-u-');
-        },
+  function onKeydown(e) {
+    // 拡張機能を更新・再読み込みしたあとに残った古いスクリプトは、画面を片づけて何もしない
+    if (!alive()) {
+      const cleanUp = () => {
+        ui?.root.remove();
+        ui?.pill.remove();
+        html.classList.remove('exm-on', 'exm-drafting');
+        state.on = false;
       };
-      const fn = CTRL[key] || ACTIONS[key];
-      // 割り当てのない文字キーも Gmail のショートカットに渡さない (誤操作を防ぐ)
-      if (fn || key.length === 1 || ['Enter', 'Tab', 'Backspace', 'Delete', 'Escape'].includes(key)) {
+      // 書きかけの下書きは、片づける前に Gmail の作成ウィンドウへ書き写す
+      if (state.draft?.dirty) pushDraft().finally(cleanUp);
+      else cleanUp();
+      return;
+    }
+    // m や C-u や C-x の続きは、次のキーが入力欄などへ行ったら取り消す
+    if (state.mini || e.isComposing || editing(e.target)) resetPrefixes();
+    if (state.mini || e.isComposing) return;
+    // Gmail 自身のダイアログ (「送信できません」など) は、Gmail のキー操作のまま使えるようにする
+    if (gmailDialog(e.target)) return;
+    // 書き写しの途中は、裏の Gmail の欄にフォーカスがあっても打てないようにする
+    if (state.on && (state.draft?.busy || state.draft?.sending || state.opening) && !MODIFIERS.includes(e.key)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      // 作成ウィンドウを開くのを待っている間は、C-g でやめられる
+      if (state.opening && e.ctrlKey && e.key.toLowerCase() === 'g') {
+        state.cancel = true;
+        echo(t('quit'));
+      }
+      return;
+    }
+    if (editing(e.target)) return;
+    if (!state.on) {
+      if (e.key === '`' && !e.ctrlKey && !e.altKey && !e.metaKey) {
         e.preventDefault();
         e.stopImmediatePropagation();
+        setOn(true);
       }
-      if (fn) {
-        clearEcho();
-        fn();
-      }
-    },
-    true,
-  );
+      return;
+    }
+    if (e.altKey || e.metaKey) return;
+    if (MODIFIERS.includes(e.key)) return;
+    // C-x の続き (C-x } / C-x { / C-x ^)
+    if (state.ctlx) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      state.ctlx = false;
+      clearEcho();
+      if (['{', '}', '^'].includes(e.key) && !e.ctrlKey) {
+        state.resizeRepeat = true;
+        resizePane(e.key, state.focus);
+      } else if (e.ctrlKey && e.key.toLowerCase() === 'g') echo(t('quit'));
+      else echo(t('undefinedKey', `C-x ${e.ctrlKey ? 'C-' : ''}${e.key}`), 'exm-warn');
+      return;
+    }
+    if (repeatResize(e, state.focus)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+    if (e.ctrlKey && e.key.toLowerCase() === 'x') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      state.ctlx = true;
+      state.mprefix = state.universal = false;
+      echo('C-x-');
+      return;
+    }
+    // 印を実行している途中は、ほかの操作をしない (C-g で残りをやめる)
+    if (state.busy) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.ctrlKey && e.key.toLowerCase() === 'g') state.cancel = true;
+      return;
+    }
+    // m の続き (m d / m o / m u / m a)
+    if (state.mprefix) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      state.mprefix = false;
+      clearEcho();
+      const sub = {
+        d: () => markTargets('d'),
+        o: () => askRefile((dest) => markTargets('o', dest), { here: false }),
+        u: clearMarks,
+        a: targetAll,
+      }[e.ctrlKey ? '' : e.key];
+      if (sub) sub();
+      else if (e.ctrlKey && e.key.toLowerCase() === 'g') echo(t('quit'));
+      else echo(t('undefinedKey', `m ${e.ctrlKey ? 'C-' : ''}${e.key}`), 'exm-warn');
+      return;
+    }
+    // C-u の続き。C-u a は全員に返信 (Wanderlust と同じ)
+    const universal = state.universal;
+    state.universal = false;
+    let key = e.key;
+    if (e.ctrlKey) {
+      // Emacs 風の Ctrl キー。ブラウザが使うもの (Ctrl+N など) は取れないので、取れるものだけ。
+      // Ctrl と一緒の文字は大文字・小文字を区別しない (CapsLock がオンでも効くように)
+      const map = { v: 'PageDown', g: 'Quit', u: 'Universal', '/': 'Undo', _: 'Undo' };
+      key = helpWindowKey(e) ? 'HelpWindow' : map[e.key.toLowerCase()];
+      if (!key) return;
+    }
+    if (!e.ctrlKey && state.focus === 'folder' && SUMMARY_KEYS.has(key)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return echo(t('summaryOnly'), 'exm-warn');
+    }
+    if (universal && key === 'a') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      clearEcho();
+      return replyAction('replyAll');
+    }
+    if (e.shiftKey && key === ' ') key = 'Backspace';
+    const CTRL = {
+      PageDown: () => scrollMessage(1),
+      Quit: () => echo(t('quit')),
+      Undo: undo,
+      HelpWindow: helpWindow,
+      Universal: () => {
+        state.universal = true;
+        echo('C-u-');
+      },
+    };
+    const fn = CTRL[key] || ACTIONS[key];
+    // 割り当てのない文字キーも Gmail のショートカットに渡さない (誤操作を防ぐ)
+    if (fn || key.length === 1 || ['Enter', 'Tab', 'Backspace', 'Delete', 'Escape'].includes(key)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+    if (fn) {
+      clearEcho();
+      fn();
+    }
+  }
+  addEventListener('keydown', onKeydown, true);
 
   for (const type of ['keypress', 'keyup']) {
     addEventListener(
@@ -2415,14 +2504,15 @@
   // Gmail の画面が変わり続けている間も 120ms ごとには読み直す (変化が止むのを待つと後回しになり続ける)
   // 自分の画面 (#exm、モード表示の丸) を描き直したときの変化は無視する。拾うと描き直しが止まらなくなる
   const ours = (n) => !!ui && (ui.root.contains(n) || ui.pill.contains(n));
-  new MutationObserver((records) => {
+  // 表示している間だけ見る (setOn で observe / disconnect する)
+  observer = new MutationObserver((records) => {
     if (!state.on || refreshTimer) return;
     if (records.every((r) => ours(r.target))) return;
     refreshTimer = setTimeout(() => {
       refreshTimer = 0;
       if (alive()) refresh();
     }, 120);
-  }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
 
   addEventListener('hashchange', () => state.on && setTimeout(() => refresh(true), 50));
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applySettings);

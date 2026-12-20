@@ -90,7 +90,7 @@
     "message": "設定を開く"
   },
   "undoHint": {
-    "message": "(u で取り消し)"
+    "message": "(C-/ で取り消し)"
   },
   "opening": {
     "message": "$NAME$ を開いています...",
@@ -229,9 +229,6 @@
   "draftSaved": {
     "message": "下書きを保存しました。"
   },
-  "help_draft": {
-    "message": "下書き: 送信 / 破棄 / 保存して閉じる / 保存"
-  },
   "undefinedKey": {
     "message": "$KEY$ は割り当てられていません。",
     "placeholders": {
@@ -294,10 +291,10 @@
     "message": "作成ウィンドウに書き写しています。少し待ってください"
   },
   "pushMismatch": {
-    "message": "Gmail の作成ウィンドウに書き写せませんでした。` で Gmail の画面に戻って、宛先と本文を確かめてください"
+    "message": "Gmail の作成ウィンドウに書き写せませんでした。` (下書きでは C-c `) で Gmail の画面に戻って、宛先と本文を確かめてください"
   },
   "sendFailed": {
-    "message": "送信できませんでした。` で Gmail の画面に戻って確かめてください"
+    "message": "送信できませんでした。` (下書きでは C-c `) で Gmail の画面に戻って確かめてください"
   },
   "draftResumed": {
     "message": "書きかけの下書きに戻りました (C-c C-k で破棄)"
@@ -447,5 +444,59 @@
   },
   "help_full": {
     "message": "途中で切られたメールの全体を表示"
+  },
+  "lastPage": {
+    "message": "最後のページです"
+  },
+  "summaryOnly": {
+    "message": "サマリで使うキーです (Tab でサマリへ)"
+  },
+  "helpSec_view": {
+    "message": "移動と表示"
+  },
+  "helpSec_folder": {
+    "message": "フォルダと一覧"
+  },
+  "helpSec_mark": {
+    "message": "印 (x でまとめて実行)"
+  },
+  "helpSec_write": {
+    "message": "書く・返信する"
+  },
+  "helpSec_draft": {
+    "message": "下書きバッファ"
+  },
+  "helpSec_other": {
+    "message": "そのほか"
+  },
+  "help_send": {
+    "message": "送信する (y で確かめる)"
+  },
+  "help_kill": {
+    "message": "下書きを破棄する (yes で確かめる)"
+  },
+  "help_saveExit": {
+    "message": "保存して閉じる"
+  },
+  "help_save": {
+    "message": "保存する"
+  },
+  "help_back": {
+    "message": "下書きを残して Gmail の画面に戻る"
+  },
+  "help_complete": {
+    "message": "宛先や項目名を補完する (To: などの行で)"
+  },
+  "help_window": {
+    "message": "キーの一覧を別ウィンドウに出したままにする (もう一度で閉じる)"
+  },
+  "helpWindowNote": {
+    "message": "このウィンドウを開いたまま、Gmail のタブで操作できます。C-? (Ctrl+Shift+/) でも閉じます。"
+  },
+  "helpWindowOpened": {
+    "message": "キーの一覧を別ウィンドウに出しました (C-? で閉じる)"
+  },
+  "helpWindowClosed": {
+    "message": "キーの一覧のウィンドウを閉じました"
   }
 }

@@ -17,7 +17,7 @@ Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), 
 ## Features
 
 - **Three-pane terminal screen**: folders on the left, the summary (message list) at the top right and the message at the bottom right, all in a monospace font. Full-width (CJK) characters take two columns so the columns line up.
-- **Keyboard only**: `n` / `p` for the next and previous message, `Space` to read on, `a` to reply, `A` to reply with citation, `g` to go to a folder, `/` to search and more. `?` shows all keys.
+- **Keyboard only**: `n` / `p` for the next and previous message, `Space` to read on, `a` to reply, `A` to reply with citation, `g` to go to a folder, `/` to search and more. `?` shows all keys, and `C-?` (Ctrl+Shift+/) keeps them open in a separate window while you work.
 - **HTML mail too**: formatted mail is shown as HTML inside the message pane. `M` switches to plain text and back. HTML is shown on a light background, so it stays readable in the dark theme. Long messages that Gmail clipped are shown whole with `.`.
 - **Minibuffer**: type folder names and searches in the echo area at the bottom. `Tab` completes folder names.
 - **Terminal-style drafts**: new mail, replies and forwards are written as plain text, headers and body, in a draft buffer in the message pane. `C-c C-c` sends.
@@ -33,7 +33,7 @@ Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), 
 |---|---|
 | `j` `k` / `↓` `↑` | Move the cursor |
 | `n` `p` | Show the next / previous message (moves the cursor in the folder pane) |
-| `N` `P` | Show the next / previous unread message |
+| `N` `P` | Show the next / previous unread message (moves the cursor in the folder pane) |
 | `Space` | Show the message; if shown, scroll, and go to the next one at the end |
 | `Backspace` / `Shift+Space` | Scroll up |
 | `C-v` | Scroll down one screen |
@@ -63,6 +63,7 @@ Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), 
 | `.` | Show the whole of a long message that Gmail clipped |
 | `s` | Refresh |
 | `?` | Show the keys |
+| `C-?` | Keep the keys open in a separate window (press again to close) |
 | `` ` `` / `Q` | Hide the terminal screen (`` ` `` shows it again) |
 | `O` | Open the options |
 | `C-x }` `C-x {` | Make the current pane wider / narrower |
@@ -82,7 +83,18 @@ Gmail has no folders to move mail into, so `o` can only refile to `%all` (archiv
 
 Right after `C-x }` and friends, `}` `{` `^` repeat without `C-x` (like Emacs repeat-mode). You can also drag the border lines between panes, and double-click a border to reset it. The sizes are saved in the options.
 
-Keys are ignored while you type in a text box.
+Keys are ignored while you type in a text box. Ctrl keys such as `C-v` work with `CapsLock` on.
+
+`a` `A` `C-u a` `f` `x` `U` `m` `!` `$` act on summary lines, so they do nothing in the folder pane (press `Tab` to move to the summary first).
+
+### Key list window
+
+`C-?` (Ctrl+Shift+/) opens the key list in a small separate window. It stays on top of other windows (Chrome's Picture-in-Picture), so you can keep it in view while you work in the Gmail tab. Use it as a cheat sheet until the keys become second nature.
+
+- Keys pressed while that window has focus still drive the terminal screen.
+- Press `C-?` again or close the window to hide it. It also closes when the Gmail tab is closed or reloaded.
+- `C-?` works in the draft buffer too.
+- If a Picture-in-Picture window cannot be opened, a normal window is used instead (it goes behind Gmail when you click the Gmail window).
 
 ## Drafts
 
@@ -103,6 +115,8 @@ Sounds good. See you on Tuesday!
 | `C-c C-z` | Save the draft and close it |
 | `C-x }` `C-x {` `C-x ^` | Make the draft pane wider / narrower / taller |
 | `C-x C-s` | Save the draft |
+| `` C-c ` `` | Copy the draft into the compose window and go back to Gmail |
+| `C-?` | Show the keys in a separate window |
 | `TAB` | Complete addresses on To / Cc / Bcc lines and field names at the start of a line. Inserts a tab in the body |
 | `C-g` | Cancel a key prefix or a completion |
 
@@ -113,7 +127,7 @@ Sounds good. See you on Tuesday!
 - `a` replies carry the quote Gmail adds by itself (the part folded as "…" in the compose window), still folded.
 - `A` (reply with citation) unfolds that quote and shows it in the draft buffer as lines starting with `> ` (`>>` for nested quotes). If you edit the body, the quote is sent as plain `> ` text.
 - The body is copied as plain text. Set Gmail's compose to "Plain text mode" to send exactly what you see.
-- Pressing `` ` `` to go back to Gmail first copies your draft into the compose window. Attach files from the Gmail screen. Gmail's own keyboard shortcuts are blocked while the terminal screen is shown.
+- Going back to Gmail with `` C-c ` `` (`` ` `` outside the draft buffer) first copies your draft into the compose window. If that fails, it stops and tells you; press it again to go back anyway and check the recipients and body in the compose window. Attach files from the Gmail screen. Gmail's own keyboard shortcuts are blocked while the terminal screen is shown.
 
 ## Requirements
 
@@ -155,12 +169,26 @@ Click the toolbar button on a non-Gmail tab, or press `O` on the terminal screen
 | `manifest.json` | Extension definition (Manifest V3) |
 | `content.js` | Draws the terminal screen over Gmail, reads the Gmail page and turns keys into Gmail actions |
 | `elecxmail.css` | Styles of the terminal screen |
-| `background.js` | Toolbar button and opening the options |
-| `defaults.js` | Default settings |
+| `background.js` | Toolbar button, and opening the options and the key list window |
+| `defaults.js` | Default settings and the ranges of numeric settings |
+| `help-keys.js` | Key list (shared by the `?` screen and the `C-?` window) |
+| `help.html` / `help.js` | Key list window (when Picture-in-Picture cannot be used) |
+| `tests/` | Tests (see below) |
 | `options.html` / `options.js` | Options page |
 | `_locales/` | Interface text, plus the name and summary shown in the store (Japanese and English) |
 
 - The only permission is `storage` (settings). No OAuth or Gmail API is used, and no mail content is sent anywhere. See the [privacy policy](PRIVACY.md).
+
+## Tests
+
+The tests load the extension into a page that mimics the Gmail page (dummy data) and drive it with keys in headless Chrome. They need Node.js 22 or later and Google Chrome, and no other packages.
+
+```sh
+node tests/run.mjs           # all tests
+node tests/run.mjs draft     # only tests with "draft" in the name
+```
+
+Set `CHROME` to point at another Chrome. Set `EXM_SHOTS` to a folder to save a PNG of the screen at the end of each test.
 
 ## Notes
 
@@ -172,7 +200,7 @@ Click the toolbar button on a non-Gmail tab, or press `O` on the terminal screen
 
 ## Changelog
 
-- **0.1.0** (2026-12-20): First version.
+- **0.1.0** (2026-12-20): First version, including the `C-?` key list window, `` C-c ` `` from the draft and the tests.
 
 ## Trademarks
 

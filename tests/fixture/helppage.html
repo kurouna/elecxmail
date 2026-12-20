@@ -1,0 +1,16 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>help page test</title></head>
+<body>
+<!-- help.html と同じスクリプトを、偽の chrome オブジェクトで読み込む (親の test.html から iframe で開く) -->
+<script>
+  window.chrome = {
+    i18n: { getMessage: (k) => parent.FX.t(k) },
+    storage: { sync: { get: (d, cb) => cb({ ...d, theme: 'light' }) }, onChanged: { addListener() {} } },
+  };
+</script>
+<script src="/ext/defaults.js"></script>
+<script src="/ext/help-keys.js"></script>
+<script src="/ext/help.js"></script>
+</body>
+</html>

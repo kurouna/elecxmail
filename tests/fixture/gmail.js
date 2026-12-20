@@ -1,0 +1,328 @@
+// テスト用の Gmail もどき。elecxmail が読む部分の DOM だけを、ダミーのデータで作る。
+// 最後に、偽の chrome オブジェクトを渡して defaults.js と content.js を読み込む。
+//
+// URL のパラメータ:
+//   lang=ja|en       画面の言語 (既定 ja)
+//   clip=1           本文に「メッセージ全体を表示」(途中で切られたメール) を付ける
+//   slow=ms          行のボタンを押してから行が消えるまでの時間 (既定 0)
+//   total=n          一覧の全数 (既定 1284)。行の数と同じなら最後のページ
+//   nodate=i         i 番目 (0 から) の行の日時を出さない
+//   cc=1             返信の作成ウィンドウに Cc の宛先を入れておく
+//   evil=1           危ない HTML を含むメールを足す
+//   fontSize, theme, htmlDark   設定
+//   rejectSet=1      chrome.storage.sync.set を失敗させる
+//   pip=1            Document Picture-in-Picture のウィンドウの代わりに、iframe を開く
+(async () => {
+  const q = new URLSearchParams(location.search);
+  const lang = q.get('lang') || 'ja';
+  const D = window.MOCK_DATA[lang];
+  document.documentElement.lang = lang;
+  const fx = (window.FX = { acted: [], sent: 0, discarded: 0, closed: 0, setCalls: [], listener: null, data: D, lang });
+
+  const el = (tag, props = {}, ...kids) => {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props)) {
+      if (k === 'class') e.className = v;
+      else if (k === 'text') e.textContent = v;
+      else e.setAttribute(k, v);
+    }
+    for (const c of kids) if (c != null) e.append(c);
+    return e;
+  };
+  fx.el = el;
+  const WD_JA = ['日', '月', '火', '水', '木', '金', '土'];
+  const WD_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const title = ([mo, d, hh, mm]) => {
+    const dt = new Date(2026, mo - 1, d, hh, mm);
+    if (lang === 'ja') return `2026年${mo}月${d}日(${WD_JA[dt.getDay()]}) ${hh}:${String(mm).padStart(2, '0')}`;
+    const h12 = hh % 12 || 12;
+    return `${WD_EN[dt.getDay()]}, ${MON[mo - 1]} ${d}, 2026, ${h12}:${String(mm).padStart(2, '0')} ${hh < 12 ? 'AM' : 'PM'}`;
+  };
+  const L = lang === 'ja'
+    ? { archive: 'アーカイブ', trash: '削除', reply: '返信', replyAll: '全員に返信', forward: '転送', clip: '[メッセージの一部が表示されています]', clipLink: 'メッセージ全体を表示' }
+    : { archive: 'Archive', trash: 'Delete', reply: 'Reply', replyAll: 'Reply all', forward: 'Forward', clip: '[Message clipped]', clipLink: 'View entire message' };
+
+  // ---- フォルダ ----
+  const nav = el('div', { class: 'aeN' });
+  for (const [hash, unread] of D.folders) {
+    nav.append(el('div', { class: 'TO' }, el('a', { href: hash, text: hash }), unread ? el('span', { class: 'bsU', text: String(unread) }) : null));
+  }
+
+  // ---- 作成ボタン ----
+  const composeBtn = el('div', { class: 'T-I T-I-KE', role: 'button', text: 'Compose' });
+
+  // ---- 一覧 ----
+  const main = el('div', { role: 'main' });
+  const tbody = el('tbody');
+  const slow = Number(q.get('slow') || 0);
+  const rows = q.get('evil') ? [...D.rows, { id: 'tevil', from: 'Evil Sender', subject: 'Evil HTML', snippet: 'evil', at: [12, 14, 9, 0], thread: 'evil' }] : D.rows;
+  rows.forEach((r, i) => {
+    const noDate = String(i) === q.get('nodate');
+    const tr = el(
+      'tr',
+      { class: `zA${r.unread ? ' zE' : ''}` },
+      el('td', { class: 'apU' }, el('span', { role: 'button', class: `aXw T-KT${r.starred ? ' T-KT-Jp' : ''}`, 'aria-label': r.starred ? (lang === 'ja' ? 'スター付き' : 'Starred') : lang === 'ja' ? 'スターなし' : 'Not starred' })),
+      el('td', { class: 'yX' }, el('span', { class: 'yW' }, el('span', { text: r.from })), r.count ? el('span', { class: 'bx0', text: String(r.count) }) : null),
+      el(
+        'td',
+        { class: 'xY' },
+        el('span', { class: 'bog', text: r.subject }),
+        el('span', { class: 'y2', text: ` - ${r.snippet}` }),
+        el('span', { 'data-legacy-thread-id': r.tid || r.id, 'data-legacy-last-message-id': `${r.id}m`, 'data-legacy-last-non-draft-message-id': `${r.id}m` }),
+        r.attach ? el('span', { class: 'brd' }) : null,
+      ),
+      el('td', { class: 'xW' }, noDate ? el('span', { text: '' }) : el('span', { title: title(r.at), text: '' })),
+      el('td', { class: 'bq4' }, el('ul', {}, el('li', { class: 'brq', 'data-tooltip': L.archive }), el('li', { class: 'bru', 'data-tooltip': L.trash }))),
+    );
+    for (const li of tr.querySelectorAll('td.bq4 li')) {
+      li.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        fx.acted.push(`${li.className}:${r.id}`);
+        if (slow) setTimeout(() => tr.remove(), slow);
+        else tr.remove();
+      });
+    }
+    tr.addEventListener('click', () => openThread(r, tr));
+    tbody.append(tr);
+  });
+  const threadPane = el('div', { class: 'thread' });
+  const total = q.get('total') || '1,284';
+  const pager = el('div', { class: 'Dj' }, el('span', { class: 'ts', text: '1' }), '–', el('span', { class: 'ts', text: String(rows.length) }), ' / ', el('span', { class: 'ts', text: total }));
+  main.append(pager, el('table', {}, tbody), threadPane);
+
+  function clipped(div) {
+    if (q.get('clip')) div.append(el('div', { class: 'iX' }, el('span', { text: L.clip }), ' ', el('a', { href: '/print.html?ui=2&view=lg&permmsgid=x', target: '_blank', text: L.clipLink })));
+    return div;
+  }
+
+  function evilMail() {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const img = document.createElementNS('http://www.w3.org/2000/svg', 'image');
+    img.setAttribute('href', 'javascript:alert(1)');
+    svg.append(img);
+    return el(
+      'div',
+      { class: 'a3s' },
+      el('table', {}, el('tr', {}, el('td', {}, el('b', { text: 'EVIL-MAIL' })))),
+      el('img', { id: 'evil-srcset', src: 'https://example.com/a.png', srcset: 'javascript:alert(1) 1x, https://example.com/b.png 2x' }),
+      el('picture', {}, el('img', { id: 'evil-pic', src: 'https://example.com/c.png' })),
+      svg,
+      el('a', { href: 'javascript:alert(1)', text: 'bad link' }),
+    );
+  }
+
+  function openThread(r, tr) {
+    tr.classList.remove('zE');
+    r.unread = false;
+    const th = D.threads[r.thread] || {
+      subject: r.subject,
+      messages: [{ from: [r.from, 'someone@example.com'], to: [[D.me.name, D.me.email]], at: r.at, body: r.snippet }],
+    };
+    const items = th.messages.map((m, i) =>
+      el(
+        'div',
+        { role: 'listitem', class: 'adn', 'data-legacy-message-id': i === th.messages.length - 1 ? `${r.id}m` : `${r.id}m${i}` },
+        el('span', { class: 'gD', email: m.from[1], name: m.from[0], text: m.from[0] }),
+        ...m.to.map(([n, a]) => el('span', { class: 'g2', email: a, name: n, text: n })),
+        el('span', { class: 'g3', title: title(m.at), text: '' }),
+        r.thread === 'evil' ? evilMail() : m.html ? newsletter(m.html) : m.body ? clipped(el('div', { class: 'a3s', text: m.body })) : el('span', { class: 'iA g6', text: m.snippet }),
+      ),
+    );
+    const last = th.messages[th.messages.length - 1];
+    const buttons = el(
+      'div',
+      {},
+      ...[L.reply, L.replyAll, L.forward].map((x) => {
+        const b = el('span', { class: 'ams bkH', role: 'link', text: x });
+        b.addEventListener('click', () => {
+          fx.lastReply = x;
+          openCompose({ to: last.from, subject: `Re: ${th.subject}`, quote: last.body || last.snippet || '', attr: `${title(last.at)} ${last.from[0]}` });
+        });
+        return b;
+      }),
+    );
+    threadPane.replaceChildren(buttons, el('h2', { class: 'hP', 'data-legacy-thread-id': r.tid || r.id, text: th.subject }), el('div', { class: 'hx' }, ...items));
+  }
+
+  function newsletter(n) {
+    const td = (style, ...kids) => el('td', { style }, ...kids);
+    const stats = el('tr', {}, ...n.stats.map(([k, v]) => td('padding:12px;text-align:center;background:#f3f6fb', el('div', { style: 'font-size:26px;font-weight:bold;color:#1a73e8', text: v }), el('div', { style: 'font-size:12px;color:#5f6368', text: k }))));
+    const list = el('ul', {}, ...n.items.map((x) => el('li', { text: x })));
+    return el(
+      'div',
+      { class: 'a3s' },
+      el(
+        'table',
+        { width: '560', style: 'background:#ffffff;color:#202124' },
+        el('tr', {}, td('background:#1a73e8;color:#ffffff;padding:20px', el('div', { text: n.title }), el('div', { text: n.sub }))),
+        el('tr', {}, td('padding:20px', el('p', { text: n.intro }), el('table', { width: '100%' }, stats), list, el('p', {}, el('a', { href: 'https://example.org/report', text: n.cta })))),
+        el('tr', {}, td('padding:12px', n.foot)),
+      ),
+    );
+  }
+
+  // ---- 作成ウィンドウ ----
+  //  宛先の欄は Gmail と同じく、Enter で宛先 (チップ) になる。同じアドレスは 1 つにまとめる。
+  //  返信では宛先の欄が閉じていて、閉じている間はチップの × が効かない。
+  //  .aoD.hl を押すと To が、span.aB.gQ.pE / pB を押すと Cc / Bcc が開く。
+  composeBtn.addEventListener('click', () => openCompose());
+  function recipientBox(name, initial, open) {
+    const input = el('input', name === 'to' ? { 'aria-controls': 'mock-lb', 'aria-expanded': 'false' } : {});
+    const box = el('div', { name }, input);
+    box.dataset.open = open ? '1' : '';
+    if (!open) input.style.display = 'none';
+    const addChip = (addr, label = addr) => {
+      if ([...box.querySelectorAll('[data-hovercard-id]')].some((c) => c.getAttribute('data-hovercard-id').toLowerCase() === addr.toLowerCase())) return;
+      const x = el('span', { class: 'afX', text: '×' });
+      const chip = el('span', { class: 'afV', 'data-hovercard-id': addr, text: label }, x);
+      x.addEventListener('click', () => box.dataset.open && chip.remove());
+      box.insertBefore(chip, input);
+    };
+    for (const [n, a] of initial) addChip(a, n);
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const v = input.value.trim();
+      const a = v.match(/<([^>]+)>/)?.[1] || v;
+      if (a) addChip(a);
+      input.value = '';
+    });
+    return box;
+  }
+  function openCompose(reply) {
+    const lb = el('ul', { id: 'mock-lb', role: 'listbox' });
+    const open = !reply;
+    const toBox = recipientBox('to', reply ? [reply.to] : [], open);
+    const ccBox = recipientBox('cc', reply && q.get('cc') ? [['Cc Person', 'cc@example.com']] : [], open);
+    const bccBox = recipientBox('bcc', [], open);
+    const to = toBox.querySelector('input');
+    const suggest = () => {
+      const v = to.value.trim().toLowerCase();
+      const hits = v ? D.contacts.filter(([n, a]) => n.toLowerCase().startsWith(v) || n.split(/\s+/).some((w) => w.toLowerCase().startsWith(v)) || a.startsWith(v)) : [];
+      lb.replaceChildren(...hits.map(([n, a]) => el('li', { role: 'option' }, el('div', { class: 'aL8', text: n }), el('div', { class: 'agM', text: a }))));
+      to.setAttribute('aria-expanded', hits.length ? 'true' : 'false');
+    };
+    to.addEventListener('input', () => setTimeout(suggest, 150));
+    const opener = reply ? el('div', { class: 'aoD hl', text: 'recipients' }) : null;
+    const openBox = (b) => {
+      b.dataset.open = '1';
+      b.querySelector('input').style.display = '';
+    };
+    opener?.addEventListener('click', () => {
+      openBox(toBox);
+      opener.remove();
+    });
+    const ccOpener = el('span', { class: 'aB gQ pE', text: 'Cc' });
+    const bccOpener = el('span', { class: 'aB gQ pB', text: 'Bcc' });
+    ccOpener.addEventListener('click', () => openBox(ccBox));
+    bccOpener.addEventListener('click', () => openBox(bccBox));
+    const send = el('div', { class: 'T-I aoO', role: 'button', text: 'send' });
+    const discard = el('div', { class: 'oh', role: 'button', text: 'discard' });
+    const close = el('button', { class: 'Ha', text: 'close' });
+    const dialog = el('div', { role: 'dialog', class: 'compose' }, opener, ccOpener, bccOpener, toBox, ccBox, bccBox, el('input', { name: 'subjectbox', value: reply ? reply.subject : '' }), editorEl(reply), discard, send, close, lb);
+    send.addEventListener('click', () => {
+      fx.sent++;
+      setTimeout(() => dialog.remove(), 100);
+    });
+    discard.addEventListener('click', () => {
+      fx.discarded++;
+      dialog.remove();
+    });
+    close.addEventListener('click', () => {
+      fx.closed++;
+      dialog.remove();
+    });
+    if (reply) {
+      const tog = el('div', { class: 'ajR', role: 'button', 'aria-label': 'show trimmed' });
+      tog.addEventListener('click', () => {
+        dialog.querySelector('.gmail_quote').style.display = '';
+        tog.remove();
+      });
+      dialog.append(tog);
+    }
+    document.body.append(dialog);
+  }
+  function editorEl(reply) {
+    const ed = reply
+      ? el('div', { class: 'Am', role: 'textbox', contenteditable: 'true' }, el('div', { text: '\u00a0' }), el('div', { class: 'gmail_quote', style: 'display:none' }, el('div', { class: 'gmail_attr', text: `${reply.attr}:` }), el('blockquote', { class: 'gmail_quote' }, ...reply.quote.split('\n').map((l) => el('div', { text: l || '\u00a0' })))))
+      : el('div', { class: 'Am', role: 'textbox', contenteditable: 'true', text: `\n\n-- \n${D.me.name}` });
+    // Gmail と同じく、貼り付けは選んだ範囲を置き換える (合成した paste でも入るように、自分で入れる)
+    ed.addEventListener('paste', (e) => {
+      e.preventDefault();
+      const text = e.clipboardData.getData('text/plain');
+      const r = getSelection().getRangeAt(0);
+      r.deleteContents();
+      const frag = document.createDocumentFragment();
+      for (const l of text.split('\n')) frag.append(el('div', { text: l || '\u00a0' }));
+      r.insertNode(frag);
+    });
+    return ed;
+  }
+
+  document.body.append(composeBtn, nav, main);
+
+  // ---- 偽の chrome オブジェクトで elecxmail を読み込む ----
+  const get = (p) => fetch(`/ext/${p}`, { cache: 'no-store' }).then((r) => r.text());
+  // 読み込むスクリプトは manifest.json の content_scripts と同じ順に
+  const manifest = JSON.parse(await get('manifest.json'));
+  const scripts = await Promise.all(manifest.content_scripts[0].js.map(get));
+  const [ja, en] = await Promise.all([get('_locales/ja/messages.json'), get('_locales/en/messages.json')]);
+  fx.locales = { ja: JSON.parse(ja), en: JSON.parse(en) };
+  const msgs = fx.locales[lang];
+  const getMessage = (k, subs) => {
+    const e = msgs[k];
+    if (!e) return '';
+    let s = e.message;
+    for (const [n, p] of Object.entries(e.placeholders || {})) {
+      const i = Number(p.content.slice(1)) - 1;
+      s = s.split(`$${n.toUpperCase()}$`).join((subs || [])[i] ?? '');
+    }
+    return s;
+  };
+  fx.t = (k, ...subs) => getMessage(k, subs);
+  const stored = {};
+  for (const k of ['fontSize', 'theme']) if (q.get(k)) stored[k] = k === 'fontSize' ? Number(q.get(k)) : q.get(k);
+  if (q.get('htmlDark')) stored.htmlDark = true;
+  fx.changeListeners = [];
+  fx.messages = [];
+  // 本物の documentPictureInPicture は読み取り専用なので、defineProperty で差し替える (pip=1 でないときは「ない」ことにする)
+  if (q.get('pip')) {
+    Object.defineProperty(window, 'documentPictureInPicture', { configurable: true, value: {
+      requestWindow: async () => {
+        const f = el('iframe', { class: 'fake-pip', style: 'position:fixed;right:0;top:0;width:480px;height:680px;z-index:2147483647' });
+        document.body.append(f);
+        const w = f.contentWindow;
+        w.close = () => f.remove();
+        return w;
+      },
+    } });
+  } else Object.defineProperty(window, 'documentPictureInPicture', { configurable: true, value: undefined });
+  const fake = {
+    runtime: {
+      id: 'fixture',
+      sendMessage: (m) => {
+        fx.messages.push(m);
+        return Promise.resolve();
+      },
+      onMessage: { addListener: (fn) => (fx.listener = fn) },
+    },
+    i18n: { getMessage },
+    storage: {
+      sync: {
+        get: (d, cb) => cb({ ...d, ...stored }),
+        set: (v) => {
+          fx.setCalls.push(v);
+          return q.get('rejectSet') ? Promise.reject(new Error('MAX_WRITE_OPERATIONS_PER_MINUTE')) : Promise.resolve();
+        },
+      },
+      onChanged: { addListener: (fn) => fx.changeListeners.push(fn) },
+    },
+  };
+  fx.unhandled = [];
+  addEventListener('unhandledrejection', (e) => fx.unhandled.push(String(e.reason)));
+  new Function('chrome', scripts.join('\n'))(fake);
+  // テストで使うキーの一覧 (help-keys.js の EXM_HELP)
+  window.EXM_HELP_ROWS = new Function(`${await get('help-keys.js')}\nreturn EXM_HELP;`)();
+  await new Promise((r) => setTimeout(r, 500));
+  window.__ready = true;
+})();

@@ -9,3 +9,10 @@ const EXM_DEFAULTS = {
   messageFormat: 'html', // メッセージの表示の既定: html / text (M で切り替え)
   htmlDark: false, // 暗いテーマでは HTML メールも色を反転して暗くする
 };
+
+// 数の設定の範囲 [最小, 最大]。content (欄の大きさを変える操作) と options (入力欄) で共有する
+const EXM_LIMITS = {
+  fontSize: [10, 24],
+  folderWidth: [16, 60],
+  summaryHeight: [15, 85],
+};

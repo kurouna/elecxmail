@@ -1,0 +1,552 @@
+// elecxmail のテスト。1 つのテストごとに test.html を開き直して動かす (run.mjs から)。
+// 各テストは { name, query, run } で、run の中で失敗したら例外を投げる。
+(() => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const $ = (s, root = document) => root.querySelector(s);
+  const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+  const html = document.documentElement;
+
+  // キーを 1 つ送る。opts に ctrlKey などを入れる
+  function key(k, opts = {}, target = window) {
+    const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...opts });
+    target.dispatchEvent(e);
+    return e;
+  }
+  // 文字を 1 つずつ送る ("d d x" のように空白で区切る。C-x は Ctrl+x)
+  function keys(seq, target = window) {
+    for (const k of seq.split(' ')) {
+      if (k.startsWith('C-') && k.length > 2) key(k.slice(2), { ctrlKey: true }, target);
+      else key(k === 'SPC' ? ' ' : k, {}, target);
+    }
+  }
+  async function until(fn, ms = 3000, label = 'condition') {
+    const end = Date.now() + ms;
+    for (;;) {
+      const v = fn();
+      if (v) return v;
+      if (Date.now() > end) throw new Error(`timed out waiting for ${label}`);
+      await sleep(20);
+    }
+  }
+  const echo = () => $('.exm-echo')?.textContent || '';
+  const t = (k, ...subs) => window.FX.t(k, ...subs);
+  const ta = () => $('.exm-draft');
+  const lines = () => $$('.exm-summary-buf [data-i]');
+  const eq = (a, b, label = '') => {
+    if (a !== b) throw new Error(`${label}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`);
+  };
+  const ok = (v, label) => {
+    if (!v) throw new Error(label);
+  };
+  // 見た目の幅 (半角 1、全角 2)
+  const width = (s) => [...s].reduce((n, c) => n + (/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/.test(c) ? 2 : 1), 0);
+
+  // 新しいメールの下書きを開いて、To と本文を入れる
+  async function newDraft(to = 'alice@example.com') {
+    keys('w');
+    await until(() => ta(), 3000, 'draft');
+    const v = ta().value.split('\n');
+    v[0] = `To: ${to}`;
+    ta().value = v.join('\n');
+    ta().dispatchEvent(new Event('input'));
+    return ta();
+  }
+  // y / n で答える
+  const answer = (k) => key(k, { code: `Key${k.toUpperCase()}` }, $('.exm-echo input'));
+
+  const cases = [
+    // ---------- 指摘 1: C-g のあとに state.cancel が残り、送信が失敗と表示される ----------
+    {
+      name: 'cancel: C-g during x does not break a later send',
+      query: 'slow=400',
+      async run() {
+        const area = await newDraft(); // 下書きを開いたまま、サマリで x を C-g で止める
+        keys('d d x');
+        await sleep(50);
+        key('g', { ctrlKey: true });
+        await sleep(1500);
+        area.focus();
+        key('c', { ctrlKey: true }, area);
+        key('c', { ctrlKey: true }, area);
+        await until(() => $('.exm-echo input'), 2000, 'send prompt');
+        answer('y');
+        await until(() => echo().includes(t('sending') + t('done')) || echo().includes(t('sendFailed')), 5000, 'send result');
+        eq(echo(), t('sending') + t('done'), 'send result');
+      },
+    },
+    {
+      name: 'cancel: C-g while a compose is opening stops waiting for it',
+      async run() {
+        keys('w');
+        await sleep(30);
+        key('g', { ctrlKey: true }); // 署名などを待っている途中で C-g
+        await sleep(1500);
+        ok(!ta(), 'no draft buffer');
+        ok(!html.classList.contains('exm-drafting'), 'not drafting');
+      },
+    },
+
+    // ---------- 指摘 2: 下書きの中から Gmail の画面に戻れない ----------
+    {
+      name: 'draft: C-c ` hides the overlay from the draft buffer',
+      async run() {
+        const area = await newDraft();
+        area.focus();
+        key('c', { ctrlKey: true }, area);
+        key('`', {}, area);
+        await until(() => !html.classList.contains('exm-on'), 3000, 'overlay hidden');
+      },
+    },
+    {
+      name: 'draft: error messages name a key that works in the draft',
+      async run() {
+        for (const lang of ['ja', 'en']) {
+          for (const k of ['pushMismatch', 'sendFailed']) {
+            const m = window.FX.locales[lang][k].message;
+            ok(m.includes('C-c `'), `${lang}.${k} should mention C-c \``);
+          }
+        }
+      },
+    },
+
+    {
+      name: 'draft: after a copy failure, C-c ` still goes back to Gmail',
+      async run() {
+        const area = await newDraft();
+        // 件名の欄が書き換わらない (書き写しに失敗する) ようにする
+        Object.defineProperty($('input[name="subjectbox"]'), 'value', { get: () => 'stuck', set() {} });
+        area.value = area.value.replace(/^Subject: .*$/m, 'Subject: hello');
+        area.dispatchEvent(new Event('input'));
+        area.focus();
+        key('x', { ctrlKey: true }, area);
+        key('s', { ctrlKey: true }, area);
+        await until(() => echo().includes(t('pushMismatch')), 3000, 'mismatch');
+        key('c', { ctrlKey: true }, area);
+        key('`', {}, area);
+        await until(() => !html.classList.contains('exm-on'), 3000, 'overlay hidden');
+      },
+    },
+    {
+      name: 'toggle: a second ` leaves after a copy failure',
+      async run() {
+        const area = await newDraft();
+        Object.defineProperty($('input[name="subjectbox"]'), 'value', { get: () => 'stuck', set() {} });
+        area.value = area.value.replace(/^Subject: .*$/m, 'Subject: hello');
+        area.dispatchEvent(new Event('input'));
+        window.FX.listener({ type: 'exm-toggle' }, {}, () => {});
+        await until(() => echo().includes(t('pushMismatch')), 3000, 'mismatch');
+        ok(html.classList.contains('exm-on'), 'first press stays');
+        window.FX.listener({ type: 'exm-toggle' }, {}, () => {});
+        await until(() => !html.classList.contains('exm-on'), 3000, 'second press leaves');
+      },
+    },
+
+    // ---------- 指摘 3: 取り消しの案内が古いキー (u) のまま ----------
+    {
+      name: 'locale: undo hint names C-/',
+      async run() {
+        for (const lang of ['ja', 'en']) ok(window.FX.locales[lang].undoHint.message.includes('C-/'), `${lang}.undoHint`);
+      },
+    },
+
+    // ---------- 指摘 4: 下書きの間にサマリをクリックすると状態が崩れる ----------
+    {
+      name: 'draft: clicking the summary keeps the draft buffer',
+      async run() {
+        await newDraft();
+        lines()[2].click();
+        await sleep(100);
+        ok(ta()?.isConnected, 'draft textarea should stay');
+        ok(html.classList.contains('exm-drafting'), 'still drafting');
+        ok(!$('.exm-message .exm-mode').textContent.includes('(Message)'), 'mode line should stay Draft');
+      },
+    },
+    {
+      name: 'draft: clicking a folder keeps the draft buffer',
+      async run() {
+        await newDraft();
+        $$('.exm-folder-buf [data-i]')[3].click();
+        await sleep(100);
+        ok(ta()?.isConnected, 'draft textarea should stay');
+        eq(location.hash, '', 'hash');
+      },
+    },
+
+    // ---------- 指摘 5: フォルダ欄でもサマリ用のキーが効いてしまう ----------
+    {
+      name: 'focus: summary keys do nothing in the folder pane',
+      async run() {
+        keys('d'); // サマリで印を 1 つ
+        keys('Tab'); // フォルダ欄へ
+        await sleep(50);
+        const before = $$('[role="dialog"]').length;
+        keys('a A f x ! $ U');
+        await sleep(300);
+        eq($$('[role="dialog"]').length, before, 'no compose opened');
+        eq(window.FX.acted.length, 0, 'no row action');
+        ok(!$('.exm-echo input'), 'no prompt opened');
+        keys('m');
+        keys('u');
+        await sleep(50);
+        ok($('.exm-tmark')?.textContent === 'd', 'mark should remain after m u in the folder pane');
+      },
+    },
+    {
+      name: 'focus: N and P move in the folder pane like n and p',
+      async run() {
+        keys('Tab');
+        const cur = () => $('.exm-folder-buf .exm-cur')?.dataset.i;
+        const a = cur();
+        keys('N');
+        ok(cur() !== a, 'N should move the folder cursor');
+      },
+    },
+
+    // ---------- 指摘 6: CapsLock がオンだと C-v / C-g / C-u が効かない ----------
+    {
+      name: 'keys: Ctrl keys work with CapsLock on',
+      async run() {
+        keys('SPC');
+        await sleep(300);
+        key('U', { ctrlKey: true });
+        eq(echo(), 'C-u-', 'C-U');
+        key('G', { ctrlKey: true });
+        eq(echo(), t('quit'), 'C-G');
+      },
+    },
+
+    // ---------- 指摘 7: 宛先の全消しと、同じ宛先の重なり ----------
+    {
+      name: 'draft: clearing all Cc in a reply removes the chip',
+      query: 'cc=1',
+      async run() {
+        keys('SPC');
+        await sleep(300);
+        keys('a');
+        await until(() => ta(), 4000, 'reply draft');
+        const v = ta().value;
+        ok(/^Cc: .*cc@example.com/m.test(v), 'Cc should be read');
+        ta().value = v.replace(/^Cc: .*$/m, 'Cc: ');
+        ta().dispatchEvent(new Event('input'));
+        ta().focus();
+        key('x', { ctrlKey: true }, ta());
+        key('s', { ctrlKey: true }, ta());
+        await until(() => echo().includes(t('draftSaved')) || echo().includes(t('pushMismatch')), 5000, 'save');
+        eq(echo(), t('draftSaved'), 'save result');
+      },
+    },
+    {
+      name: 'draft: the same address twice does not block saving',
+      async run() {
+        await newDraft('alice@example.com, Alice <alice@example.com>');
+        ta().focus();
+        key('x', { ctrlKey: true }, ta());
+        key('s', { ctrlKey: true }, ta());
+        await until(() => echo().includes(t('draftSaved')) || echo().includes(t('pushMismatch')), 5000, 'save');
+        eq(echo(), t('draftSaved'), 'save result');
+      },
+    },
+
+    // ---------- 指摘 8: picture の中の img が二重に反転する ----------
+    {
+      name: 'css: img inside picture is not inverted twice',
+      query: 'theme=dark&htmlDark=1&evil=1',
+      async run() {
+        for (let i = 0; i < 14; i++) keys('j');
+        keys('SPC');
+        const img = await until(() => $('.exm-html img[src*="c.png"]'), 3000, 'picture img');
+        eq(getComputedStyle(img).filter, 'none', 'img filter');
+        ok(getComputedStyle(img.closest('picture')).filter !== 'none', 'picture should be re-inverted');
+      },
+    },
+
+    // ---------- 指摘 9: 非同期の途中で打てる・二重に動く ----------
+    {
+      name: 'draft: C-c C-z keeps the buffer read-only until it closes',
+      async run() {
+        const area = await newDraft();
+        area.focus();
+        key('c', { ctrlKey: true }, area);
+        key('z', { ctrlKey: true }, area);
+        let wasLocked = false;
+        let reopened = false;
+        while (area.isConnected) {
+          if (area.readOnly) wasLocked = true;
+          else if (wasLocked) reopened = true;
+          await sleep(10);
+        }
+        ok(wasLocked, 'should lock while saving');
+        ok(!reopened, 'should not unlock before closing');
+      },
+    },
+    {
+      name: 'toggle: hiding twice while a draft is pushed does not warn',
+      async run() {
+        const area = await newDraft();
+        area.value += 'more text';
+        area.dispatchEvent(new Event('input'));
+        window.FX.listener({ type: 'exm-toggle' }, {}, () => {});
+        window.FX.listener({ type: 'exm-toggle' }, {}, () => {});
+        let warned = false;
+        for (let i = 0; i < 150; i++) {
+          if (echo().includes(t('draftBusy'))) warned = true;
+          await sleep(10);
+        }
+        ok(!warned, 'no busy warning');
+        ok(!html.classList.contains('exm-on'), 'overlay hidden once');
+      },
+    },
+
+    // ---------- 指摘 10: 状態の取りこぼし ----------
+    {
+      name: 'page: moving to another page clears the shown mark',
+      async run() {
+        keys('SPC');
+        await until(() => $('.exm-summary-buf .exm-shown'), 2000, 'shown row');
+        keys(']');
+        await sleep(300);
+        ok(!$('.exm-summary-buf .exm-shown'), 'no row should be marked as shown on the new page');
+      },
+    },
+    {
+      name: 'draft: separator protection keeps the latest good text',
+      async run() {
+        const area = await newDraft();
+        const good = area.value + 'typed without beforeinput';
+        area.value = good;
+        area.dispatchEvent(new Event('input'));
+        area.value = area.value.replace('--text follows this line--', '');
+        area.dispatchEvent(new Event('input'));
+        eq(area.value, good, 'restored text');
+      },
+    },
+    {
+      name: 'html: srcset and svg href with javascript: are removed',
+      query: 'evil=1',
+      async run() {
+        for (let i = 0; i < 14; i++) keys('j');
+        keys('SPC');
+        const box = await until(() => $('.exm-html'), 3000, 'html view');
+        ok(box.textContent.includes('EVIL-MAIL'), 'evil mail shown');
+        ok(!box.innerHTML.includes('javascript:'), `no javascript: left: ${box.innerHTML.match(/.{40}javascript:.{20}/)?.[0]}`);
+      },
+    },
+
+    // ---------- UX ----------
+    {
+      name: 'help: Space scrolls the help before closing it',
+      query: 'fontSize=24',
+      async run() {
+        keys('?');
+        await sleep(100);
+        const buf = $('.exm-message-buf');
+        ok(buf.scrollHeight > buf.clientHeight, 'help should be taller than the pane');
+        keys('SPC');
+        await sleep(100);
+        ok($('.exm-message .exm-mode').textContent.includes('Help'), 'still help');
+        ok(buf.scrollTop > 0, 'scrolled');
+      },
+    },
+    {
+      name: 'summary: a row without a date keeps the columns aligned (ja)',
+      query: 'nodate=1',
+      async run() {
+        const d = $$('.exm-summary-buf .exm-date').map((e) => width(e.textContent));
+        eq(d[1], d[0], 'date width');
+      },
+    },
+    {
+      name: 'summary: a row without a date keeps the columns aligned (en)',
+      query: 'nodate=1&lang=en',
+      async run() {
+        const d = $$('.exm-summary-buf .exm-date').map((e) => width(e.textContent));
+        eq(d[1], d[0], 'date width');
+      },
+    },
+    {
+      name: 'aria: message pane is not a listbox and the cursor line is selected',
+      async run() {
+        ok($('.exm-message-buf').getAttribute('role') !== 'listbox', 'message role');
+        eq($('.exm-summary-buf .exm-cur')?.getAttribute('aria-selected'), 'true', 'summary aria-selected');
+        eq($('.exm-folder-buf .exm-cur')?.getAttribute('aria-selected'), 'true', 'folder aria-selected');
+      },
+    },
+    {
+      name: 'page: ] on the last page stays',
+      query: 'total=14',
+      async run() {
+        keys(']');
+        await sleep(200);
+        eq(location.hash, '', 'hash');
+        eq(echo(), t('lastPage'), 'echo');
+      },
+    },
+    {
+      name: 'css: the cursor line of the inactive pane is dimmer',
+      async run() {
+        const bg = (s) => getComputedStyle($(s)).backgroundColor;
+        ok(bg('.exm-folder-buf .exm-cur') !== bg('.exm-summary-buf .exm-cur'), 'inactive cursor should differ');
+      },
+    },
+
+    // ---------- 保存の失敗 ----------
+    {
+      name: 'storage: a failed layout save is not an unhandled rejection',
+      query: 'rejectSet=1',
+      async run() {
+        key('x', { ctrlKey: true });
+        keys('}');
+        await sleep(800);
+        ok(window.FX.setCalls.length > 0, 'saved');
+        eq(window.FX.unhandled.length, 0, `unhandled: ${window.FX.unhandled}`);
+      },
+    },
+
+    // ---------- キーの一覧の別ウィンドウ (C-?) ----------
+    ...['ja', 'en'].map((lang) => ({
+      name: `helpwin: C-? opens every help row in a separate window (${lang})`,
+      query: `pip=1&lang=${lang}`,
+      async run() {
+        key('?', { ctrlKey: true, shiftKey: true, code: 'Slash' });
+        const f = await until(() => $('iframe.fake-pip'), 2000, 'window');
+        await sleep(50);
+        const doc = f.contentDocument;
+        const text = doc.body.textContent;
+        for (const [k, keys] of window.EXM_HELP_ROWS) {
+          ok(text.includes(t(k)), `missing ${k}`);
+          if (keys) ok(text.includes(keys), `missing keys ${keys}`);
+        }
+        eq(doc.documentElement.dataset.theme, 'dark', 'theme');
+        eq(doc.documentElement.lang, lang, 'lang');
+        ok(doc.adoptedStyleSheets.length === 1, 'style');
+        eq(echo(), t('helpWindowOpened'), 'echo');
+        // 別ウィンドウにフォーカスがあっても、キーは端末風の画面に届く
+        const before = $('.exm-summary-buf .exm-cur').dataset.i;
+        f.contentWindow.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true }));
+        ok($('.exm-summary-buf .exm-cur').dataset.i !== before, 'j from the window moves the cursor');
+        // もう一度で閉じる
+        key('?', { ctrlKey: true, shiftKey: true, code: 'Slash' });
+        ok(!$('iframe.fake-pip'), 'closed');
+        eq(echo(), t('helpWindowClosed'), 'echo closed');
+      },
+    })),
+    {
+      name: 'helpwin: the key layout that reports / for Ctrl+Shift+/ also works',
+      query: 'pip=1',
+      async run() {
+        key('/', { ctrlKey: true, shiftKey: true, code: 'Slash' });
+        await until(() => $('iframe.fake-pip'), 2000, 'window');
+      },
+    },
+    {
+      name: 'helpwin: C-? works in the draft buffer',
+      query: 'pip=1',
+      async run() {
+        const area = await newDraft();
+        area.focus();
+        key('?', { ctrlKey: true, shiftKey: true, code: 'Slash' }, area);
+        await until(() => $('iframe.fake-pip'), 2000, 'window');
+        ok(ta()?.isConnected, 'draft stays');
+      },
+    },
+    {
+      name: 'helpwin: without Picture-in-Picture, asks the background for a window',
+      async run() {
+        key('?', { ctrlKey: true, shiftKey: true, code: 'Slash' });
+        await until(() => window.FX.messages.some((m) => m.type === 'exm-help-window'), 2000, 'message');
+      },
+    },
+    {
+      name: 'helpwin: theme changes reach the window',
+      query: 'pip=1',
+      async run() {
+        key('?', { ctrlKey: true, shiftKey: true, code: 'Slash' });
+        const f = await until(() => $('iframe.fake-pip'), 2000, 'window');
+        for (const fn of window.FX.changeListeners) fn({ theme: { newValue: 'light' } }, 'sync');
+        eq(f.contentDocument.documentElement.dataset.theme, 'light', 'theme');
+      },
+    },
+    {
+      name: 'helpwin: the fallback page (help.html) lists every row',
+      async run() {
+        const f = window.FX.el('iframe', { src: '/helppage.html' });
+        document.body.append(f);
+        await until(() => f.contentDocument?.querySelector('table'), 3000, 'page');
+        const doc = f.contentDocument;
+        for (const [k] of window.EXM_HELP_ROWS) ok(doc.body.textContent.includes(t(k)), `missing ${k}`);
+        eq(doc.documentElement.dataset.theme, 'light', 'theme');
+        eq(doc.title, `${t('appName')} - ${t('helpTitle')}`, 'title');
+      },
+    },
+    {
+      name: 'help: ? lists the same rows, with C-?',
+      async run() {
+        keys('?');
+        const text = $('.exm-message-buf').textContent;
+        for (const [k] of window.EXM_HELP_ROWS) ok(text.includes(t(k)), `missing ${k}`);
+        ok(text.includes('C-?'), 'C-? row');
+      },
+    },
+
+    // ---------- これまでの機能 (デグレの確認) ----------
+    {
+      name: 'regression: d d e then x trashes and archives',
+      async run() {
+        keys('d d e x');
+        await until(() => echo().includes(t('done')), 4000, 'exec done');
+        eq(window.FX.acted.join(','), 'bru:t01,bru:t02,brq:t03', 'acted');
+      },
+    },
+    {
+      name: 'regression: A opens a draft with "> " quotes',
+      async run() {
+        keys('SPC');
+        await sleep(300);
+        keys('A');
+        await until(() => ta(), 5000, 'draft');
+        ok(/^> /m.test(ta().value), 'quote lines');
+      },
+    },
+    {
+      name: 'regression: . loads the clipped message',
+      query: 'clip=1',
+      async run() {
+        keys('SPC');
+        await until(() => $('.exm-message-buf').textContent.includes(t('clippedHint').trim()), 3000, 'hint');
+        keys('.');
+        await until(() => $('.exm-message-buf').textContent.includes('END-MARK'), 3000, 'full body');
+      },
+    },
+    {
+      name: 'regression: empty list shows no messages',
+      async run() {
+        for (const r of $$('[role=main] tr.zA')) r.remove();
+        await until(() => $('.exm-summary-buf').textContent.includes(t('noMessages')), 2000, 'no messages');
+      },
+    },
+    {
+      name: 'regression: send asks y/n and sends',
+      async run() {
+        const area = await newDraft();
+        area.focus();
+        key('c', { ctrlKey: true }, area);
+        key('c', { ctrlKey: true }, area);
+        await until(() => $('.exm-echo input'), 2000, 'prompt');
+        answer('y');
+        await until(() => window.FX.sent === 1, 4000, 'sent');
+      },
+    },
+  ];
+
+  window.__cases = cases;
+  window.__run = async (name) => {
+    const c = cases.find((x) => x.name === name);
+    try {
+      await until(() => window.__ready, 5000, 'fixture');
+      await c.run();
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: String(e.message || e) };
+    }
+  };
+})();
