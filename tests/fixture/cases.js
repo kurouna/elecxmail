@@ -1141,6 +1141,114 @@
       },
     },
 
+    // ---------- 4 回目のレビュー ----------
+    {
+      name: 'helpwin: C-? in the filter box closes the window',
+      query: 'pip=1',
+      async run() {
+        key('?', { ctrlKey: true, shiftKey: true, code: 'Slash' });
+        const f = await until(() => $('iframe.fake-pip'), 2000, 'window');
+        await sleep(50);
+        const input = f.contentDocument.querySelector('input.exm-filter');
+        input.dispatchEvent(new f.contentWindow.KeyboardEvent('keydown', { key: '?', code: 'Slash', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+        await until(() => !$('iframe.fake-pip'), 2000, 'closed');
+        eq(echo(), t('helpWindowClosed'), 'echo');
+      },
+    },
+    {
+      name: 'snooze: x waits for a failed dialog to close before the next line',
+      query: 'snoozeclose=400',
+      async run() {
+        const d = new Date();
+        keys('Z');
+        await snoozeAnswer(`${d.getMonth() + 1}/${d.getDate()} 0:00`);
+        keys('Z');
+        await snoozeAnswer('0900');
+        eq(tmarks().slice(0, 2).join(''), 'zz', 'marks');
+        keys('x');
+        await until(() => window.FX.snoozed.length, 8000, 'second snoozed');
+        eq(window.FX.snoozed[0].id, window.FX.data.rows[1].id, 'second line');
+        eq(window.FX.snoozed.length, 1, 'only one');
+      },
+    },
+    {
+      name: 'snooze: Gmail filling tomorrow as the first date still gets its format',
+      query: 'lang=en&pickdefault=tomorrow',
+      async run() {
+        keys('z');
+        await snoozeAnswer('0900');
+        await until(() => window.FX.snoozed.length, 4000, 'snoozed');
+        eq(window.FX.snoozed[0].date, gmailDate(nextAt(9, 0)), 'date');
+      },
+    },
+    {
+      name: 'snooze: a date in another month is not taken for an error',
+      async run() {
+        const d = new Date();
+        const next = new Date(d.getFullYear(), d.getMonth() + 1, 5);
+        keys('z');
+        await snoozeAnswer(`${next.getMonth() + 1}/5 0900`);
+        await until(() => window.FX.snoozed.length || $('.exm-echo').classList.contains('exm-warn'), 4000, 'done');
+        eq(window.FX.snoozed.length, 1, `snoozed (echo: ${echo()})`);
+        eq(window.FX.snoozed[0].date, gmailDate(next), 'date');
+      },
+    },
+    {
+      name: 'snooze: date and time need a space between them',
+      async run() {
+        keys('z');
+        await snoozeAnswer('12/240900');
+        eq(echo(), t('snoozeBadTime', '12/240900'), 'echo');
+      },
+    },
+    {
+      name: 'marks: z lines are colored',
+      async run() {
+        const subj = () => $('.exm-summary-buf [data-i="0"] .exm-subj');
+        const before = getComputedStyle(subj()).color;
+        keys('Z');
+        await snoozeAnswer('0900');
+        ok($('.exm-summary-buf [data-i="0"]').classList.contains('exm-m-z'), 'class');
+        ok(getComputedStyle(subj()).color !== before, 'color');
+      },
+    },
+    {
+      name: 'marks: U can remove z marks',
+      async run() {
+        ok(t('promptUnmark').includes('z'), 'prompt mentions z');
+        keys('Z');
+        await snoozeAnswer('0900');
+        keys('U');
+        const input = await until(() => $('.exm-echo input'), 2000, 'prompt');
+        input.value = 'z';
+        key('Enter', {}, input);
+        ok(!tmarks().includes('z'), 'z removed');
+      },
+    },
+    {
+      name: 'marks: z and e in the trash say they work only in the inbox',
+      async run() {
+        location.hash = '#trash';
+        await until(() => $('.exm-summary .exm-mode').textContent.includes('%trash'), 2000, 'list');
+        keys('z');
+        eq(echo(), t('snoozeInboxOnly'), 'z');
+        keys('e');
+        eq(echo(), t('archiveInboxOnly'), 'e');
+        keys('d');
+        eq(echo(), t('cannotMarkHere', '%trash'), 'd');
+      },
+    },
+    {
+      name: 'marks: Z on a line already marked d does not ask the time',
+      async run() {
+        keys('d');
+        keys('k');
+        keys('Z');
+        eq(echo(), t('alreadyMarked', 'd'), 'echo');
+        ok(!$('.exm-echo input'), 'no prompt');
+      },
+    },
+
     // ---------- これまでの機能 (デグレの確認) ----------
     {
       name: 'regression: d d e then x trashes and archives',

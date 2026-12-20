@@ -377,7 +377,7 @@
     }
   },
   "promptUnmark": {
-    "message": "外す印 (d o * を並べて入力): "
+    "message": "外す印 (d o z * を並べて入力): "
   },
   "unmarking": {
     "message": "印を外しています..."

@@ -68,7 +68,7 @@ Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), 
 | `C-?` | Keep the keys open in a separate window (press again to close) |
 | `` ` `` / `Q` | Hide the terminal screen (`` ` `` shows it again) |
 | `O` | Open the options |
-| `C-O` | Hide the terminal screen and open the Gmail settings (Ctrl+Shift+O; leaving the settings, with Cancel for example, brings the terminal screen back) |
+| `C-O` | Hide the terminal screen and open the Gmail settings (Ctrl+Shift+O; leaving the settings, with Cancel for example, brings the terminal screen back. Chrome also uses this key for the Bookmark Manager; while the terminal screen is shown, `C-O` wins) |
 | `C-x }` `C-x {` | Make the current pane wider / narrower |
 | `C-x ^` | Make the current pane taller |
 

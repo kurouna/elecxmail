@@ -13,6 +13,8 @@
 //   rejectSet=1      chrome.storage.sync.set を失敗させる
 //   pip=1            Document Picture-in-Picture のウィンドウの代わりに、iframe を開く
 //   hash=#...        Gmail を開いたときの # (エンコードして渡す)
+//   pickdefault=tomorrow  「日付と時間を選択」の日付の欄に、最初から明日の日付を入れる (夜遅くの Gmail)
+//   snoozeclose=ms   「日付と時間を選択」の「キャンセル」で、ms だけ遅れて閉じる
 //   clipdelay=ms     「メッセージ全体を表示」のページを、ms だけ遅らせて返す (clip=1 と一緒に)
 (async () => {
   const q = new URLSearchParams(location.search);
@@ -138,15 +140,22 @@
   }
   function pickDate(r, tr) {
     const date = el('input', { type: 'text', 'aria-label': S.date });
-    date.value = fmtDate(new Date());
+    const first = new Date();
+    if (q.get('pickdefault') === 'tomorrow') first.setDate(first.getDate() + 1);
+    date.value = fmtDate(first);
+    // カレンダーの見出し (月の名前だけで数字がない。日付の欄に合わせて変わる)
+    const MONTH = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    const cal = el('div', { class: 'cal', text: MONTH[first.getMonth()] });
     const time = el('input', { type: 'text', 'aria-label': S.time });
     time.value = lang === 'ja' ? '8:00' : '8:00 AM';
-    const dlg = el('div', { class: 'uW2Fw-bHo', role: 'dialog' }, el('div', { text: S.title }), el('div', {}, date), el('div', {}, time));
+    const dlg = el('div', { class: 'uW2Fw-bHo', role: 'dialog' }, el('div', { text: S.title }), cal, el('div', {}, date), el('div', {}, time));
+    let closing = false;
     // 実際の Gmail と同じく、欄を離れたときに確かめて、欄の下に (同じ文言を 2 つ) 出す
     const check = () => {
       for (const e of dlg.querySelectorAll('.err')) e.remove();
       const d = parseDate(date.value);
       const tm = parseTime(time.value);
+      if (d) cal.textContent = MONTH[d.getMonth()];
       const today = new Date();
       today.setHours(0, 0, 0, 0);
       const dBad = !d || d < today;
@@ -168,11 +177,14 @@
     };
     dlg.append(
       btn(S.cancel, () => {
-        dlg.remove();
+        closing = true;
         fx.snoozeCancelled++;
+        const ms = Number(q.get('snoozeclose') || 0);
+        if (ms) setTimeout(() => dlg.remove(), ms);
+        else dlg.remove();
       }),
       btn(S.save, () => {
-        if (!check()) return;
+        if (closing || !check()) return;
         dlg.remove();
         fx.snoozed.push({ id: r.id, date: date.value, time: time.value });
         tr.remove();

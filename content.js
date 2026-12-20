@@ -955,12 +955,16 @@
   // 絞り込みの欄に打っている間も C-? だけ (ほかのキーは欄に入れる)
   function helpWindowKeydown(e) {
     if (MODIFIERS.includes(e.key)) return;
+    // C-? はどこで押しても閉じる (絞り込みの欄の中では onKeydown が入力中として何もしないので、ここで閉じる)
+    if (exmHelpWindowKey(e)) {
+      e.preventDefault();
+      window.focus();
+      return helpWindow();
+    }
     const filtering = isElement(e.target) && e.target.matches('input');
-    if ((filtering || state.view === 'draft') && !exmHelpWindowKey(e)) return;
+    if (filtering || state.view === 'draft') return;
     window.focus();
-    if (state.view !== 'draft') return onKeydown(e);
-    e.preventDefault();
-    helpWindow();
+    onKeydown(e);
   }
 
   function renderMessageMode() {
@@ -1174,12 +1178,13 @@
   // アーカイブ (%all への refile) とスヌーズ (z) は受信トレイだけ (ほかの一覧では行が消えず、実行できたか分からない)
   function markRefused(mark, dest) {
     if (mark === '*') return '';
-    // 検索は # を文字に戻して (?from:bob in:trash の形) 見る。in: の前が英数字なら別の語 (login: など)
-    if (['#trash', '#spam', '#drafts'].includes(state.listFolder) || /^\?(?:.*[^\w])?in:(trash|spam|drafts?|anywhere)\b/i.test(folderName(state.listFolder)))
-      return t('cannotMarkHere', folderName(state.listFolder));
+    // 受信トレイでだけ使えるもの (アーカイブとスヌーズ) は、そう伝える (ゴミ箱などでも「d や o は付けられない」より分かりやすい)
     const inbox = state.listFolder === '#inbox' || state.listFolder.startsWith('#category/');
     if (mark === 'o' && dest === '#all' && !inbox) return t('archiveInboxOnly');
     if (mark === 'z' && !inbox) return t('snoozeInboxOnly');
+    // 検索は # を文字に戻して (?from:bob in:trash の形) 見る。in: の前が英数字なら別の語 (login: など)
+    if (['#trash', '#spam', '#drafts'].includes(state.listFolder) || /^\?(?:.*[^\w])?in:(trash|spam|drafts?|anywhere)\b/i.test(folderName(state.listFolder)))
+      return t('cannotMarkHere', folderName(state.listFolder));
     return '';
   }
 
@@ -1381,14 +1386,16 @@
     const m = text
       .normalize('NFKC')
       .trim()
-      .match(/^(?:(?:(\d{4})[/-])?(\d{1,2})[/-](\d{1,2}))?\s*(?:(\d{1,2}):?(\d{2}))?$/);
+      // 日付と時刻の間には空白が要る (12/240900 は読まない)
+      .match(/^(?:(?:(\d{4})[/-])?(\d{1,2})[/-](\d{1,2}))?(?:(?:^|\s+)(\d{1,2}):?(\d{2}))?$/);
     if (!m || (!m[3] && !m[5])) return null;
     const time = m[5] ? { h: Number(m[4]), m: Number(m[5]) } : null;
     if (time && (time.h > 23 || time.m > 59)) return null;
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     if (!m[3]) {
       const date = new Date(today);
-      if (date.getTime() + (time.h * 60 + time.m) * 60000 <= now.getTime()) date.setDate(date.getDate() + 1);
+      // 時刻は Date で組み立てて比べる (サマータイムの切り替わる日も、ずれないように)
+      if (new Date(now.getFullYear(), now.getMonth(), now.getDate(), time.h, time.m) <= now) date.setDate(date.getDate() + 1);
       return { date, time };
     }
     const [mo, d] = [Number(m[2]) - 1, Number(m[3])];
@@ -1427,9 +1434,13 @@
     }
     return null;
   }
-  // 日付の欄には、最初は今日の日付が入っている
+  // 日付の欄には、最初は今日か、その近くの日付が入っている (夜遅くは明日になることがある)
+  const nearDays = () => Array.from({ length: 10 }, (_, i) => {
+    const d = new Date();
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + i - 2);
+  });
   const gmailDateText = (sample, date) =>
-    sameFormat(sample, [new Date()], date, [
+    sameFormat(sample, nearDays(), date, [
       { year: 'numeric', month: '2-digit', day: '2-digit' },
       { year: 'numeric', month: 'numeric', day: 'numeric' },
       { year: 'numeric', month: 'short', day: 'numeric' },
@@ -1487,9 +1498,12 @@
     const dlg = await waitFor(snoozeDialog, 3000);
     if (!dlg) return state.cancel ? null : t('snoozeNoDialog');
     const button = (key) => [...dlg.querySelectorAll('button, [role="button"]')].find((b) => isLabel(b, key));
-    const giveUp = (why) => {
+    // やめるときは「キャンセル」を押して、画面が閉じるまで待つ (x で次の行をスヌーズするときに、閉じかけの画面を使わないように。
+    // C-g の後でも待つので waitFor は使わない)
+    const giveUp = async (why) => {
       const c = button('cancel');
       if (c) press(c);
+      for (let i = 0; i < 60 && dlg.isConnected && shown(dlg); i++) await sleep(50);
       ui.root.focus({ preventScroll: true });
       return why;
     };
@@ -1498,9 +1512,11 @@
     setField(dateIn, gmailDateText(dateIn.value, when.date));
     if (when.time) setField(timeIn, gmailTimeText(timeIn.value, when.time));
     ui.root.focus({ preventScroll: true });
-    // Gmail が出したエラー: 書き込む前になかった、数字のない文字 (カレンダーの月や日は数字があるので除く)
-    const errors = () => [...new Set(leafTexts(dlg).filter((s) => !before.has(s) && !/\d/.test(s)))].join(' ');
-    const invalid = () => [dateIn, timeIn].some((i) => i.getAttribute('aria-invalid') === 'true') || !!errors();
+    // 受け付けないかどうかは、欄の aria-invalid と [role="alert"] で見る。
+    // 文言は、[role="alert"] の文字と、書き込む前になかった数字のない文字 (カレンダーの日などは除く) から取る。受け付けないときだけ使う
+    const alerts = () => [...dlg.querySelectorAll('[role="alert"]')].filter(shown).map((e) => e.textContent.trim()).filter(Boolean);
+    const errors = () => [...new Set([...alerts(), ...leafTexts(dlg).filter((s) => !before.has(s) && !/\d/.test(s))])].join(' ');
+    const invalid = () => [dateIn, timeIn].some((i) => i.getAttribute('aria-invalid') === 'true') || alerts().length > 0;
     await sleep(300);
     if (state.cancel) return giveUp(null);
     if (invalid()) return giveUp(errors() || t('snoozeRejected'));
@@ -1513,9 +1529,12 @@
   }
 
   // スヌーズする日時をミニバッファで聞く。Tab で、どう読んだかを見せる
-  function askSnooze(done, { here = true } = {}) {
+  // reserved: 印を付けるとき (Z)。d / o / z の付いた行なら、日時を聞く前に断る
+  function askSnooze(done, { here = true, reserved = false } = {}) {
     if (here) {
       if (!markable()) return echo(t('noTarget'), 'exm-warn');
+      const cur = reserved ? markOf(state.rows[state.rowCur]) : '';
+      if (RESERVED.includes(cur)) return echo(t('alreadyMarked', cur), 'exm-warn');
       const refused = markRefused('z');
       if (refused) return echo(refused, 'exm-warn');
     }
@@ -1559,7 +1578,7 @@
   }
 
   // Z: スヌーズの印 z を付ける (日時を聞いてから)
-  const markSnooze = () => askSnooze((when) => setMark('z', when));
+  const markSnooze = () => askSnooze((when) => setMark('z', when), { reserved: true });
 
   // フォルダやページを移る前に、まだ実行していない印を聞く (Wanderlust と同じく n なら印を捨てる)
   function leaveFolder(next) {

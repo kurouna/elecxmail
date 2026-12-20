@@ -377,7 +377,7 @@
     }
   },
   "promptUnmark": {
-    "message": "Unmark (type marks such as d o *): "
+    "message": "Unmark (type marks such as d o z *): "
   },
   "unmarking": {
     "message": "Unmarking..."

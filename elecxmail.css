@@ -434,7 +434,7 @@ html.exm-dragging.exm-drag-h #exm {
   filter: invert(1) hue-rotate(180deg);
 }
 
-/* 一時的な印 (d o *)。Wanderlust と同じく、印を付けた行は色で分かるようにする */
+/* 一時的な印 (d o z *)。Wanderlust と同じく、印を付けた行は色で分かるようにする */
 .exm-tmark {
   color: var(--exm-warn);
   font-weight: bold;
@@ -447,6 +447,10 @@ html.exm-dragging.exm-drag-h #exm {
 
 .exm-line.exm-m-o :is(.exm-subj, .exm-from) {
   color: var(--exm-link);
+}
+
+.exm-line.exm-m-z :is(.exm-subj, .exm-from) {
+  color: var(--exm-group);
 }
 
 .exm-line.exm-m-t :is(.exm-subj, .exm-from) {
