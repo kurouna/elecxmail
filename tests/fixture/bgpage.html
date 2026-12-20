@@ -1,0 +1,35 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>background test</title></head>
+<body>
+<!-- background.js を偽の chrome オブジェクトで読み込む。window.__bg に、作ったウィンドウなどを残す -->
+<script>
+  const bg = (window.__bg = { created: [], closed: [], session: {}, onMessage: null, base: { left: 0, top: 0, width: 1280 } });
+  window.chrome = {
+    action: { onClicked: { addListener() {} } },
+    runtime: { getURL: (p) => `chrome-extension://x/${p}`, openOptionsPage() {}, onMessage: { addListener: (fn) => (bg.onMessage = fn) } },
+    storage: {
+      session: {
+        get: async (k) => ({ [k]: bg.session[k] }),
+        set: async (v) => Object.assign(bg.session, v),
+        remove: async (k) => {
+          bg.session[k] = undefined;
+        },
+      },
+    },
+    windows: {
+      get: async () => bg.base,
+      create: async (o) => {
+        bg.created.push(o);
+        return { id: 7 };
+      },
+      remove: async (id) => {
+        bg.closed.push(id);
+      },
+      onRemoved: { addListener() {} },
+    },
+  };
+</script>
+<script src="/ext/background.js"></script>
+</body>
+</html>

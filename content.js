@@ -327,8 +327,9 @@
       if (!line || state.busy) return;
       state.focus = 'folder';
       state.folderCur = Number(line.dataset.i);
+      renderPanes();
       // 下書きを書いている間は、カーソルを動かすだけ (下書きバッファは閉じない)
-      if (state.view === 'draft') return backToDraft(renderFolders);
+      if (state.view === 'draft') return state.draft?.ta.focus({ preventScroll: true });
       openFolder();
     });
     summary.buf.addEventListener('click', (e) => {
@@ -343,7 +344,8 @@
       if (!line || state.busy) return;
       state.focus = 'summary';
       state.rowCur = Number(line.dataset.i);
-      if (state.view === 'draft') return backToDraft(renderSummary);
+      renderPanes();
+      if (state.view === 'draft') return state.draft?.ta.focus({ preventScroll: true });
       displayCurrent();
     });
     // メッセージ欄のモード行の位置表示 (Top / 42% / Bot) を、マウスでのスクロールにも合わせる
@@ -352,11 +354,10 @@
     return { root, pill, folder, summary, message, echo, frame, right };
   }
 
-  // 下書きを書いている間に別の欄をクリックしたとき: その欄を描き直して、入力は下書きに戻す
-  function backToDraft(render) {
-    render();
+  // クリックで欄を移ったとき、両方の欄を描き直す (カーソルと、どちらのモード行が明るいか)
+  function renderPanes() {
     renderFolders();
-    state.draft?.ta.focus({ preventScroll: true });
+    renderSummary();
   }
 
   // ---------- 欄の幅と高さ ----------
@@ -681,6 +682,9 @@
   // メールの HTML から、動くもの・ページ全体に効くもの・Gmail の操作に使うものを除く (Gmail が消毒した後でも念のため)
   const SAFE_URL = /^(https?:|mailto:|tel:|cid:)/i;
   const SAFE_SRC = /^(https?:|data:image\/|cid:)/i;
+  // srcset の候補の URL。候補は「URL 説明 (2x など)」をカンマで区切ったもので、URL の中にもカンマがありうる
+  // (画像の CDN の width=600,quality=80 など)。HTML の決まりと同じく、URL は空白までの文字として読む
+  const srcsetUrls = (v) => [...v.matchAll(/(?:^|,)\s*([^\s,][^\s]*)/g)].map((m) => m[1].replace(/,+$/, ''));
   function cleanHtml(root) {
     const drop = 'script, iframe, frame, object, embed, applet, input, button, textarea, select, base, link, meta, style, svg animate, svg set, [role="button"]';
     for (const el of root.querySelectorAll(drop)) el.remove();
@@ -688,13 +692,14 @@
     for (const f of root.querySelectorAll('form')) f.replaceWith(...f.childNodes);
     for (const el of [root, ...root.querySelectorAll('*')]) {
       for (const a of [...el.attributes]) {
+        const name = a.name.toLowerCase();
         const v = a.value.trim();
-        if (/^(id|tabindex|contenteditable|role|aria-.*|js.*|on.*|formaction|action|srcdoc|ping|xlink:href)$/i.test(a.name)) el.removeAttribute(a.name);
-        // 画像などは http(s) と data: の画像だけ (srcset は候補をひとつずつ)
-        else if (/^(src|poster|background)$/i.test(a.name) && !SAFE_SRC.test(v)) el.removeAttribute(a.name);
-        else if (a.name === 'srcset' && v.split(',').some((c) => c.trim() && !SAFE_SRC.test(c.trim()))) el.removeAttribute(a.name);
+        if (/^(id|tabindex|contenteditable|role|aria-.*|js.*|on.*|formaction|action|srcdoc|ping|xlink:href)$/.test(name)) el.removeAttribute(a.name);
+        // 画像などは http(s) と data: の画像だけ (srcset は候補の URL をひとつずつ)
+        else if (/^(src|poster|background)$/.test(name) && !SAFE_SRC.test(v)) el.removeAttribute(a.name);
+        else if (name === 'srcset' && !srcsetUrls(v).every((u) => SAFE_SRC.test(u))) el.removeAttribute(a.name);
         // リンク (SVG の画像や use の href も) は http(s) / mailto / tel だけ
-        else if (a.name === 'href' && !SAFE_URL.test(v)) el.removeAttribute(a.name);
+        else if (name === 'href' && !SAFE_URL.test(v)) el.removeAttribute(a.name);
       }
     }
     return root;
@@ -879,13 +884,24 @@
       applySettings();
       w.addEventListener('pagehide', () => helpWin === w && (helpWin = null));
       // 別ウィンドウにフォーカスがあるときに押したキーも、端末風の画面の操作にする (下書きを書いている間は除く)
-      w.addEventListener('keydown', (e) => (state.view === 'draft' ? helpWindowKey(e) && helpWindow() : onKeydown(e)), true);
+      w.addEventListener('keydown', (e) => helpWindowKeydown(e), true);
       echo(t('helpWindowOpened'));
     } catch {
       // Picture-in-Picture のウィンドウを開けない
       if (alive()) chrome.runtime.sendMessage({ type: 'exm-help-window' }).catch(() => {});
     }
   }
+  // 別ウィンドウにフォーカスがあるときのキー。Gmail のタブにフォーカスを戻してから、端末風の画面の操作にする
+  // (ミニバッファの入力欄などに文字を打てるように)。下書きを書いている間は C-? だけ (文字は下書きに入らないので)
+  function helpWindowKeydown(e) {
+    if (MODIFIERS.includes(e.key)) return;
+    window.focus();
+    if (state.view !== 'draft') return onKeydown(e);
+    if (!helpWindowKey(e)) return;
+    e.preventDefault();
+    helpWindow();
+  }
+
   // C-? (Ctrl+Shift+/)。配列によって e.key が ? にならないこともあるので、キーの位置でも見る
   const helpWindowKey = (e) => e.ctrlKey && !e.altKey && !e.metaKey && (e.key === '?' || (e.code === 'Slash' && e.shiftKey));
 
@@ -1691,6 +1707,7 @@
     let modeFrame = 0;
     ta.addEventListener('input', () => {
       d.dirty = true;
+      d.leaveAnyway = false; // 書き直したので、書き写せないときはもう一度知らせてから戻る
       // モード行 (** と件名) は、打つたびではなく描画のたびに 1 回だけ直す
       if (!modeFrame) modeFrame = requestAnimationFrame(() => {
         modeFrame = 0;
@@ -2340,15 +2357,18 @@
   };
 
   // サマリの行 (カーソルのメールや印) に使うキー。フォルダ欄では使わない
-  const SUMMARY_KEYS = new Set(['a', 'A', 'f', 'x', 'U', 'm', '!', '$']);
+  const SUMMARY_KEYS = new Set(['a', 'A', 'f', 'x', 'U', 'm', '!', '$', 'd', 'e', 'o', '*', 'u']);
+
+  // 要素か。キーの一覧の別ウィンドウの要素は別のウィンドウの Element なので、instanceof Element では見分けられない
+  const isElement = (el) => el?.nodeType === Node.ELEMENT_NODE;
 
   // Gmail 自身のダイアログの中か (作成ウィンドウと、端末風の画面の中は除く)
   const gmailDialog = (el) =>
-    el instanceof Element &&
+    isElement(el) &&
     !ui?.root.contains(el) &&
     !!el.closest('[role="dialog"]:not(:has(input[name="subjectbox"])), [role="alertdialog"]');
 
-  const editing = (el) => el instanceof Element && !!el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]');
+  const editing = (el) => isElement(el) && !!el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]');
 
   function onKeydown(e) {
     // 拡張機能を更新・再読み込みしたあとに残った古いスクリプトは、画面を片づけて何もしない
@@ -2356,6 +2376,7 @@
       const cleanUp = () => {
         ui?.root.remove();
         ui?.pill.remove();
+        helpWin?.close();
         html.classList.remove('exm-on', 'exm-drafting');
         state.on = false;
       };

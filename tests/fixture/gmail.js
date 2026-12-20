@@ -107,6 +107,8 @@
       el('table', {}, el('tr', {}, el('td', {}, el('b', { text: 'EVIL-MAIL' })))),
       el('img', { id: 'evil-srcset', src: 'https://example.com/a.png', srcset: 'javascript:alert(1) 1x, https://example.com/b.png 2x' }),
       el('picture', {}, el('img', { id: 'evil-pic', src: 'https://example.com/c.png' })),
+      // URL の中にカンマがある画像 (画像の CDN でよくある形)。消してはいけない
+      el('img', { id: 'good-srcset', src: 'https://example.com/d.png', srcset: 'https://example.com/cdn-cgi/image/width=600,quality=80/d.jpg 2x, https://example.com/e.jpg 3x' }),
       svg,
       el('a', { href: 'javascript:alert(1)', text: 'bad link' }),
     );
@@ -320,6 +322,7 @@
   };
   fx.unhandled = [];
   addEventListener('unhandledrejection', (e) => fx.unhandled.push(String(e.reason)));
+  fx.chrome = fake;
   new Function('chrome', scripts.join('\n'))(fake);
   // テストで使うキーの一覧 (help-keys.js の EXM_HELP)
   window.EXM_HELP_ROWS = new Function(`${await get('help-keys.js')}\nreturn EXM_HELP;`)();

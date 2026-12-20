@@ -479,6 +479,170 @@
       },
     },
     {
+      name: 'helpwin: C-? closes the fallback page',
+      async run() {
+        const f = window.FX.el('iframe', { src: '/helppage.html' });
+        document.body.append(f);
+        await until(() => f.contentDocument?.querySelector('table'), 3000, 'page');
+        const e = new f.contentWindow.KeyboardEvent('keydown', { key: '?', ctrlKey: true, shiftKey: true, code: 'Slash', bubbles: true, cancelable: true });
+        f.contentWindow.dispatchEvent(e);
+        ok(f.contentWindow.__closed, 'window.close called');
+        ok(e.defaultPrevented, 'default prevented');
+      },
+    },
+    {
+      name: 'helpwin: the fallback page follows the OS theme when the theme is auto',
+      async run() {
+        const f = window.FX.el('iframe', { src: '/helppage.html?theme=auto' });
+        document.body.append(f);
+        await until(() => f.contentDocument?.querySelector('table'), 3000, 'page');
+        eq(f.contentDocument.documentElement.dataset.theme, 'light', 'before');
+        f.contentWindow.__setDark(true);
+        eq(f.contentDocument.documentElement.dataset.theme, 'dark', 'after');
+      },
+    },
+    {
+      name: 'helpwin: the fallback window stays next to Gmail on a monitor left of the main one',
+      async run() {
+        const f = window.FX.el('iframe', { src: '/bgpage.html' });
+        document.body.append(f);
+        const bg = await until(() => f.contentWindow?.__bg?.onMessage && f.contentWindow.__bg, 3000, 'background');
+        bg.base = { left: -1920, top: -200, width: 1920, height: 1080 };
+        bg.onMessage({ type: 'exm-help-window' }, { tab: { windowId: 1 } });
+        await until(() => bg.created.length, 2000, 'created');
+        eq(bg.created[0].left, -1920 + 1920 - 480 - 24, 'left');
+        eq(bg.created[0].top, -200 + 96, 'top');
+        bg.onMessage({ type: 'exm-help-window' }, { tab: { windowId: 1 } }); // もう一度で閉じる
+        await until(() => bg.closed.length, 2000, 'closed');
+      },
+    },
+    {
+      name: 'helpwin: keys typed in a text box inside the window are not commands',
+      query: 'pip=1',
+      async run() {
+        key('?', { ctrlKey: true, shiftKey: true, code: 'Slash' });
+        const f = await until(() => $('iframe.fake-pip'), 2000, 'window');
+        const input = f.contentDocument.createElement('input');
+        f.contentDocument.body.append(input);
+        const before = $('.exm-summary-buf .exm-cur').dataset.i;
+        input.dispatchEvent(new f.contentWindow.KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true }));
+        eq($('.exm-summary-buf .exm-cur').dataset.i, before, 'cursor');
+      },
+    },
+    {
+      name: 'helpwin: a key in the window gives focus back to the Gmail tab',
+      query: 'pip=1',
+      async run() {
+        key('?', { ctrlKey: true, shiftKey: true, code: 'Slash' });
+        const f = await until(() => $('iframe.fake-pip'), 2000, 'window');
+        let focused = 0;
+        const orig = window.focus;
+        window.focus = () => focused++;
+        try {
+          f.contentWindow.dispatchEvent(new f.contentWindow.KeyboardEvent('keydown', { key: 'g', bubbles: true, cancelable: true }));
+        } finally {
+          window.focus = orig;
+        }
+        ok(focused > 0, 'window.focus called');
+        ok($('.exm-echo input'), 'minibuffer opened');
+      },
+    },
+    {
+      name: 'helpwin: C-? in the window while drafting is not passed to the page',
+      query: 'pip=1',
+      async run() {
+        await newDraft();
+        key('?', { ctrlKey: true, shiftKey: true, code: 'Slash' }, ta());
+        const f = await until(() => $('iframe.fake-pip'), 2000, 'window');
+        const e = new f.contentWindow.KeyboardEvent('keydown', { key: '?', ctrlKey: true, shiftKey: true, code: 'Slash', bubbles: true, cancelable: true });
+        f.contentWindow.dispatchEvent(e);
+        ok(e.defaultPrevented, 'default prevented');
+        ok(!$('iframe.fake-pip'), 'closed');
+      },
+    },
+    {
+      name: 'helpwin: the window closes when an old script cleans up after a reload',
+      query: 'pip=1',
+      async run() {
+        key('?', { ctrlKey: true, shiftKey: true, code: 'Slash' });
+        await until(() => $('iframe.fake-pip'), 2000, 'window');
+        window.FX.chrome.runtime.id = undefined; // 拡張機能を再読み込みした後の古いスクリプト
+        keys('j');
+        ok(!$('iframe.fake-pip'), 'closed');
+        ok(!$('#exm'), 'overlay gone');
+      },
+    },
+    {
+      name: 'html: a srcset whose URL contains commas is kept',
+      query: 'evil=1',
+      async run() {
+        for (let i = 0; i < 14; i++) keys('j');
+        keys('SPC');
+        const img = await until(() => $('.exm-html img[src*="d.png"]'), 3000, 'image');
+        ok(img.getAttribute('srcset')?.includes('width=600,quality=80'), `srcset: ${img.getAttribute('srcset')}`);
+      },
+    },
+    {
+      name: 'draft: clicking a folder makes only the folder mode line active',
+      async run() {
+        await newDraft();
+        $$('.exm-folder-buf [data-i]')[3].click();
+        await sleep(50);
+        ok($('.exm-folder .exm-mode').classList.contains('exm-active'), 'folder active');
+        ok(!$('.exm-summary .exm-mode').classList.contains('exm-active'), 'summary inactive');
+      },
+    },
+    {
+      name: 'focus: clicking a summary row from the folder pane moves the active mode line',
+      async run() {
+        keys('Tab');
+        ok($('.exm-folder .exm-mode').classList.contains('exm-active'), 'folder active first');
+        lines()[2].click();
+        await sleep(50);
+        ok(!$('.exm-folder .exm-mode').classList.contains('exm-active'), 'folder inactive');
+        ok($('.exm-summary .exm-mode').classList.contains('exm-active'), 'summary active');
+      },
+    },
+    {
+      name: 'focus: clicking a folder and quitting the mark question keeps one active mode line',
+      async run() {
+        keys('d');
+        $$('.exm-folder-buf [data-i]')[3].click();
+        const input = await until(() => $('.exm-echo input'), 2000, 'question');
+        key('g', { ctrlKey: true, code: 'KeyG' }, input);
+        await sleep(50);
+        eq($$('.exm-mode.exm-active').length, 1, 'active mode lines');
+        ok($('.exm-folder .exm-mode').classList.contains('exm-active'), 'folder active');
+      },
+    },
+    {
+      name: 'focus: mark keys in the folder pane say they work in the summary',
+      async run() {
+        keys('Tab');
+        for (const k of ['d', 'e', 'o', '*', 'u']) {
+          keys(k);
+          eq(echo(), t('summaryOnly'), k);
+          ok(!$('.exm-echo input'), `${k}: no prompt`);
+        }
+      },
+    },
+    {
+      name: 'draft: editing after a copy failure warns again before leaving',
+      async run() {
+        const area = await newDraft();
+        Object.defineProperty($('input[name="subjectbox"]'), 'value', { get: () => 'stuck', set() {} });
+        area.value = area.value.replace(/^Subject: .*$/m, 'Subject: hello');
+        area.dispatchEvent(new Event('input'));
+        window.FX.listener({ type: 'exm-toggle' }, {}, () => {});
+        await until(() => echo().includes(t('pushMismatch')), 3000, 'first warning');
+        area.value += 'more';
+        area.dispatchEvent(new Event('input')); // 書き直したので、もう一度知らせる
+        window.FX.listener({ type: 'exm-toggle' }, {}, () => {});
+        await sleep(800);
+        ok(html.classList.contains('exm-on'), 'stays after editing');
+      },
+    },
+    {
       name: 'help: ? lists the same rows, with C-?',
       async run() {
         keys('?');

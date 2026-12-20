@@ -85,7 +85,7 @@ Right after `C-x }` and friends, `}` `{` `^` repeat without `C-x` (like Emacs re
 
 Keys are ignored while you type in a text box. Ctrl keys such as `C-v` work with `CapsLock` on.
 
-`a` `A` `C-u a` `f` `x` `U` `m` `!` `$` act on summary lines, so they do nothing in the folder pane (press `Tab` to move to the summary first).
+`a` `A` `C-u a` `f` `d` `e` `o` `*` `u` `U` `m` `x` `!` `$` act on summary lines, so they do nothing in the folder pane (press `Tab` to move to the summary first).
 
 ### Key list window
 

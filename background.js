@@ -36,7 +36,7 @@ async function toggleHelpWindow(sender) {
   const opts = { url: chrome.runtime.getURL('help.html'), type: 'popup', width, height };
   // Gmail のウィンドウの右上に重ねて出す
   const base = sender?.tab ? await chrome.windows.get(sender.tab.windowId).catch(() => null) : null;
-  if (base?.left != null && base.width) Object.assign(opts, { left: Math.max(0, base.left + base.width - width - 24), top: base.top + 96 });
+  if (base?.left != null && base.top != null && base.width) Object.assign(opts, { left: base.left + base.width - width - 24, top: base.top + 96 });
   const win = await chrome.windows.create(opts);
   await chrome.storage.session.set({ helpWindowId: win.id });
 }

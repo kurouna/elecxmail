@@ -7,7 +7,17 @@ function applyTheme(theme) {
   const dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
 }
-chrome.storage.sync.get({ theme: EXM_DEFAULTS.theme }, (s) => applyTheme(s.theme));
+let theme = EXM_DEFAULTS.theme;
+chrome.storage.sync.get({ theme }, (s) => applyTheme((theme = s.theme)));
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'sync' && changes.theme) applyTheme(changes.theme.newValue ?? EXM_DEFAULTS.theme);
+  if (area === 'sync' && changes.theme) applyTheme((theme = changes.theme.newValue ?? EXM_DEFAULTS.theme));
+});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(theme));
+
+// C-? (Ctrl+Shift+/) で閉じる (Gmail のタブと同じキー)
+addEventListener('keydown', (e) => {
+  if (e.ctrlKey && !e.altKey && !e.metaKey && (e.key === '?' || (e.code === 'Slash' && e.shiftKey))) {
+    e.preventDefault();
+    window.close();
+  }
 });

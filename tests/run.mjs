@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, extname, join, normalize } from 'node:path';
+import { dirname, extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -23,7 +23,7 @@ const server = createServer((req, res) => {
   const p = decodeURIComponent(req.url.split('?')[0]);
   const base = p.startsWith('/ext/') ? root : fixture;
   const file = normalize(join(base, p.startsWith('/ext/') ? p.slice(5) : p));
-  if (!file.startsWith(base) || !existsSync(file)) {
+  if (!file.startsWith(base + sep) || !existsSync(file)) {
     res.writeHead(404);
     return res.end('not found');
   }
@@ -55,6 +55,12 @@ for (let i = 0; i < 100 && !port; i++) {
   const f = join(profile, 'DevToolsActivePort');
   if (existsSync(f)) port = Number(readFileSync(f, 'utf8').split('\n')[0]);
   else await new Promise((r) => setTimeout(r, 100));
+}
+if (!port) {
+  console.error('Chrome の DevTools に接続できませんでした (起動に 10 秒以上かかったか、起動できませんでした)');
+  chrome.kill();
+  server.close();
+  process.exit(2);
 }
 const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
 const ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);

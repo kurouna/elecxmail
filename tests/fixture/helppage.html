@@ -2,11 +2,22 @@
 <html>
 <head><meta charset="utf-8"><title>help page test</title></head>
 <body>
-<!-- help.html と同じスクリプトを、偽の chrome オブジェクトで読み込む (親の test.html から iframe で開く) -->
+<!-- help.html と同じスクリプトを、偽の chrome オブジェクトで読み込む (親の test.html から iframe で開く)。
+     ?theme=auto なら OS のテーマを偽の matchMedia で切り替えられる (window.__setDark(真偽)) -->
 <script>
+  const fixtureTheme = new URLSearchParams(location.search).get('theme') || 'light';
   window.chrome = {
     i18n: { getMessage: (k) => parent.FX.t(k) },
-    storage: { sync: { get: (d, cb) => cb({ ...d, theme: 'light' }) }, onChanged: { addListener() {} } },
+    storage: { sync: { get: (d, cb) => cb({ ...d, theme: fixtureTheme }) }, onChanged: { addListener() {} } },
+  };
+  window.__closed = false;
+  window.close = () => (window.__closed = true);
+  const listeners = [];
+  const mql = { matches: false, addEventListener: (type, fn) => listeners.push(fn), addListener: (fn) => listeners.push(fn) };
+  window.matchMedia = () => mql;
+  window.__setDark = (dark) => {
+    mql.matches = dark;
+    for (const fn of listeners) fn({ matches: dark });
   };
 </script>
 <script src="/ext/defaults.js"></script>
