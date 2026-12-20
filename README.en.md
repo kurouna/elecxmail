@@ -17,7 +17,7 @@ Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), 
 ## Features
 
 - **Three-pane terminal screen**: folders on the left, the summary (message list) at the top right and the message at the bottom right, all in a monospace font. Full-width (CJK) characters take two columns so the columns line up.
-- **Keyboard only**: `n` / `p` for the next and previous message, `Space` to read on, `a` to reply, `A` to reply with citation, `g` to go to a folder, `/` to search and more. `?` shows all keys, and `C-?` (Ctrl+Shift+/) keeps them open in a separate window while you work.
+- **Keyboard only**: `n` / `p` for the next and previous message, `Space` to read on, `a` to reply, `A` to reply with citation, `g` to go to a folder, `/` to search and more. `?` shows all keys, and `C-?` (Ctrl+Shift+/) keeps them open in a separate window, with a filter box, while you work. `C-O` (Ctrl+Shift+O) opens the Gmail settings.
 - **HTML mail too**: formatted mail is shown as HTML inside the message pane. `M` switches to plain text and back. HTML is shown on a light background, so it stays readable in the dark theme. Long messages that Gmail clipped are shown whole with `.`.
 - **Minibuffer**: type folder names and searches in the echo area at the bottom. `Tab` completes folder names.
 - **Terminal-style drafts**: new mail, replies and forwards are written as plain text, headers and body, in a draft buffer in the message pane. `C-c C-c` sends.
@@ -217,7 +217,7 @@ Set `CHROME` to point at another Chrome. Set `EXM_SHOTS` to a folder to save a P
 
 ## Changelog
 
-- **0.1.0** (2026-12-20): First version, including the `C-?` key list window, `` C-c ` `` from the draft, `z` / `Z` snooze and the tests.
+- **0.9.0** (2026-12-21): First public version: the three-pane terminal screen, Wanderlust-style marks, `z` / `Z` snooze, terminal-style drafts, the `C-?` key list window with a filter box, `C-O` for the Gmail settings, and the tests.
 
 ## Trademarks
 

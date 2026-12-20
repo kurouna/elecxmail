@@ -1502,8 +1502,10 @@
     // C-g の後でも待つので waitFor は使わない)
     const giveUp = async (why) => {
       const c = button('cancel');
-      if (c) press(c);
-      for (let i = 0; i < 60 && dlg.isConnected && shown(dlg); i++) await sleep(50);
+      if (c) {
+        press(c);
+        for (let i = 0; i < 60 && dlg.isConnected && shown(dlg); i++) await sleep(50);
+      }
       ui.root.focus({ preventScroll: true });
       return why;
     };

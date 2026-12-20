@@ -1249,6 +1249,21 @@
       },
     },
 
+    // ---------- 5 回目のレビュー ----------
+    {
+      name: 'snooze: giving up without a Cancel button does not wait for the dialog',
+      query: 'nocancel=1',
+      async run() {
+        const d = new Date();
+        keys('z');
+        await snoozeAnswer(`${d.getMonth() + 1}/${d.getDate()} 0:00`);
+        const start = Date.now();
+        await until(() => $('.exm-echo').classList.contains('exm-warn'), 5000, 'warn');
+        ok(Date.now() - start < 1500, `took ${Date.now() - start} ms`);
+        eq(window.FX.snoozed.length, 0, 'not snoozed');
+      },
+    },
+
     // ---------- これまでの機能 (デグレの確認) ----------
     {
       name: 'regression: d d e then x trashes and archives',

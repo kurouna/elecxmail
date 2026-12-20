@@ -14,6 +14,7 @@
 //   pip=1            Document Picture-in-Picture のウィンドウの代わりに、iframe を開く
 //   hash=#...        Gmail を開いたときの # (エンコードして渡す)
 //   pickdefault=tomorrow  「日付と時間を選択」の日付の欄に、最初から明日の日付を入れる (夜遅くの Gmail)
+//   nocancel=1       「日付と時間を選択」に「キャンセル」がない
 //   snoozeclose=ms   「日付と時間を選択」の「キャンセル」で、ms だけ遅れて閉じる
 //   clipdelay=ms     「メッセージ全体を表示」のページを、ms だけ遅らせて返す (clip=1 と一緒に)
 (async () => {
@@ -176,7 +177,7 @@
       return b;
     };
     dlg.append(
-      btn(S.cancel, () => {
+      q.get('nocancel') ? null : btn(S.cancel, () => {
         closing = true;
         fx.snoozeCancelled++;
         const ms = Number(q.get('snoozeclose') || 0);
