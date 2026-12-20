@@ -176,14 +176,19 @@
       b.addEventListener('click', fn);
       return b;
     };
+    // dlg.append(null) は "null" の文字を入れるので、「キャンセル」は付けるときだけ足す
+    if (!q.get('nocancel')) {
+      dlg.append(
+        btn(S.cancel, () => {
+          closing = true;
+          fx.snoozeCancelled++;
+          const ms = Number(q.get('snoozeclose') || 0);
+          if (ms) setTimeout(() => dlg.remove(), ms);
+          else dlg.remove();
+        }),
+      );
+    }
     dlg.append(
-      q.get('nocancel') ? null : btn(S.cancel, () => {
-        closing = true;
-        fx.snoozeCancelled++;
-        const ms = Number(q.get('snoozeclose') || 0);
-        if (ms) setTimeout(() => dlg.remove(), ms);
-        else dlg.remove();
-      }),
       btn(S.save, () => {
         if (closing || !check()) return;
         dlg.remove();
