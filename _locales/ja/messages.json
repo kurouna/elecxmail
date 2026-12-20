@@ -1,0 +1,451 @@
+{
+  "appName": {
+    "message": "elecxmail for Gmail"
+  },
+  "appDescription": {
+    "message": "Gmail を、フォルダ・サマリ・メッセージの 3 つの欄に分かれた端末風の画面で、キーボードだけで読み書きできます。"
+  },
+  "actionTitle": {
+    "message": "elecxmail: 端末風の画面の表示を切り替え"
+  },
+  "pillTitle": {
+    "message": "端末風の画面に戻る (`)"
+  },
+  "weekdays": {
+    "message": "日,月,火,水,木,金,土"
+  },
+  "labels": {
+    "message": "ラベル"
+  },
+  "folders": {
+    "message": "フォルダ"
+  },
+  "noMessages": {
+    "message": "(メールはありません)"
+  },
+  "waiting": {
+    "message": "Gmail の読み込みを待っています..."
+  },
+  "noSubject": {
+    "message": "(件名なし)"
+  },
+  "collapsed": {
+    "message": "[折りたたみ中: E ですべて展開]"
+  },
+  "noThread": {
+    "message": "Space か Enter でメールを表示します。? でキーの一覧を表示します。"
+  },
+  "helpTitle": {
+    "message": "キーの一覧"
+  },
+  "helpNote": {
+    "message": "文字の入力欄にいる間はキーを受け付けません。この画面を出している間は、Gmail のショートカットは働きません。"
+  },
+  "help_move": {
+    "message": "カーソルを動かす (サマリでは n/p でメールも表示)"
+  },
+  "help_unread": {
+    "message": "次 / 前の未読メール"
+  },
+  "help_show": {
+    "message": "フォルダを開く / メールを表示"
+  },
+  "help_scroll": {
+    "message": "メールをスクロール (最後まで読んだら Space で次へ) / 先頭 / 末尾"
+  },
+  "help_folder": {
+    "message": "フォルダへ戻る / 欄の切り替え / フォルダへ移動"
+  },
+  "help_page": {
+    "message": "前 / 次のページ"
+  },
+  "help_search": {
+    "message": "メールを検索 (Gmail の検索式)"
+  },
+  "help_write": {
+    "message": "新しいメールを書く"
+  },
+  "help_reply": {
+    "message": "返信 / 引用付きで返信 / 全員に返信 / 転送"
+  },
+  "help_toggleUnread": {
+    "message": "既読 / 未読を切り替え"
+  },
+  "help_star": {
+    "message": "スターを切り替え"
+  },
+  "help_undo": {
+    "message": "直前の操作を取り消す"
+  },
+  "help_expand": {
+    "message": "スレッドのメールをすべて展開"
+  },
+  "help_sync": {
+    "message": "最新の状態に更新"
+  },
+  "help_hide": {
+    "message": "この画面を閉じる (` でまた表示)"
+  },
+  "help_options": {
+    "message": "設定を開く"
+  },
+  "undoHint": {
+    "message": "(u で取り消し)"
+  },
+  "opening": {
+    "message": "$NAME$ を開いています...",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "noMoreUnread": {
+    "message": "この先に未読メールはありません"
+  },
+  "noMore": {
+    "message": "この先にメールはありません"
+  },
+  "noTarget": {
+    "message": "対象のメールがありません"
+  },
+  "noButton": {
+    "message": "Gmail のボタンが見つかりません"
+  },
+  "syncing": {
+    "message": "更新しています..."
+  },
+  "undone": {
+    "message": "取り消しました"
+  },
+  "nothingToUndo": {
+    "message": "取り消せる操作はありません"
+  },
+  "firstPage": {
+    "message": "最初のページです"
+  },
+  "quit": {
+    "message": "中止しました"
+  },
+  "promptFolder": {
+    "message": "フォルダ: "
+  },
+  "noFolder": {
+    "message": "$NAME$ に合うフォルダはありません",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "promptSearch": {
+    "message": "検索: "
+  },
+  "searching": {
+    "message": "$QUERY$ を検索しています...",
+    "placeholders": {
+      "query": {
+        "content": "$1"
+      }
+    }
+  },
+  "welcome": {
+    "message": "elecxmail を起動しました。? でキーの一覧、` でこの画面を閉じます。"
+  },
+  "htmlLang": {
+    "message": "ja"
+  },
+  "settingsTitle": {
+    "message": "$APP$ の設定",
+    "placeholders": {
+      "app": {
+        "content": "$1"
+      }
+    }
+  },
+  "optGeneral": {
+    "message": "全般"
+  },
+  "optEnabled": {
+    "message": "Gmail を開いたら端末風の画面を表示する"
+  },
+  "optEnabledHint": {
+    "message": "オフのときも、Gmail で ` を押すか、ツールバーのボタンで表示できます。"
+  },
+  "optTheme": {
+    "message": "テーマ"
+  },
+  "optThemeDark": {
+    "message": "暗い"
+  },
+  "optThemeLight": {
+    "message": "明るい"
+  },
+  "optThemeAuto": {
+    "message": "OS の設定に合わせる"
+  },
+  "optFontSize": {
+    "message": "文字の大きさ (px)"
+  },
+  "optFolderWidth": {
+    "message": "フォルダ欄の幅 (半角の文字数)"
+  },
+  "optKeys": {
+    "message": "キー操作"
+  },
+  "optKeysNote": {
+    "message": "端末風の画面で ? を押すと、キーの一覧が出ます。"
+  },
+  "optNote": {
+    "message": "elecxmail は開いている Gmail の画面を読み、Gmail のボタンを押して操作します。OAuth は使わず、メールを外部に送ることもありません。"
+  },
+  "done": {
+    "message": "完了"
+  },
+  "optDraft": {
+    "message": "メールを端末風の下書きバッファで書く"
+  },
+  "optDraftHint": {
+    "message": "オフにすると、Gmail の作成ウィンドウを手前に出してそこで書きます。"
+  },
+  "draftOpening": {
+    "message": "下書きを用意しています..."
+  },
+  "draftHelp": {
+    "message": "C-c C-c で送信、C-c C-k で破棄、C-c C-z で保存して閉じる、C-x C-s で保存。"
+  },
+  "askSend": {
+    "message": "このメールを送信しますか?"
+  },
+  "askKill": {
+    "message": "この下書きを破棄しますか?"
+  },
+  "sending": {
+    "message": "送信しています..."
+  },
+  "draftKilled": {
+    "message": "下書きを破棄しました。"
+  },
+  "draftSaved": {
+    "message": "下書きを保存しました。"
+  },
+  "help_draft": {
+    "message": "下書き: 送信 / 破棄 / 保存して閉じる / 保存"
+  },
+  "undefinedKey": {
+    "message": "$KEY$ は割り当てられていません。",
+    "placeholders": {
+      "key": {
+        "content": "$1"
+      }
+    }
+  },
+  "answerYN": {
+    "message": "y か n で答えてください。"
+  },
+  "answerYesNo": {
+    "message": "yes か no で答えてください。"
+  },
+  "readOnly": {
+    "message": "区切り行は変更できません (Text is read-only)"
+  },
+  "completionsTitle": {
+    "message": "補完の候補 (TAB で順に入れ替え、Enter で決定、C-g で取り消し):"
+  },
+  "completionsHelp": {
+    "message": "候補が複数あります。TAB で順に入れ替え、Enter で決めます。"
+  },
+  "completing": {
+    "message": "宛先の候補を探しています..."
+  },
+  "noMatch": {
+    "message": "[No match]"
+  },
+  "soleCompletion": {
+    "message": "[Sole completion]"
+  },
+  "composeGone": {
+    "message": "Gmail の作成ウィンドウが閉じられています。書いた内容をコピーしてから C-c C-k で閉じてください。"
+  },
+  "optSummaryHeight": {
+    "message": "サマリ欄の高さ (右側に占める割合 %)"
+  },
+  "help_resize": {
+    "message": "いまの欄を広く / 狭く / 縦に大きく (続けて { } ^ でくり返し)"
+  },
+  "cannotResize": {
+    "message": "フォルダ欄は縦には変えられません。"
+  },
+  "splitTitle": {
+    "message": "ドラッグで大きさを変えます (ダブルクリックで元に戻す)"
+  },
+  "layoutSize": {
+    "message": "フォルダ欄 $W$ 文字、サマリ欄 $H$%",
+    "placeholders": {
+      "w": {
+        "content": "$1"
+      },
+      "h": {
+        "content": "$2"
+      }
+    }
+  },
+  "draftBusy": {
+    "message": "作成ウィンドウに書き写しています。少し待ってください"
+  },
+  "pushMismatch": {
+    "message": "Gmail の作成ウィンドウに書き写せませんでした。` で Gmail の画面に戻って、宛先と本文を確かめてください"
+  },
+  "sendFailed": {
+    "message": "送信できませんでした。` で Gmail の画面に戻って確かめてください"
+  },
+  "draftResumed": {
+    "message": "書きかけの下書きに戻りました (C-c C-k で破棄)"
+  },
+  "threadNotOpen": {
+    "message": "スレッドを開けませんでした。もう一度試してください"
+  },
+  "formatHtml": {
+    "message": "HTML で表示します (書式のないメールは文字のまま)"
+  },
+  "formatText": {
+    "message": "文字だけで表示します"
+  },
+  "help_format": {
+    "message": "HTML / 文字の表示を切り替え"
+  },
+  "optFormat": {
+    "message": "メッセージの表示"
+  },
+  "optFormatHint": {
+    "message": "M キーでいつでも切り替えられます"
+  },
+  "optFormatHtml": {
+    "message": "HTML"
+  },
+  "optFormatText": {
+    "message": "文字だけ"
+  },
+  "optHtmlDark": {
+    "message": "暗いテーマでは HTML メールも暗くする"
+  },
+  "optHtmlDarkHint": {
+    "message": "色を反転して表示します。写真や画像は元の色のままです。オフのときは明るい背景で表示します"
+  },
+  "draftOrphan": {
+    "message": "Gmail の作成ウィンドウが閉じられたので、この下書きは送れません。文をコピーしてから C-c C-k で破棄してください"
+  },
+  "needAddress": {
+    "message": "宛先「$NAME$」にアドレスがありません。TAB で補完するか、アドレスで書いてください",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "noRecipient": {
+    "message": "宛先がありません"
+  },
+  "alreadyMarked": {
+    "message": "すでに「$MARK$」の印が付いています",
+    "placeholders": {
+      "mark": {
+        "content": "$1"
+      }
+    }
+  },
+  "refileTo": {
+    "message": "$FOLDER$ へ refile します (x で実行)",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "promptRefile": {
+    "message": "Refile 先 (%all か %trash、空なら %all): "
+  },
+  "cannotRefile": {
+    "message": "$FOLDER$ へは refile できません。Gmail で行き先にできるのは %all (アーカイブ) と %trash です",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "promptUnmark": {
+    "message": "外す印 (d o * を並べて入力): "
+  },
+  "unmarking": {
+    "message": "印を外しています..."
+  },
+  "noTargets": {
+    "message": "* の印の付いた行がありません"
+  },
+  "noMarks": {
+    "message": "印がありません"
+  },
+  "disposing": {
+    "message": "ゴミ箱へ移しています..."
+  },
+  "refiling": {
+    "message": "Refile しています..."
+  },
+  "execFailed": {
+    "message": "$N$ 件を実行できませんでした",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      }
+    }
+  },
+  "askExecMarks": {
+    "message": "$FOLDER$ の印を実行しますか? (n なら印を捨てます)",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "help_mark": {
+    "message": "印を付ける: ゴミ箱 / refile / アーカイブ (refile 先 %all) / target"
+  },
+  "help_exec": {
+    "message": "印をまとめて実行"
+  },
+  "help_unmark": {
+    "message": "印を外す / 指定した印をすべて外す / すべて外す"
+  },
+  "help_target": {
+    "message": "* の行に d / o の印を付ける / すべての行に *"
+  },
+  "cannotMarkHere": {
+    "message": "$FOLDER$ では d や o の印を付けられません (完全に削除になることがあるため)",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "archiveInboxOnly": {
+    "message": "アーカイブ (%all への refile) は %inbox でだけ使えます"
+  },
+  "marksBusy": {
+    "message": "印を実行しています。少し待ってください"
+  },
+  "notClipped": {
+    "message": "途中で切られたメールはありません"
+  },
+  "loadingFull": {
+    "message": "メッセージ全体を読み込んでいます..."
+  },
+  "loadFullFailed": {
+    "message": "メッセージ全体を読み込めませんでした"
+  },
+  "clippedHint": {
+    "message": "  [Gmail がメールを途中で切っています。. で全体を表示]"
+  },
+  "help_full": {
+    "message": "途中で切られたメールの全体を表示"
+  }
+}

@@ -1,0 +1,183 @@
+# elecxmail for Gmail
+
+[日本語](README.md) | English
+
+A Chrome extension (Manifest V3) that lets you read and write Gmail in the browser from a terminal-style screen, like an Emacs mail client, using only the keyboard.
+
+Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), the Emacs mail client. It uses no Wanderlust code and is not affiliated with the Wanderlust developers.
+
+![Reading mail on the terminal-style screen](docs/screenshot-main-en.png)
+
+![HTML mail (M switches the view)](docs/screenshot-html-en.png)
+
+![A draft with address completion](docs/screenshot-draft-en.png)
+
+<sub>All names and messages in the screenshots are made up.</sub>
+
+## Features
+
+- **Three-pane terminal screen**: folders on the left, the summary (message list) at the top right and the message at the bottom right, all in a monospace font. Full-width (CJK) characters take two columns so the columns line up.
+- **Keyboard only**: `n` / `p` for the next and previous message, `Space` to read on, `a` to reply, `A` to reply with citation, `g` to go to a folder, `/` to search and more. `?` shows all keys.
+- **HTML mail too**: formatted mail is shown as HTML inside the message pane. `M` switches to plain text and back. HTML is shown on a light background, so it stays readable in the dark theme. Long messages that Gmail clipped are shown whole with `.`.
+- **Minibuffer**: type folder names and searches in the echo area at the bottom. `Tab` completes folder names.
+- **Terminal-style drafts**: new mail, replies and forwards are written as plain text, headers and body, in a draft buffer in the message pane. `C-c C-c` sends.
+- **Gmail stays Gmail**: data is read from the Gmail page you have open, and actions press Gmail's own buttons. Drafts are copied into Gmail's compose window, kept behind the screen, and sent from there.
+- **Wanderlust-style marks**: `d` (trash) and `e` (archive) only put a mark on the line, and `x` executes all marks. Summary lines and mode lines follow Wanderlust's format too.
+- **Back to Gmail any time**: `` ` `` (backquote) hides the terminal screen and shows it again. The toolbar button toggles it too.
+- **Themes**: dark (Emacs-like), light, or follow the system.
+- **Japanese and English**: the interface follows your browser language (Japanese, otherwise English).
+
+## Keys
+
+| Key | Action |
+|---|---|
+| `j` `k` / `↓` `↑` | Move the cursor |
+| `n` `p` | Show the next / previous message (moves the cursor in the folder pane) |
+| `N` `P` | Show the next / previous unread message |
+| `Space` | Show the message; if shown, scroll, and go to the next one at the end |
+| `Backspace` / `Shift+Space` | Scroll up |
+| `C-v` | Scroll down one screen |
+| `C-g` | Quit the input or action (stops the rest of `x`) |
+| `Enter` | Open the folder / show the message (scrolls one line if shown) |
+| `<` `>` | Top / bottom of the message |
+| `q` | Back to the folder pane |
+| `Tab` | Switch between the folder and summary panes |
+| `g` | Go to a folder (`Tab` completes) |
+| `/` | Search (Gmail search syntax) |
+| `[` `]` | Previous / next page |
+| `w` | Write a new message |
+| `a` `A` `C-u a` `f` | Reply / reply with citation / reply to all / forward |
+| `d` | Put the dispose mark `d` (trash) |
+| `o` | Put the refile mark `o` (to `%all` = archive, or `%trash`) |
+| `e` | Put the archive mark (an `o` to `%all`) |
+| `*` | Put the target mark `*` |
+| `x` | Execute the marks |
+| `u` / `U` | Unmark this line / unmark lines by mark |
+| `m d` `m o` | Turn `*` lines into `d` / `o` |
+| `m a` / `m u` | Mark all lines with `*` / remove all marks |
+| `!` | Toggle read / unread |
+| `$` | Toggle star |
+| `C-/` | Undo the last action (Gmail's Undo) |
+| `E` | Expand all messages in the thread |
+| `M` | Switch between HTML and plain text |
+| `.` | Show the whole of a long message that Gmail clipped |
+| `s` | Refresh |
+| `?` | Show the keys |
+| `` ` `` / `Q` | Hide the terminal screen (`` ` `` shows it again) |
+| `O` | Open the options |
+| `C-x }` `C-x {` | Make the current pane wider / narrower |
+| `C-x ^` | Make the current pane taller |
+
+### Marks
+
+As in Wanderlust, trash and archive do not run at once: you put a mark at the left of the line and execute all marks with `x`. Putting a mark moves the cursor to the next line, and `n` / `p` skip lines marked `d`. A line marked `d` or `o` refuses other marks until you remove it with `u`. If you leave the folder or page with marks, you are asked `Execute marks in %inbox?` (`n` discards them).
+
+Gmail has no folders to move mail into, so `o` can only refile to `%all` (archive) and `%trash`. Move mail to labels in Gmail itself. Archiving (`e` and `o %all`) works only in `%inbox` and its category tabs (elsewhere archived rows stay in the list, so success cannot be checked). In `%trash`, `%spam`, `%drafts` and searches with `in:trash`, `in:anywhere` and the like, the row's delete button may delete forever, so `d` and `o` marks are refused there. `x` also checks that the button it presses says Delete or Archive. `C-g` stops the rest of `x`.
+
+### Display
+
+- Summary lines follow Wanderlust's default format (`%n%T%P%M/%D(%W)%h:%m [%17(%c %f%)] %s`). After the number come the temporary mark (`d` `o` `*`) and the persistent mark (`$` starred, `U` unread). A thread with several messages shows the rest as `+2:` before the sender.
+- The summary mode line looks like `elecxmail: %inbox {T}(0/3/1284)`. `{T}` means threads and `{S}` single messages. The numbers are new/unread/all; Gmail has no "new", so the first is 0.
+- Folder lines also show `%inbox:0/3/1284` (new/unread/all). Only the open folder's total is known; others show `*`.
+
+Right after `C-x }` and friends, `}` `{` `^` repeat without `C-x` (like Emacs repeat-mode). You can also drag the border lines between panes, and double-click a border to reset it. The sizes are saved in the options.
+
+Keys are ignored while you type in a text box.
+
+## Drafts
+
+`w` / `a` / `A` / `C-u a` / `f` turn the message pane into a draft buffer.
+
+```
+To: alice@example.com, Bob <bob@example.com>
+Cc:
+Subject: Re: Lunch next week?
+--text follows this line--
+Sounds good. See you on Tuesday!
+```
+
+| Key | Action |
+|---|---|
+| `C-c C-c` | Send (answer with a single `y` or `n`) |
+| `C-c C-k` | Discard the draft (type `yes` or `no` and Enter) |
+| `C-c C-z` | Save the draft and close it |
+| `C-x }` `C-x {` `C-x ^` | Make the draft pane wider / narrower / taller |
+| `C-x C-s` | Save the draft |
+| `TAB` | Complete addresses on To / Cc / Bcc lines and field names at the start of a line. Inserts a tab in the body |
+| `C-g` | Cancel a key prefix or a completion |
+
+- Separate recipients with commas. Add a `Bcc:` line for Bcc.
+- Address completion uses Gmail's own suggestions (your contacts and people you have mailed, up to 8). A sole match is inserted as `Name <address>`. With several, `*Completions*` appears in the top-right pane: press `TAB` again (`Shift+TAB` backwards) to cycle and `Enter` to choose.
+- The `--text follows this line--` line is read-only.
+- `Ctrl+C` / `Ctrl+X` with text selected copy and cut as usual.
+- `a` replies carry the quote Gmail adds by itself (the part folded as "…" in the compose window), still folded.
+- `A` (reply with citation) unfolds that quote and shows it in the draft buffer as lines starting with `> ` (`>>` for nested quotes). If you edit the body, the quote is sent as plain `> ` text.
+- The body is copied as plain text. Set Gmail's compose to "Plain text mode" to send exactly what you see.
+- Pressing `` ` `` to go back to Gmail first copies your draft into the compose window. Attach files from the Gmail screen. Gmail's own keyboard shortcuts are blocked while the terminal screen is shown.
+
+## Requirements
+
+- Google Chrome 125 or later
+- Gmail displayed in Japanese or English is recommended (some buttons are found by their text)
+- Gmail's split pane (list and message side by side or stacked) is recommended. Without it the extension still works, but Gmail hides its list while a message is open, so the summary keeps the list from before you opened it
+
+## Installation
+
+1. Download or clone this repository.
+
+   ```sh
+   git clone https://github.com/kurouna/elecxmail.git
+   ```
+
+2. Open `chrome://extensions` in Chrome and turn on "Developer mode" at the top right.
+3. Click "Load unpacked" and choose this folder.
+4. Open Gmail (reload it if it is already open) and the terminal screen appears.
+
+## Options
+
+Click the toolbar button on a non-Gmail tab, or press `O` on the terminal screen, to open the options.
+
+| Option | Default | Description |
+|---|---|---|
+| Show the terminal view when Gmail opens | On | When off, `` ` `` or the toolbar button still shows it |
+| Theme | Dark | Dark / light / follow the system |
+| Font size | 14px | 10–24px |
+| Folder pane width | 28 | In half-width characters, 16–60 |
+| Summary pane height | 38% | Share of the right side, 15–85% |
+| Write mail in the terminal-style draft buffer | On | When off, Gmail's compose window comes to the front and you write there |
+| Message view | HTML | HTML / plain text. Press `M` to switch at any time |
+| Darken HTML mail in the dark theme | Off | When on, HTML mail is shown with inverted colors (photos and images keep their colors) |
+
+## How it works
+
+| File | Purpose |
+|---|---|
+| `manifest.json` | Extension definition (Manifest V3) |
+| `content.js` | Draws the terminal screen over Gmail, reads the Gmail page and turns keys into Gmail actions |
+| `elecxmail.css` | Styles of the terminal screen |
+| `background.js` | Toolbar button and opening the options |
+| `defaults.js` | Default settings |
+| `options.html` / `options.js` | Options page |
+| `_locales/` | Interface text, plus the name and summary shown in the store (Japanese and English) |
+
+- The only permission is `storage` (settings). No OAuth or Gmail API is used, and no mail content is sent anywhere. See the [privacy policy](PRIVACY.md).
+
+## Notes
+
+- The extension depends on how the Gmail page is built (class names and so on), so a Gmail update may break some actions.
+- HTML mail is a copy of the body Gmail displays. Gmail's buttons inside the body (such as "…" to show trimmed quotes) do not work there; press `` ` `` to use them in Gmail.
+- Gmail clips long messages and shows a "View entire message" link. Press `.` or click that link to load the linked page (Gmail's print view) and show the whole message. Only then does the extension load a page from Gmail (mail.google.com).
+- Mail without formatting is shown as terminal text even in the HTML view.
+- The summary lists only the page Gmail shows (usually 50 conversations). Press `]` for the next page.
+
+## Changelog
+
+- **0.1.0** (2026-12-20): First version.
+
+## Trademarks
+
+Gmail is a trademark of Google LLC. This extension is an unofficial tool and is not affiliated with Google.
+
+## License
+
+[Apache License 2.0](LICENSE)

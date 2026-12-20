@@ -1,0 +1,81 @@
+# プライバシーポリシー / Privacy Policy
+
+[日本語](#日本語) | [English](#english)
+
+---
+
+## 日本語
+
+最終更新日: 2026 年 12 月 20 日
+
+Chrome 拡張機能「elecxmail for Gmail」(以下「本拡張機能」) が扱う情報と、その取り扱いについて説明します。
+
+### 要点
+
+- 本拡張機能は、メールの内容を含むいかなる情報も、開発者や第三者のサーバーに送信しません。
+- 開発者は、利用者の情報を収集・保存・閲覧できません。
+- 広告、トラッキング、アクセス解析は一切使用していません。
+
+### 本拡張機能が扱う情報
+
+#### 1. Gmail の画面
+
+本拡張機能は、`https://mail.google.com/` で開いた Gmail の画面から、フォルダ (ラベル) の名前と未読数、メール一覧の差出人・件名・日時、開いているメールの差出人・宛先・本文を、ブラウザ内で読み取ります。読み取った情報は、本拡張機能の端末風の画面に表示するためだけに使います。
+
+メールの既読・スター・ゴミ箱への移動などの操作は、Gmail の画面のボタンを押すことで行います。パスワードや OAuth のトークンは扱いません。
+
+Gmail が長いメールを途中で切ったときに、利用者が `.` キーを押すか「メッセージ全体を表示」をクリックした場合だけ、本拡張機能はそのリンク先 (Gmail の印刷用の画面、mail.google.com) をブラウザ内で読み込み、メールの全体を表示します。これは Gmail の画面のリンクを開くのと同じ通信で、読み込む先は Gmail だけです。それ以外に Google のサーバーと直接通信することはありません。
+
+これらの処理はすべて利用者のブラウザの中で行われ、情報を保存したり外部に送信したりすることはありません。
+
+#### 2. ブラウザ内に保存する情報
+
+本拡張機能の設定 (表示のオン・オフ、テーマ、文字の大きさなど) を `chrome.storage.sync` に保存します。Chrome の同期をオンにしている場合、この設定は Google アカウントを通じて利用者の他の端末の Chrome と同期されます。メールの内容は保存しません。
+
+### 権限
+
+- `storage`: 設定を保存するために使います。
+- `https://mail.google.com/*` (コンテンツ スクリプト): Gmail の画面に端末風の画面を重ねるために使います。
+
+### お問い合わせ
+
+GitHub の [Issues](https://github.com/kurouna/elecxmail/issues) からご連絡ください。
+
+---
+
+## English
+
+Last updated: December 20, 2026
+
+This policy explains what information the Chrome extension "elecxmail for Gmail" (the "extension") handles and how.
+
+### Summary
+
+- The extension does not send any information, including mail content, to the developer or any third-party server.
+- The developer cannot collect, store or view your information.
+- No ads, tracking or analytics are used.
+
+### Information the extension handles
+
+#### 1. The Gmail page
+
+On Gmail opened at `https://mail.google.com/`, the extension reads, inside your browser, folder (label) names and unread counts, the sender, subject and date of each conversation in the list, and the sender, recipients and body of the open message. This information is used only to show it on the extension's terminal-style screen.
+
+Actions such as marking as read, starring and moving to trash are done by pressing buttons on the Gmail page. It handles no passwords or OAuth tokens.
+
+Only when Gmail clips a long message and the user presses `.` or clicks "View entire message" does the extension load that link (Gmail's print view on mail.google.com) in the browser to show the whole message. This is the same request as opening the link in Gmail, and it only goes to Gmail. Otherwise the extension never talks to Google's servers directly.
+
+All of this happens inside your browser. Nothing is stored or sent anywhere.
+
+#### 2. Data stored in the browser
+
+The extension's settings (on/off, theme, font size and so on) are stored in `chrome.storage.sync`. If Chrome sync is on, these settings are synced to Chrome on your other devices through your Google account. Mail content is not stored.
+
+### Permissions
+
+- `storage`: to save the settings.
+- `https://mail.google.com/*` (content script): to draw the terminal-style screen over the Gmail page.
+
+### Contact
+
+Please use GitHub [Issues](https://github.com/kurouna/elecxmail/issues).

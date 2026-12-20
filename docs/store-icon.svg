@@ -1,0 +1,19 @@
+<!-- elecxmail のアイコンのマスター。icons/*.png (16・32・48・128px) と docs/store-icon.png はこの SVG から書き出す。
+     暗い端末のウィンドウに、サマリ (メールの一覧) の行とカーソル、左下に elec シリーズ共通の「E」バッジ。 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <rect x="20" y="36" width="216" height="184" rx="20" fill="#1d1f21" stroke="#3b4045" stroke-width="4"/>
+  <path d="M20 56 a20 20 0 0 1 20 -20 h176 a20 20 0 0 1 20 20 v14 h-216 z" fill="#2a2d31"/>
+  <circle cx="44" cy="53" r="6" fill="#cc6666"/>
+  <circle cx="64" cy="53" r="6" fill="#f0c674"/>
+  <circle cx="84" cy="53" r="6" fill="#b5bd68"/>
+  <rect x="40" y="88" width="176" height="24" rx="4" fill="#373b41"/>
+  <rect x="48" y="94" width="14" height="12" rx="2" fill="#de935f"/>
+  <rect x="70" y="94" width="40" height="12" rx="2" fill="#81a2be"/>
+  <rect x="118" y="94" width="86" height="12" rx="2" fill="#f0c674"/>
+  <rect x="70" y="124" width="40" height="12" rx="2" fill="#81a2be" opacity="0.7"/>
+  <rect x="118" y="124" width="70" height="12" rx="2" fill="#c5c8c6" opacity="0.7"/>
+  <rect x="146" y="154" width="58" height="12" rx="2" fill="#c5c8c6" opacity="0.55"/>
+  <rect x="146" y="184" width="16" height="16" fill="#f0c674"/>
+  <circle cx="68" cy="180" r="52" fill="#0ea5e9" stroke="#ffffff" stroke-width="8"/>
+  <path d="M44 156 H92 M44 180 H76 M44 204 H92" stroke="#ffffff" stroke-width="12" stroke-linecap="round"/>
+</svg>

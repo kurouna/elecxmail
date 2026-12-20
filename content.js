@@ -1,0 +1,2458 @@
+// Gmail の上に、端末風 (等幅文字・キーボード操作) の画面を重ねる。
+//  - 左にフォルダ、右上にサマリ (メールの一覧)、右下にメッセージ、いちばん下にエコー欄 (ミニバッファ)
+//  - データは Gmail の画面から読み、操作は Gmail のボタンを押して行う (OAuth や API は使わない)
+// Gmail は Trusted Types を強制しているため innerHTML は使わず、DOM API だけで組み立てる。
+(() => {
+  // Gmail の印刷用の画面や、別のウィンドウに出した作成画面 (?view=...) には重ねない
+  if (document.contentType !== 'text/html' || window.top !== window || /[?&]view=/.test(location.search)) return;
+
+  const html = document.documentElement;
+  let settings = { ...EXM_DEFAULTS };
+
+  // 拡張機能を更新・再読み込みすると、このスクリプトは残ったまま chrome.* が使えなくなる
+  const alive = () => !!chrome.runtime?.id;
+  const t = (key, ...subs) => {
+    try {
+      return chrome.i18n.getMessage(key, subs) || key;
+    } catch {
+      return key;
+    }
+  };
+
+  // ---------- 小さな道具 ----------
+
+  function h(tag, props, ...children) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (k === 'class') el.className = v;
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v);
+    }
+    for (const c of children) if (c != null && c !== false) el.append(c);
+    return el;
+  }
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const shown = (el) => !!el && el.getClientRects().length > 0;
+  const firstShown = (sel, scope = document) => [...scope.querySelectorAll(sel)].find(shown) || null;
+
+  // 単独で押されても何もしないキー
+  const MODIFIERS = ['Control', 'Shift', 'Alt', 'Meta', 'CapsLock'];
+
+  // 待っている間に C-g を押したら (state.cancel)、待つのをやめる
+  async function waitFor(fn, ms = 8000) {
+    const end = Date.now() + ms;
+    for (;;) {
+      if (state.cancel) return null;
+      const v = fn();
+      if (v) return v;
+      if (Date.now() > end) return null;
+      await sleep(100);
+    }
+  }
+
+  // Gmail のボタンは mousedown / mouseup に反応するので、click() だけでなく一連のマウス操作を送る
+  function press(el) {
+    for (const type of ['mousedown', 'mouseup', 'click']) {
+      el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window, button: 0 }));
+    }
+  }
+
+  // 端末と同じく、全角文字は半角 2 文字ぶんの幅で数える
+  function isWide(cp) {
+    return (
+      cp >= 0x1100 &&
+      (cp <= 0x115f ||
+        (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) ||
+        (cp >= 0xac00 && cp <= 0xd7a3) ||
+        (cp >= 0xf900 && cp <= 0xfaff) ||
+        (cp >= 0xfe30 && cp <= 0xfe4f) ||
+        (cp >= 0xff00 && cp <= 0xff60) ||
+        (cp >= 0xffe0 && cp <= 0xffe6) ||
+        (cp >= 0x1f300 && cp <= 0x1faff) ||
+        (cp >= 0x20000 && cp <= 0x3fffd))
+    );
+  }
+
+  // 幅 w (半角の文字数) に切り詰めて、足りない分を空白で埋める
+  function fit(s, w) {
+    let out = '';
+    let cw = 0;
+    for (const ch of s) {
+      const c = isWide(ch.codePointAt(0)) ? 2 : 1;
+      if (cw + c > w) break;
+      out += ch;
+      cw += c;
+    }
+    return out + ' '.repeat(w - cw);
+  }
+
+  const pad2 = (n) => String(n).padStart(2, '0');
+
+  // ---------- Gmail の画面を読む ----------
+
+  // Gmail の表示言語で変わる文言 (日本語と英語)
+  const LABEL = {
+    unread: ['未読にする', 'Mark as unread'],
+    read: ['既読にする', 'Mark as read'],
+    starred: ['スター付き', 'Starred'],
+    expandAll: ['すべて展開', 'Expand all'],
+    reply: ['返信', 'Reply'],
+    replyAll: ['全員に返信', 'Reply all'],
+    forward: ['転送', 'Forward'],
+    archive: ['アーカイブ', 'Archive'],
+    trash: ['削除', 'Delete'],
+  };
+  const labelOf = (el) => (el.getAttribute('data-tooltip') || el.getAttribute('aria-label') || el.textContent || '').trim();
+  const isLabel = (el, key) => LABEL[key].includes(labelOf(el));
+
+  // URL の # 以降から、フォルダ・ページ・スレッドを取り出す
+  // 例: #inbox / #inbox/p2 / #label/Work/FMfcg… / #search/foo / #all/19b2c…
+  function parseHash(hash = location.hash) {
+    const parts = hash.replace(/^#/, '').replace(/\?.*$/, '').split('/');
+    const twoPart = ['label', 'category', 'search', 'advanced-search', 'settings'].includes(parts[0]);
+    const folder = '#' + parts.slice(0, twoPart ? 2 : 1).join('/');
+    const rest = parts.slice(twoPart ? 2 : 1);
+    const pageSeg = rest.find((p) => /^p\d+$/.test(p));
+    const page = pageSeg ? Number(pageSeg.slice(1)) : 1;
+    const thread = rest.find((p) => p && !/^p\d+$/.test(p)) || '';
+    return { folder: folder === '#' ? '#inbox' : folder, page, thread };
+  }
+
+  // フォルダの表示名。標準のフォルダは英語の ID、ラベルはその名前を % 付きで出す (Wanderlust の書き方)
+  function folderName(hash) {
+    const dec = (s) => {
+      try {
+        return decodeURIComponent(s.replace(/\+/g, ' '));
+      } catch {
+        return s;
+      }
+    };
+    if (hash.startsWith('#label/')) return '%' + dec(hash.slice(7));
+    if (hash.startsWith('#search/')) return '?' + dec(hash.slice(8));
+    return '%' + dec(hash.slice(1));
+  }
+
+  function readFolders() {
+    const seen = new Set();
+    const out = [];
+    for (const a of document.querySelectorAll('.aeN .TO a[href*="#"]')) {
+      const hash = a.getAttribute('href').replace(/^[^#]*/, '');
+      if (!hash || seen.has(hash) || hash.startsWith('#settings')) continue;
+      seen.add(hash);
+      const unread = Number((a.closest('.TO')?.querySelector('.bsU')?.textContent || '0').replace(/\D/g, '')) || 0;
+      out.push({ hash, name: folderName(hash), group: hash.startsWith('#label/') ? 'labels' : 'gmail', unread });
+    }
+    return out;
+  }
+
+  // 一覧の日時 (title 属性) を Date に。日本語「2026年12月20日(土) 12:28」と英語「Sat, Dec 20, 2026, 12:28 PM」
+  function parseDate(s) {
+    if (!s) return null;
+    const m = s.match(/(\d{4})年(\d{1,2})月(\d{1,2})日.*?(\d{1,2}):(\d{2})/);
+    if (m) return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+    const d = new Date(s.replace(/\u202f/g, ' ').replace(/ at /, ' '));
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  function formatDate(d) {
+    if (!d) return '  /  (   )  :  ';
+    const wd = t('weekdays').split(',')[d.getDay()] || '';
+    return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}(${fit(wd, 3).trimEnd()})${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  }
+
+  // 一覧の全数 (Gmail の「1–50 / 1,234 行」の最後の数)。分からなければ *
+  function listTotal() {
+    const ts = firstShown('.Dj')?.querySelectorAll('.ts');
+    return ts?.[2]?.textContent.replace(/\D/g, '') || '*';
+  }
+
+  // 本体の一覧 (見えているもの)。分割表示でない Gmail でスレッドを開くと一覧は隠れるので、空になる
+  function visibleRowEls() {
+    return [...document.querySelectorAll('[role="main"] tr.zA')].filter(shown);
+  }
+
+  // 行の ID。スレッドの ID だけでは足りない: Gmail の「スレッド表示」をオフにしていると、同じスレッドのメールが
+  // 別々の行になり、スレッドの ID が重なる。そこで「スレッドの ID / その行の最後のメールの ID」で見分ける
+  function rowIds(el) {
+    const e = el.querySelector('[data-legacy-thread-id]');
+    const tid = e?.getAttribute('data-legacy-thread-id') || el.querySelector('[data-thread-id]')?.getAttribute('data-thread-id') || '';
+    const mid = e?.getAttribute('data-legacy-last-non-draft-message-id') || e?.getAttribute('data-legacy-last-message-id') || '';
+    return { id: mid ? `${tid}/${mid}` : tid, tid, mid };
+  }
+
+  function readRow(el) {
+    const who = el.querySelector('.yW');
+    const from = (who?.innerText || '').replace(/\s*\(\d+\)\s*$/, '').replace(/\s+/g, ' ').trim();
+    const star = el.querySelector('td.apU [role="button"], td.apU [aria-label]');
+    return {
+      ...rowIds(el), // id (行の ID)、tid (スレッドの ID)、mid (最後のメールの ID)
+      from,
+      subject: (el.querySelector('.bog')?.textContent || '').trim(),
+      snippet: (el.querySelector('.y2')?.textContent || '').replace(/^\s*-\s*/, '').trim(),
+      date: parseDate(el.querySelector('.xW span[title]')?.getAttribute('title')),
+      count: (el.querySelector('.bx0')?.textContent || '').replace(/\D/g, ''),
+      unread: el.classList.contains('zE'),
+      starred: !!star && (star.classList.contains('T-KT-Jp') || isLabel(star, 'starred')),
+      attach: !!el.querySelector('.brd, .yf img'),
+    };
+  }
+
+  function findRowEl(id) {
+    if (!id) return null;
+    const hits = [...document.querySelectorAll('[role="main"] tr.zA')].filter((el) => rowIds(el).id === id);
+    return hits.find(shown) || hits[0] || null;
+  }
+
+  // Gmail でいま開いているものが、この行のメールか。スレッドの ID が同じで、その行の最後のメールが表示されていること。
+  // ID が取れなければ件名で比べる
+  function threadIs(r) {
+    const h2 = firstShown('h2.hP');
+    if (!h2 || !r) return false;
+    const tid = h2.getAttribute('data-legacy-thread-id');
+    if (!tid) return h2.textContent.trim() === r.subject;
+    if (tid !== r.tid) return false;
+    const scope = h2.closest('[role="main"]') || document;
+    return !r.mid || !!scope.querySelector(`[data-legacy-message-id="${CSS.escape(r.mid)}"]`);
+  }
+
+  // いま開いているスレッド。各メールの差出人・宛先・日時と、開いているメールの本文
+  function readThread() {
+    const h2 = firstShown('h2.hP');
+    if (!h2) return null;
+    const scope = h2.closest('[role="main"]') || document;
+    const items = [...scope.querySelectorAll('.hx [role="listitem"]')].filter(shown);
+    const messages = items.map((li) => {
+      const from = li.querySelector('.gD[email]');
+      const body = li.querySelector('.a3s');
+      const to = [...li.querySelectorAll('.g2[email]')].map((e) => {
+        const name = (e.getAttribute('name') || e.textContent || '').trim();
+        const mail = e.getAttribute('email');
+        return name && name !== mail ? `${name} <${mail}>` : mail;
+      });
+      // Gmail が長いメールを途中で切ったときの「メッセージ全体を表示」のリンク。全体を読み込んであれば、そちらを使う
+      const open = !!body && shown(body);
+      const iX = open ? li.querySelector('.iX') : null;
+      const clip = fullUrl(iX?.querySelector('a[href]')?.href);
+      const full = clip && state.full.get(clip);
+      let text = open ? body.innerText.replace(/\n{3,}/g, '\n\n').trimEnd() : null;
+      // 文字の表示では、Gmail の「[メッセージの一部が表示されています] メッセージ全体を表示」(押せない) を除く。代わりに案内を出す
+      if (text && iX) text = text.replace(iX.innerText.trim(), '').trimEnd();
+      return {
+        clip,
+        full: !!full,
+        from: from ? `${from.getAttribute('name') || from.textContent.trim()} <${from.getAttribute('email')}>` : '',
+        to: [...new Set(to)].join(', '),
+        date: li.querySelector('.g3[title]')?.getAttribute('title') || '',
+        body: text,
+        el: open ? body : null, // HTML で表示するときに複製する本文の要素
+        snippet: (li.querySelector('.iA.g6, .g6')?.textContent || '').trim(),
+        ...(full && { body: full.text, el: full.el }),
+      };
+    });
+    return { subject: h2.textContent.trim(), tid: h2.getAttribute('data-legacy-thread-id') || '', messages };
+  }
+
+  // ---------- 画面 ----------
+
+  const state = {
+    on: false,
+    focus: 'summary', // folder | summary
+    folders: [],
+    folderCur: 0,
+    folderKey: '',
+    rows: [],
+    rowCur: 0,
+    rowsKey: '',
+    listFolder: '', // サマリに出している一覧のフォルダ
+    shownId: '', // メッセージ欄に出しているスレッド
+    threadKey: '',
+    view: 'message', // message | help | draft
+    format: null, // メッセージの表示: html | text。M で切り替える (null は設定の既定)
+    htmlShown: false, // メッセージ欄に HTML のメールを出しているか (モード行に出す)
+    draft: null, // 書きかけのメール { root, editor, ta, dirty, kind }
+    mini: null, // ミニバッファで入力中なら { prompt, onDone, complete }
+    pending: null, // 「…を開いています...」のように、終わったら「完了」を付ける表示 { text, done(), until }
+    thread: null, // メッセージ欄に出しているスレッド (readThread の結果)
+    full: new Map(), // 途中で切られたメールの全体 (「メッセージ全体を表示」のリンク → { el, text })
+    opening: false, // 作成ウィンドウを開いている途中
+    ctlx: false, // C-x を押した直後
+    resizeRepeat: false, // 欄の大きさを変えた直後 ({ } ^ を続けて押せる)
+    total: '*', // 一覧の全数 (Gmail の表示から)
+    listPage: 1, // サマリに出している一覧のページ
+    cancel: false, // C-g で、待っている操作をやめる
+    fullLoading: false, // 途中で切られたメールの全体を読み込んでいる途中
+    busy: false, // 印を実行している途中
+    marks: new Map(), // 一時的な印 (行の ID → { mark: d | o | *, dest })。Wanderlust と同じく x でまとめて実行する
+    marksFolder: '', // 印を付けた一覧 (フォルダとページ。markScope() の形)
+    mprefix: false, // m を押した直後 (印を付けた行への操作)
+    universal: false, // C-u を押した直後
+  };
+
+  let ui = null;
+
+  function buildUi() {
+    const pane = (name) => {
+      const buf = h('div', { class: `exm-buf exm-${name}-buf`, role: 'listbox' });
+      const mode = h('div', { class: 'exm-mode' });
+      return { el: h('section', { class: `exm-pane exm-${name}` }, buf, mode), buf, mode };
+    };
+    const folder = pane('folder');
+    const summary = pane('summary');
+    const message = pane('message');
+    const echo = h('div', { class: 'exm-echo', role: 'status', 'aria-live': 'polite' });
+    const right = h('div', { class: 'exm-right' }, summary.el, message.el);
+    const frame = h('div', { class: 'exm-frame' }, folder.el, right);
+    const root = h('div', { id: 'exm', class: 'exm', tabindex: '-1', 'aria-label': t('appName') }, frame, echo);
+    const splitV = h('div', { class: 'exm-split exm-split-v', title: t('splitTitle') });
+    const splitH = h('div', { class: 'exm-split exm-split-h', title: t('splitTitle') });
+    folder.el.append(splitV);
+    summary.el.append(splitH);
+    dragSplit(splitV, 'v');
+    dragSplit(splitH, 'h');
+    const pill = h(
+      'button',
+      { type: 'button', class: 'exm-pill', title: t('pillTitle'), onclick: () => setOn(true) },
+      '[elecxmail]',
+    );
+    folder.buf.addEventListener('click', (e) => {
+      const line = e.target.closest('[data-i]');
+      if (!line || state.busy) return;
+      state.focus = 'folder';
+      state.folderCur = Number(line.dataset.i);
+      openFolder();
+    });
+    summary.buf.addEventListener('click', (e) => {
+      const ci = e.target.closest('[data-ci]');
+      const c = state.draft?.comp;
+      if (ci && c) {
+        replaceRange(c.start, c.end, c.cands[Number(ci.dataset.ci)]);
+        closeCompletions(false);
+        return;
+      }
+      const line = e.target.closest('[data-i]');
+      if (!line || state.busy) return;
+      state.focus = 'summary';
+      state.rowCur = Number(line.dataset.i);
+      displayCurrent();
+    });
+    // メッセージ欄のモード行の位置表示 (Top / 42% / Bot) を、マウスでのスクロールにも合わせる
+    message.buf.addEventListener('scroll', () => renderMessageMode(), { passive: true });
+    document.body.append(root, pill);
+    return { root, pill, folder, summary, message, echo, frame, right };
+  }
+
+  // ---------- 欄の幅と高さ ----------
+  //  境目のドラッグと、Emacs の C-x } / C-x { / C-x ^ で変える。変えた値は設定に保存する
+
+  const LAYOUT = { folderWidth: [16, 60], summaryHeight: [15, 85] };
+  const clampLayout = (key, v) => {
+    const [min, max] = LAYOUT[key];
+    return Math.min(max, Math.max(min, Math.round(Number(v)) || EXM_DEFAULTS[key]));
+  };
+
+  let layoutTimer = 0;
+  function setLayout(partial, report = false) {
+    for (const [k, v] of Object.entries(partial)) settings[k] = clampLayout(k, v);
+    applySettings();
+    if (report) echo(t('layoutSize', String(settings.folderWidth), String(settings.summaryHeight)));
+    // 保存はまとめて (ドラッグ中に何度も書き込まない)
+    clearTimeout(layoutTimer);
+    layoutTimer = setTimeout(() => {
+      if (alive()) chrome.storage.sync.set({ folderWidth: settings.folderWidth, summaryHeight: settings.summaryHeight });
+    }, 400);
+  }
+
+  // メッセージ欄の 1 行の高さ (px)
+  const lineHeight = () => parseFloat(getComputedStyle(ui.message.buf).lineHeight) || 20;
+
+  // 半角 1 文字の幅 (px)
+  function charWidth() {
+    const probe = h('span', { class: 'exm-probe', style: 'position:absolute;visibility:hidden;white-space:pre' }, '0'.repeat(20));
+    ui.root.append(probe);
+    const w = probe.getBoundingClientRect().width / 20;
+    probe.remove();
+    return w || 8;
+  }
+
+  function dragSplit(handle, dir) {
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      handle.setPointerCapture(e.pointerId);
+      handle.classList.add('exm-active-split');
+      html.classList.add('exm-dragging', `exm-drag-${dir}`);
+      const cw = charWidth();
+      const move = (ev) => {
+        if (dir === 'v') setLayout({ folderWidth: (ev.clientX - ui.frame.getBoundingClientRect().left) / cw }, true);
+        else {
+          const r = ui.right.getBoundingClientRect();
+          setLayout({ summaryHeight: ((ev.clientY - r.top) / r.height) * 100 }, true);
+        }
+      };
+      const up = () => {
+        handle.removeEventListener('pointermove', move);
+        handle.removeEventListener('pointerup', up);
+        handle.removeEventListener('pointercancel', up);
+        handle.classList.remove('exm-active-split');
+        html.classList.remove('exm-dragging', `exm-drag-${dir}`);
+        state.draft?.ta.isConnected && state.view === 'draft' ? state.draft.ta.focus({ preventScroll: true }) : ui.root.focus({ preventScroll: true });
+      };
+      handle.addEventListener('pointermove', move);
+      handle.addEventListener('pointerup', up);
+      handle.addEventListener('pointercancel', up);
+    });
+    // ダブルクリックで既定の大きさに戻す
+    handle.addEventListener('dblclick', () =>
+      setLayout(dir === 'v' ? { folderWidth: EXM_DEFAULTS.folderWidth } : { summaryHeight: EXM_DEFAULTS.summaryHeight }, true),
+    );
+  }
+
+  // Emacs の enlarge-window と同じ考え方で、いまいる欄を大きく / 小さくする。
+  //  where: folder | summary | message (下書きを書いている間は message)
+  function resizePane(key, where) {
+    const W = 2; // 横は 2 文字ずつ
+    const H = 3; // 縦は 3% ずつ
+    if (key === '}' || key === '{') {
+      const grow = key === '}' ? 1 : -1;
+      setLayout({ folderWidth: settings.folderWidth + (where === 'folder' ? grow : -grow) * W }, true);
+    } else if (key === '^') {
+      if (where === 'folder') return echo(t('cannotResize'), 'exm-warn');
+      setLayout({ summaryHeight: settings.summaryHeight + (where === 'summary' ? H : -H) }, true);
+    }
+  }
+
+  function applySettings() {
+    if (!ui) return;
+    const dark =
+      settings.theme === 'dark' || (settings.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+    ui.root.dataset.theme = dark ? 'dark' : 'light';
+    ui.pill.dataset.theme = ui.root.dataset.theme;
+    // 「Gmail を開いたら表示する」をオフにしたら、戻るためのボタンも出さない (` かツールバーのボタンで出せる)
+    ui.pill.hidden = !settings.enabled;
+    ui.root.style.setProperty('--exm-size', `${Math.min(24, Math.max(10, Number(settings.fontSize) || 14))}px`);
+    ui.root.style.setProperty('--exm-folder', `${clampLayout('folderWidth', settings.folderWidth)}ch`);
+    ui.root.style.setProperty('--exm-summary', `${clampLayout('summaryHeight', settings.summaryHeight)}%`);
+  }
+
+  // 2 つ以上のキーで 1 つの操作になるもの (m d、C-u a、C-x } など) の途中の状態を消す
+  function resetPrefixes() {
+    state.mprefix = state.universal = state.ctlx = state.resizeRepeat = false;
+  }
+
+  async function setOn(on) {
+    if (!ui) ui = buildUi();
+    resetPrefixes();
+    applySettings();
+    // 書きかけの下書きは、Gmail の画面に戻る前に作成ウィンドウへ書き写す
+    // 書き写せなかったときは Gmail の画面に戻らない (書きかけのまま Gmail から送ってしまわないように)
+    if (!on && state.on && state.draft?.dirty) {
+      const result = await pushDraft();
+      if (result && result !== 'gone') return pushed(result);
+    }
+    state.on = on;
+    html.classList.toggle('exm-on', on);
+    if (on) {
+      refresh(true);
+      const d = state.draft;
+      if (d) {
+        // Gmail の画面で書き足したかもしれないので読み直す。送信・破棄済みなら閉じる
+        if (d.editor.isConnected) {
+          // Gmail の画面で書き換えたときだけ読み直す (バッファの「名前 <アドレス>」などの書き方を残すため)
+          const now = readCompose(d.root, d.editor);
+          if (now !== d.synced && !d.dirty) {
+            d.ta.value = now;
+            d.synced = now;
+            d.syncedBody = editorText(d.editor);
+          }
+          if (state.view === 'draft') return showDraft();
+        } else if (d.dirty) {
+          // 書き写せなかった文は捨てずに残す
+          if (state.view === 'draft') showDraft();
+          return echo(t('composeGone'), 'exm-warn');
+        } else closeDraft();
+      }
+      ui.root.focus({ preventScroll: true });
+    }
+  }
+
+  // エコー欄。Emacs と同じく、次にキーを押すと消える
+  function echo(text, kind = '') {
+    if (!ui || state.mini) return;
+    ui.echo.replaceChildren(text);
+    ui.echo.className = `exm-echo ${kind}`;
+  }
+
+  function clearEcho() {
+    state.pending = null;
+    echo('');
+  }
+
+  // 時間のかかる操作の表示。done() が真になるか、時間切れで「完了」を付ける
+  let pendingTimer = 0;
+  function progress(text, done, ms = 8000) {
+    echo(text);
+    state.pending = { text, done, until: Date.now() + ms };
+    // Gmail の画面が変わらないときも確かめられるように、終わるまで定期的に見る
+    clearInterval(pendingTimer);
+    pendingTimer = setInterval(() => {
+      if (!state.pending) clearInterval(pendingTimer);
+      else checkPending();
+    }, 250);
+  }
+
+  const listIds = () => state.rows.map((r) => r.id).join('|');
+
+  // フォルダや検索結果が表示し終わったか。一覧の中身が入れ替わったか、少し待っても変わらなければ (同じ中身・空のフォルダ) 終わりとみなす
+  function listReady(hash) {
+    const before = listIds();
+    const at = Date.now();
+    return () => state.listFolder === hash && (listIds() !== before || Date.now() - at > 1500);
+  }
+
+  function checkPending() {
+    const p = state.pending;
+    if (!p) return;
+    let ok = false;
+    try {
+      ok = p.done();
+    } catch {
+      ok = false;
+    }
+    if (ok || Date.now() > p.until) {
+      state.pending = null;
+      echo(p.text + t('done'));
+    }
+  }
+
+  function lineEl(i, cur, cls, ...parts) {
+    return h('div', { class: `exm-line ${cls}${cur ? ' exm-cur' : ''}`, 'data-i': String(i), role: 'option' }, ...parts);
+  }
+
+  const span = (cls, text) => h('span', { class: cls }, text);
+
+  function renderFolders() {
+    const { buf, mode } = ui.folder;
+    const lines = [];
+    let group = '';
+    state.folders.forEach((f, i) => {
+      if (f.group !== group) {
+        group = f.group;
+        // Wanderlust のフォルダ欄と同じく「新着/未読/全数」。グループの全数は分からないので 0 (Wanderlust と同じ)
+        const total = state.folders.filter((x) => x.group === group).reduce((n, x) => n + x.unread, 0);
+        lines.push(h('div', { class: 'exm-line exm-group' }, `[-]${group === 'gmail' ? 'Gmail' : t('labels')}:0/${total}/0`));
+      }
+      const current = f.hash === state.listFolder;
+      lines.push(
+        lineEl(
+          i,
+          i === state.folderCur,
+          `${f.unread ? 'exm-unread' : ''}${current ? ' exm-shown' : ''}`,
+          '   ',
+          span('exm-fname', f.name),
+          // 全数は開いているフォルダだけ分かる。ほかは * (Wanderlust で数が分からないときと同じ)
+          span('exm-count', `:0/${f.unread}/${current ? state.total : '*'}`),
+        ),
+      );
+    });
+    buf.replaceChildren(...lines);
+    modeline(mode, 'Folder', `${state.folders.length} ${t('folders')}`, state.focus === 'folder');
+    scrollCur(buf);
+  }
+
+  function renderSummary() {
+    if (state.draft?.comp) return renderCompletions();
+    const { buf, mode } = ui.summary;
+    if (!state.rows.length) {
+      // 一覧をまだ読んでいなければ「待っています」、読んで空なら「メールはありません」
+      buf.replaceChildren(h('div', { class: 'exm-line exm-dim' }, state.folders.length && state.listFolder ? t('noMessages') : t('waiting')));
+    } else {
+      buf.replaceChildren(
+        ...state.rows.map((r, i) =>
+          lineEl(
+            i,
+            i === state.rowCur,
+            `${r.unread ? 'exm-unread' : ''}${r.id && r.id === state.shownId ? ' exm-shown' : ''}${markOf(r) ? ` exm-m-${markOf(r) === '*' ? 't' : markOf(r)}` : ''}`,
+            // Wanderlust の既定の書式 "%n%T%P%M/%D(%W)%h:%m %t%[%17(%c %f%) %] %s" に合わせる。
+            // %T は一時的な印 (d o *)、%P は持続する印 ($ が U より優先)、%c はスレッドの残りの数 (+2:)
+            span('exm-num', String(i + 1).padStart(5)),
+            span('exm-tmark', markOf(r) || ' '),
+            span('exm-mark', r.starred ? '$' : r.unread ? 'U' : ' '),
+            span('exm-date', formatDate(r.date)),
+            ' [',
+            span('exm-from', fit(`${r.count > 1 ? `+${r.count - 1}: ` : ''}${r.from}`, 17)),
+            '] ',
+            r.attach ? span('exm-attach', '@') : '',
+            span('exm-subj', r.subject || t('noSubject')),
+          ),
+        ),
+      );
+    }
+    // Wanderlust のサマリのモード行 "%f {%t}(%n/%u/%a)" に合わせる。
+    //  {T} はスレッドで表示 (Gmail のスレッド表示)、{S} は 1 通ずつ。新着 (%n) は Gmail にないので 0。
+    //  全数 (%a) は Gmail の「1–50 / 1,234」の件数。分からないときは *
+    // 未読 (%u) はフォルダ全体の数。フォルダ欄にないフォルダ (検索など) は、見えている行から数える
+    const unread = state.folders.find((f) => f.hash === state.listFolder)?.unread ?? state.rows.filter((r) => r.unread).length;
+    const { page } = parseHash();
+    const threaded = state.rows.some((r) => r.count > 1) ? 'T' : 'S';
+    const where = state.rows.length ? `L${state.rowCur + 1}` : 'L0';
+    modeline(
+      mode,
+      'Summary',
+      `elecxmail: ${folderName(state.listFolder || '#inbox')} {${threaded}}(0/${unread}/${state.total})  ${where}${page > 1 ? `  p${page}` : ''}`,
+      state.focus === 'summary',
+    );
+    scrollCur(buf);
+  }
+
+  function linkify(text) {
+    const out = [];
+    let last = 0;
+    for (const m of text.matchAll(/https?:\/\/[^\s<>"'）」』]+/g)) {
+      out.push(text.slice(last, m.index));
+      out.push(h('a', { href: m[0], target: '_blank', rel: 'noopener noreferrer' }, m[0]));
+      last = m.index + m[0].length;
+    }
+    out.push(text.slice(last));
+    return out;
+  }
+
+  function tidyBody(body) {
+    const out = [];
+    for (const raw of body.replace(/\r/g, '').split('\n')) {
+      const line = raw.replace(/[ \t\u00a0]+$/, '');
+      if (!line && (!out.length || out[out.length - 1] === '')) continue;
+      out.push(line);
+    }
+    while (out.length && out[out.length - 1] === '') out.pop();
+    return out;
+  }
+
+  // HTML で表示するか (M で切り替え。最初は設定の既定)
+  const htmlMode = () => (state.format || settings.messageFormat) !== 'text';
+
+  // 書式のあるメールか。文字だけのメール (Gmail では div と br だけになる) は、HTML の表示でも端末風の文字で出す
+  const RICH = 'table, img, style, font, b, strong, i, em, u, h1, h2, h3, h4, ul, ol, hr, blockquote, [style], [bgcolor], [color]';
+  // Gmail が足したもの (隠れた引用を開く「…」のボタンの画像など) は数えない
+  const isRich = (el) => [...el.querySelectorAll(RICH)].some((x) => !x.closest('[role="button"], .ajR'));
+
+  // Gmail が表示した本文の要素を複製して、メッセージ欄に置く (innerHTML は使わない)。
+  // Gmail の操作に使う属性やボタンは外し、リンクは新しいタブで開く
+  // メールの HTML から、動くもの・ページ全体に効くもの・Gmail の操作に使うものを除く (Gmail が消毒した後でも念のため)
+  const SAFE_URL = /^(https?:|mailto:|tel:|cid:)/i;
+  function cleanHtml(root) {
+    const drop = 'script, iframe, frame, object, embed, applet, input, button, textarea, select, base, link, meta, style, svg animate, svg set, [role="button"]';
+    for (const el of root.querySelectorAll(drop)) el.remove();
+    // フォームで全体を包んだメール (アンケートなど) もあるので、form は消さずに中身だけ残す
+    for (const f of root.querySelectorAll('form')) f.replaceWith(...f.childNodes);
+    for (const el of [root, ...root.querySelectorAll('*')]) {
+      for (const a of [...el.attributes]) {
+        if (/^(id|tabindex|contenteditable|role|aria-.*|js.*|on.*|formaction|action|srcdoc|xlink:href)$/i.test(a.name)) el.removeAttribute(a.name);
+        // 画像は http(s) と data: の画像だけ、リンクは http(s) / mailto / tel だけ
+        else if (a.name === 'src' && !/^(https?:|data:image\/|cid:)/i.test(a.value.trim())) el.removeAttribute('src');
+      }
+    }
+    return root;
+  }
+
+  function htmlBody(src) {
+    const clone = cleanHtml(src.cloneNode(true));
+    // Gmail の本文の枠の class (.a3s など) は外す。Gmail の CSS (小さい文字、はみ出しを隠す) がかからないように
+    clone.removeAttribute('class');
+    for (const a of clone.querySelectorAll('a[href], area[href]')) {
+      // ページ内のリンク (#...) や、http(s) / mailto / tel 以外のリンクは外す。ほかは新しいタブで開く
+      if (!SAFE_URL.test(a.getAttribute('href').trim())) a.removeAttribute('href');
+      else {
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+      }
+    }
+    // 「メッセージ全体を表示」のリンクは、新しいタブを開かずにここで全体を読み込む
+    for (const a of clone.querySelectorAll('.iX a')) {
+      a.addEventListener('click', (e) => {
+        e.preventDefault();
+        showFull();
+      });
+    }
+    const box = h('div', { class: 'exm-html' }, clone);
+    if (settings.htmlDark) box.dataset.invert = '';
+    return box;
+  }
+
+  // 本文の要素を文字にする (読み込んだだけの文書の要素は innerText で改行が取れないので、自分で改行を入れる)
+  const BLOCK = /^(P|DIV|TR|TABLE|TBODY|UL|OL|LI|H[1-6]|BLOCKQUOTE|PRE|HR|SECTION|ARTICLE|HEADER|FOOTER|CENTER)$/;
+  function htmlToText(root) {
+    let out = '';
+    const walk = (n) => {
+      if (n.nodeType === Node.TEXT_NODE) {
+        out += n.parentElement?.closest('pre') ? n.data : n.data.replace(/\s+/g, ' ');
+        return;
+      }
+      if (n.nodeType !== Node.ELEMENT_NODE || /^(STYLE|SCRIPT|HEAD|TITLE)$/.test(n.tagName)) return;
+      if (n.tagName === 'BR') out += '\n';
+      const block = BLOCK.test(n.tagName);
+      if (block) out += '\n';
+      for (const c of n.childNodes) walk(c);
+      if (block) out += '\n';
+      else if (n.tagName === 'TD') out += ' ';
+    };
+    walk(root);
+    return out
+      .split('\n')
+      .map((l) => l.replace(/^ +| +$/g, ''))
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  // 「メッセージ全体を表示」のリンクか確かめる (Gmail と同じサイトの view=lg のページだけ。ほかのリンクには Cookie 付きで行かない)
+  function fullUrl(href) {
+    if (!href) return '';
+    try {
+      const u = new URL(href, location.href);
+      return u.origin === location.origin && u.searchParams.get('view') === 'lg' ? u.href : '';
+    } catch {
+      return '';
+    }
+  }
+
+  // 途中で切られたメールの全体を読み込む。Gmail の「メッセージ全体を表示」のページ (印刷用の画面) を取ってきて、
+  // その本文を使う。XHR の document で読むので、innerHTML や DOMParser (Trusted Types で止められる) は使わない
+  function loadFull(href) {
+    return new Promise((resolve) => {
+      const x = new XMLHttpRequest();
+      x.open('GET', href);
+      x.responseType = 'document';
+      x.timeout = 20000;
+      x.onload = () => {
+        const doc = x.status === 200 ? x.response : null;
+        // 印刷用の画面は table.message の最後の行が本文 (前の行は差出人と宛先)
+        const src = doc?.querySelector('table.message > tbody > tr:last-child > td');
+        if (!src) return resolve(false);
+        const el = cleanHtml(document.importNode(src, true));
+        // 読み込んだ全体は、新しいものから 10 通だけ覚えておく
+        state.full.set(href, { el, text: htmlToText(el) });
+        while (state.full.size > 10) state.full.delete(state.full.keys().next().value);
+        resolve(true);
+      };
+      x.onerror = x.ontimeout = x.onabort = () => resolve(false);
+      x.send();
+    });
+  }
+
+  // .: 途中で切られたメールの全体を表示する
+  async function showFull() {
+    if (state.fullLoading) return;
+    const clips = (readThread()?.messages || []).filter((m) => m.clip && !m.full).map((m) => m.clip);
+    if (!clips.length) return echo(t('notClipped'));
+    state.fullLoading = true;
+    echo(t('loadingFull'));
+    try {
+      const ok = (await Promise.all(clips.map(loadFull))).every(Boolean);
+      state.view = 'message';
+      state.threadKey = '';
+      refresh();
+      echo(ok ? t('loadingFull') + t('done') : t('loadFullFailed'), ok ? '' : 'exm-warn');
+    } finally {
+      state.fullLoading = false;
+    }
+  }
+
+  function renderThread(th, keepScroll = false) {
+    const { buf } = ui.message;
+    const top = buf.scrollTop;
+    const lines = [];
+    state.htmlShown = false;
+    const header = (k, v) => v && lines.push(h('div', { class: 'exm-hdr' }, span('exm-hk', `${k}: `), span('exm-hv', v)));
+    th.messages.forEach((m, i) => {
+      if (i) lines.push(h('div', { class: 'exm-sep' }, '─'.repeat(60)));
+      header('From', m.from);
+      header('To', m.to);
+      header('Subject', th.subject);
+      header('Date', m.date);
+      if (m.body == null) {
+        lines.push(h('div', { class: 'exm-dim' }, `  ${m.snippet}  ${t('collapsed')}`));
+        return;
+      }
+      // Wanderlust と同じく、ヘッダーと本文の間は空行 1 行。
+      // Gmail の HTML メールを文字にすると空行が続くので、本文の先頭と末尾の空行は除き、続く空行は 1 行にまとめる
+      lines.push(h('div', { class: 'exm-blank' }, ' '));
+      if (htmlMode() && m.el && isRich(m.el)) {
+        lines.push(htmlBody(m.el));
+        state.htmlShown = true;
+      } else {
+        for (const line of tidyBody(m.body)) {
+          lines.push(h('div', { class: /^\s*[>|＞]/.test(line) ? 'exm-quote' : 'exm-text' }, ...linkify(line || ' ')));
+        }
+      }
+      if (m.clip && !m.full) lines.push(h('div', { class: 'exm-dim' }, t('clippedHint')));
+    });
+    buf.replaceChildren(...lines);
+    // 同じスレッドを描き直すとき (本文の読み込みが進んだときなど) は、読んでいる位置を変えない
+    buf.scrollTop = keepScroll ? top : 0;
+  }
+
+  // M: HTML と文字の表示を切り替える (Wanderlust の M と同じく、表示のしかたを変えて出し直す)
+  function toggleFormat() {
+    state.format = htmlMode() ? 'text' : 'html';
+    if (state.view === 'message' && state.thread) {
+      state.threadKey = '';
+      state.thread = null; // 高さが変わるので、読む位置は先頭に戻す
+      refresh(true);
+    }
+    echo(t(htmlMode() ? 'formatHtml' : 'formatText'));
+  }
+
+  function renderHelp() {
+    const rows = [
+      ['help_move', 'j k  n p  ↑ ↓'],
+      ['help_unread', 'N P'],
+      ['help_show', 'Space  Enter'],
+      ['help_scroll', 'Space  C-v  Backspace  < >'],
+      ['help_folder', 'q  Tab  g'],
+      ['help_page', '[ ]'],
+      ['help_search', '/'],
+      ['help_write', 'w'],
+      ['help_reply', 'a  A  C-u a  f'],
+      ['help_mark', 'd  o  e  *'],
+      ['help_exec', 'x'],
+      ['help_unmark', 'u  U  m u'],
+      ['help_target', 'm d  m o  m a'],
+      ['help_toggleUnread', '!'],
+      ['help_star', '$'],
+      ['help_undo', 'C-/'],
+      ['help_expand', 'E'],
+      ['help_format', 'M'],
+      ['help_full', '.'],
+      ['help_sync', 's'],
+      ['help_hide', '`  Q'],
+      ['help_options', 'O'],
+      ['help_resize', 'C-x }  C-x {  C-x ^'],
+      ['help_draft', 'C-c C-c  C-c C-k  C-c C-z  C-x C-s'],
+    ];
+    ui.message.buf.replaceChildren(
+      h('div', { class: 'exm-hdr' }, span('exm-hk', t('appName')), span('exm-hv', `  ${t('helpTitle')}`)),
+      h('div', { class: 'exm-blank' }, ' '),
+      ...rows.map(([k, keys]) => h('div', { class: 'exm-text' }, span('exm-key exm-help-key', keys), t(k))),
+      h('div', { class: 'exm-blank' }, ' '),
+      h('div', { class: 'exm-dim' }, t('helpNote')),
+    );
+    ui.message.buf.scrollTop = 0;
+    state.view = 'help';
+    state.threadKey = '';
+    modeline(ui.message.mode, 'Help', '*help*', false);
+  }
+
+  function renderMessageMode() {
+    if (state.view === 'draft') return renderDraftMode();
+    if (state.view === 'help') return;
+    const buf = ui.message.buf;
+    const max = buf.scrollHeight - buf.clientHeight;
+    const pos = max <= 0 ? 'All' : buf.scrollTop <= 0 ? 'Top' : buf.scrollTop >= max - 2 ? 'Bot' : `${Math.round((buf.scrollTop / max) * 100)}%`;
+    const th = state.thread;
+    modeline(ui.message.mode, state.htmlShown ? 'Message HTML' : 'Message', th ? `${th.subject}  ${pos}` : '', false);
+  }
+
+  function modeline(el, mode, text, active, flag = '%%') {
+    el.classList.toggle('exm-active', active);
+    el.replaceChildren(`-:${flag}-  ${text}`, span('exm-modename', `  (${mode})`));
+  }
+
+  function scrollCur(buf) {
+    buf.querySelector('.exm-cur')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  // Gmail の画面が変わったら読み直す。変わっていない部分は描き直さない
+  function refresh(force = false) {
+    if (!ui || !state.on) return;
+    const folders = readFolders();
+    if (visibleRowEls().length) state.total = listTotal();
+    const fkey = folders.map((f) => f.hash + f.unread).join('|') + parseHash().folder + state.total;
+    const { folder } = parseHash();
+    const foldersChanged = force || fkey !== state.folderKey;
+    let rowsChanged = force;
+    if (foldersChanged) {
+      state.folders = folders;
+      state.folderKey = fkey;
+      if (state.focus !== 'folder') {
+        const idx = folders.findIndex((f) => f.hash === folder);
+        if (idx >= 0) state.folderCur = idx;
+      }
+    }
+
+    const rowEls = visibleRowEls();
+    const threadOpen = !!firstShown('h2.hP');
+    // 一覧が見えていないとき (分割表示でない Gmail でスレッドを開いている間) は、前の一覧をそのまま使う
+    if (rowEls.length || !threadOpen) {
+      const rows = rowEls.map(readRow);
+      const key = folder + parseHash().page + state.total + rows.map((r) => r.id + (r.unread ? 'U' : '') + (r.starred ? '$' : '') + r.subject).join('|');
+      if (force || key !== state.rowsKey) {
+        rowsChanged = true;
+        const curId = state.rows[state.rowCur]?.id;
+        if (folder !== state.listFolder) state.rowCur = 0;
+        state.rows = rows;
+        state.rowsKey = key;
+        const sameList = folder === state.listFolder;
+        state.listFolder = folder;
+        // スレッドを開いた # にはページが入らないので、そのときは前のページのままにする
+        if (!parseHash().thread || !sameList) state.listPage = parseHash().page;
+        remapMarks(rows);
+        // 同じ行を探す。スレッドに新しいメールが届くと行の ID が変わるので、見つからなければ同じスレッドの行
+        let keep = rows.findIndex((r) => r.id === curId);
+        if (keep < 0 && curId) keep = rows.findIndex((r) => r.tid === curId.split('/')[0]);
+        if (keep >= 0) state.rowCur = keep;
+        state.rowCur = Math.min(state.rowCur, Math.max(0, rows.length - 1));
+      }
+    }
+
+    const th = state.view === 'message' ? readThread() : null;
+    const tkey = th ? th.subject + th.messages.map((m) => m.from + m.date + (m.body == null ? 'c' : m.body.length)).join('|') : '';
+    // メッセージ欄は、中身が変わったときだけ描き直す (描き直す側の操作は threadKey を空にする)。
+    // 描き直すと HTML の複製や選んでいる文字が消えるので、欄の切り替えなどでは描き直さない
+    if (state.view === 'message' && tkey !== state.threadKey) {
+      const prev = state.thread;
+      const same = !!th && !!prev && th.tid === prev.tid && th.subject === prev.subject && th.messages.length === prev.messages.length;
+      state.threadKey = tkey;
+      state.thread = th;
+      if (th) renderThread(th, same);
+      else ui.message.buf.replaceChildren(h('div', { class: 'exm-dim' }, t('noThread')));
+    }
+
+    // 変わったときだけ描き直す (描き直すと、選んでいる文字やマウスでのスクロールの位置が消える)
+    if (foldersChanged) renderFolders();
+    // 一覧が空のままフォルダ欄が読み込まれたら、「読み込みを待っています」を「メールはありません」に描き直す
+    if (rowsChanged || (foldersChanged && !state.rows.length)) renderSummary();
+    renderMessageMode();
+    mirrorToast();
+    checkPending();
+  }
+
+  // Gmail の通知 (「スレッドをゴミ箱に移動しました」など) をエコー欄に写す
+  // 通知が消えたら、写した文も消す (「読み込んでいます...」が残り続けないように)
+  let lastToast = '';
+  let mirrored = '';
+  function mirrorToast() {
+    const el = firstShown('.bAq');
+    const text = el ? el.textContent.trim() : '';
+    if (state.pending) return; // 「…しています」の表示中は写さない (終わってから写す)
+    if (text && text !== lastToast) {
+      mirrored = text + (document.getElementById('link_undo') ? `  ${t('undoHint')}` : '');
+      echo(mirrored);
+    } else if (!text && mirrored && ui.echo.textContent === mirrored) {
+      echo('');
+      mirrored = '';
+    }
+    lastToast = text;
+  }
+
+  // ---------- 操作 ----------
+
+  function moveCursor(delta) {
+    if (state.focus === 'folder') {
+      state.folderCur = Math.max(0, Math.min(state.folderCur + delta, state.folders.length - 1));
+      renderFolders();
+    } else {
+      state.rowCur = Math.max(0, Math.min(state.rowCur + delta, state.rows.length - 1));
+      renderSummary();
+    }
+  }
+
+  // サマリに出している一覧 (フォルダとページ) の #
+  const listHash = () => state.listFolder + (state.listPage > 1 ? `/p${state.listPage}` : '');
+
+  function openFolder(f = state.folders[state.folderCur]) {
+    if (!f) return;
+    if (f.hash === state.listFolder && (state.listPage || 1) === 1) return openFolderNow(f);
+    leaveFolder(() => openFolderNow(f));
+  }
+
+  function openFolderNow(f) {
+    state.focus = 'summary';
+    state.rowCur = 0;
+    state.shownId = '';
+    location.hash = f.hash;
+    progress(t('opening', f.name), listReady(f.hash));
+    refresh(true);
+  }
+
+  // カーソルのスレッドをメッセージ欄に出す (Gmail でそのスレッドを開く)
+  function displayCurrent() {
+    const r = state.rows[state.rowCur];
+    if (!r) return;
+    state.view = 'message';
+    state.shownId = r.id;
+    const el = findRowEl(r.id);
+    if (el && shown(el)) press(el.querySelector('td.xY') || el);
+    else location.hash = `${listHash()}/${r.mid || r.tid}`;
+    // すでに開いているスレッドなら Gmail の画面は変わらないので、ここで描き直す (ヘルプから戻ったときなど)
+    state.threadKey = '';
+    refresh();
+    renderSummary();
+  }
+
+  function nextMessage(delta, unreadOnly) {
+    for (let i = state.rowCur + delta; i >= 0 && i < state.rows.length; i += delta) {
+      // d の印を付けた行は飛ばす (Wanderlust の wl-summary-skip-mark-list と同じ)
+      if (markOf(state.rows[i]) === 'd') continue;
+      if (!unreadOnly || state.rows[i].unread) {
+        state.rowCur = i;
+        displayCurrent();
+        return true;
+      }
+    }
+    echo(t(unreadOnly ? 'noMoreUnread' : 'noMore'));
+    return false;
+  }
+
+  function scrollMessage(dir) {
+    const buf = ui.message.buf;
+    const max = buf.scrollHeight - buf.clientHeight;
+    if (dir > 0 && buf.scrollTop >= max - 2) return false;
+    if (dir < 0 && buf.scrollTop <= 0) return false;
+    buf.scrollBy({ top: dir * buf.clientHeight * 0.9 });
+    return true;
+  }
+
+  // カーソルの行のメールを、メッセージ欄に出していて、Gmail でも開いているか
+  const isShown = () => {
+    const r = state.rows[state.rowCur];
+    return state.view === 'message' && !!state.shownId && state.shownId === r?.id && threadIs(r);
+  };
+
+  // Space: まだ出していなければ出す。出していればスクロールし、最後まで読んだら次のメールへ
+  function space() {
+    if (!isShown()) return displayCurrent();
+    if (!scrollMessage(1)) nextMessage(1, false);
+  }
+
+  // ---------- 印 (Wanderlust の一時的な印) ----------
+  //  d: 廃棄 (Gmail のゴミ箱へ)、o: refile (行き先は %all = アーカイブ か %trash)、*: target。
+  //  x でまとめて実行し、u で外す。印を付けるとカーソルは次の行へ進む (Wanderlust と同じ)。
+  //  d と o の付いた行には、外すまでほかの印を付けられない
+
+  const RESERVED = ['d', 'o'];
+  const REFILE_TO = { '%all': '#all', '%trash': '#trash' };
+
+  // 印は、いま見ている一覧 (フォルダとページ) の行に付ける。ほかのページに移ったら効かない
+  const markScope = () => `${state.listFolder}/p${state.listPage || 1}`;
+  const marksHere = () => state.marksFolder === markScope();
+  // ほかの一覧で付けた印は捨てて、いまの一覧に付けられるようにする
+  function ensureMarkScope() {
+    if (marksHere()) return;
+    state.marks.clear();
+    state.marksFolder = markScope();
+  }
+  // 印を付けた行がない (行の ID が取れない) ときや、フォルダ欄にいるときは付けない
+  const markable = () => state.focus === 'summary' && !!state.rows[state.rowCur]?.id;
+  const markOf = (r) => (marksHere() && state.marks.get(r.id)?.mark) || '';
+
+  // d / o の印を付けられる一覧か。ゴミ箱・迷惑メール・下書きでは、行の削除ボタンが「完全に削除」や「下書きを破棄」になることがあるので付けない。
+  // アーカイブ (%all への refile) は受信トレイだけ (ほかの一覧ではアーカイブしても行が消えず、実行できたか分からない)
+  function markRefused(mark, dest) {
+    if (mark === '*') return '';
+    if (['#trash', '#spam', '#drafts'].includes(state.listFolder) || /^#search\/.*\bin(%3A|:)(trash|spam|drafts?|anywhere)\b/i.test(state.listFolder))
+      return t('cannotMarkHere', folderName(state.listFolder));
+    const inbox = state.listFolder === '#inbox' || state.listFolder.startsWith('#category/');
+    if (mark === 'o' && dest === '#all' && !inbox) return t('archiveInboxOnly');
+    return '';
+  }
+
+  function setMark(mark, dest = '') {
+    if (!markable()) return echo(t('noTarget'), 'exm-warn');
+    const refused = markRefused(mark, dest);
+    if (refused) return echo(refused, 'exm-warn');
+    const r = state.rows[state.rowCur];
+    ensureMarkScope();
+    const cur = markOf(r);
+    if (RESERVED.includes(cur)) return echo(t('alreadyMarked', cur), 'exm-warn');
+    state.marks.set(r.id, { mark, dest, tid: r.tid });
+    if (mark === 'o') echo(t('refileTo', folderName(dest)));
+    state.rowCur = Math.min(state.rowCur + 1, state.rows.length - 1);
+    renderSummary();
+  }
+
+  // o: refile の行き先をミニバッファで聞く。Gmail で行き先にできるのは %all (アーカイブ) と %trash だけ
+  function askRefile(done, { here = true } = {}) {
+    if (here) {
+      if (!markable()) return echo(t('noTarget'), 'exm-warn');
+      const cur = markOf(state.rows[state.rowCur]);
+      if (RESERVED.includes(cur)) return echo(t('alreadyMarked', cur), 'exm-warn');
+    }
+    const names = Object.keys(REFILE_TO);
+    prompt(t('promptRefile'), {
+      complete(v) {
+        const c = names.filter((n) => n.startsWith(v));
+        return { value: c.length === 1 ? c[0] : v, hint: c.join('  ') };
+      },
+      onDone(v) {
+        // 前の方だけ打った (%tr など) ときも、ひとつに決まればそれにする
+        const hits = names.filter((n) => n.startsWith(v || '%all'));
+        const name = Object.hasOwn(REFILE_TO, v) ? v : hits.length === 1 ? hits[0] : '';
+        const dest = name ? REFILE_TO[name] : '';
+        if (!dest) return echo(t('cannotRefile', v), 'exm-warn');
+        done(dest);
+      },
+    });
+  }
+
+  function unmark() {
+    if (state.focus !== 'summary') return;
+    const r = state.rows[state.rowCur];
+    if (r && marksHere()) state.marks.delete(r.id);
+    renderSummary();
+  }
+
+  // U: 指定した印 (d o * を並べて入力) の付いた行から、印をすべて外す
+  function unmarkAll() {
+    ensureMarkScope();
+    prompt(t('promptUnmark'), {
+      onDone(v) {
+        for (const [id, m] of state.marks) if (v.includes(m.mark)) state.marks.delete(id);
+        renderSummary();
+      },
+    });
+  }
+
+  // m u: 一時的な印をすべて外す
+  function clearMarks() {
+    state.marks.clear();
+    state.marksFolder = markScope();
+    echo(t('unmarking') + t('done'));
+    renderSummary();
+  }
+
+  // m a: すべての行に target の印 (*) を付ける (d や o の付いた行はそのまま)
+  function targetAll() {
+    ensureMarkScope();
+    for (const r of state.rows) if (r.id && !RESERVED.includes(markOf(r))) state.marks.set(r.id, { mark: '*', dest: '', tid: r.tid });
+    renderSummary();
+  }
+
+  // m d / m o: target の印 (*) の付いた行に、d や o の印を付け直す
+  function markTargets(mark, dest = '') {
+    const refused = markRefused(mark, dest);
+    if (refused) return echo(refused, 'exm-warn');
+    ensureMarkScope();
+    let n = 0;
+    for (const [id, m] of state.marks) {
+      if (m.mark === '*') {
+        state.marks.set(id, { mark, dest, tid: m.tid });
+        n++;
+      }
+    }
+    if (!n) echo(t('noTargets'));
+    renderSummary();
+  }
+
+  // スレッドに新しいメールが届くと行の ID (スレッドの ID / 最後のメールの ID) が変わる。
+  // 印の付いた ID が一覧から消えたら、同じスレッドの行がひとつだけならそちらへ印を移す
+  function remapMarks(rows) {
+    // 一覧がいっとき空に見えることがある (Gmail が描き直している途中) ので、空のときは何もしない
+    if (!state.marks.size || !rows.length || state.marksFolder !== markScope()) return;
+    const ids = new Set(rows.map((r) => r.id));
+    for (const [id, m] of [...state.marks]) {
+      if (ids.has(id)) continue;
+      const same = rows.filter((r) => r.tid === m.tid);
+      if (same.length === 1 && !state.marks.has(same[0].id)) state.marks.set(same[0].id, m);
+      state.marks.delete(id);
+    }
+  }
+
+  // 一覧の行を、カーソルを乗せると出るボタンで操作し、行が一覧から消えるのを待つ
+  async function actOnRow(id, kind) {
+    const el = findRowEl(id);
+    if (!el || !shown(el)) return false;
+    // ボタンは class で探し、「削除」「アーカイブ」であることを文言でも確かめる。
+    // ゴミ箱などでは同じ場所が「完全に削除」になるので、文言が違えば押さない
+    const cand =
+      (kind === 'trash'
+        ? el.querySelector('td.bq4 li.bru') || [...el.querySelectorAll('td.bq4 li')].find((li) => isLabel(li, 'trash'))
+        : el.querySelector('td.bq4 li.brq') || [...el.querySelectorAll('td.bq4 li')].find((li) => isLabel(li, 'archive')));
+    const btn = cand && isLabel(cand, kind) ? cand : null;
+    if (!btn) return false;
+    press(btn);
+    if (state.shownId === id) state.shownId = '';
+    return !!(await waitFor(() => !el.isConnected || !shown(el), 3000));
+  }
+
+  // x: 印をまとめて実行する (d → o の順。Wanderlust の印の実行の順と同じ)
+  async function execMarks() {
+    if (state.busy) return false;
+    state.cancel = false;
+    refresh(); // 行を読み直して、ID の変わった行へ印を移しておく
+    ensureMarkScope();
+    const todo = [...state.marks].filter(([, m]) => m.mark !== '*');
+    if (!todo.length) {
+      echo(t('noMarks'));
+      return true;
+    }
+    state.busy = true;
+    let failed = 0;
+    let label = '';
+    try {
+      // 分割表示でない Gmail でスレッドを開いていると一覧が見えない。一覧に戻ってから実行する
+      if (!visibleRowEls().length && parseHash().thread) {
+        location.hash = listHash();
+        await waitFor(() => visibleRowEls().length, 5000);
+      }
+      for (const mark of ['d', 'o']) {
+        const list = todo.filter(([, m]) => m.mark === mark);
+        if (!list.length) continue;
+        label = t(mark === 'd' ? 'disposing' : 'refiling');
+        echo(label);
+        for (const [id, m] of list) {
+          if (state.cancel) break;
+          const kind = mark === 'd' || m.dest === '#trash' ? 'trash' : 'archive';
+          // Gmail の画面が別の一覧に変わっていたり、ここでは付けられない印だったりしたら実行しない
+          if (parseHash().folder !== state.listFolder || markRefused(mark, m.dest)) failed++;
+          else if (await actOnRow(id, kind)) state.marks.delete(id);
+          else failed++;
+        }
+      }
+    } finally {
+      state.busy = false;
+    }
+    refresh();
+    renderSummary();
+    if (failed) echo(t('execFailed', String(failed)), 'exm-warn');
+    else echo(label + t('done'));
+    return !failed;
+  }
+
+  // フォルダやページを移る前に、まだ実行していない印を聞く (Wanderlust と同じく n なら印を捨てる)
+  function leaveFolder(next) {
+    if (state.busy) return echo(t('marksBusy'), 'exm-warn');
+    const pending = marksHere() && [...state.marks.values()].some((m) => m.mark !== '*');
+    if (!pending) {
+      state.marks.clear();
+      return next();
+    }
+    ask(
+      t('askExecMarks', folderName(state.listFolder)),
+      async () => {
+        if (await execMarks()) next();
+      },
+      {
+        onNo: () => {
+          state.marks.clear();
+          echo('');
+          next();
+        },
+      },
+    );
+  }
+
+  // 一覧の行のボタン (カーソルを乗せると出るもの) で、そのスレッドを操作する
+  function rowAction(kind) {
+    const r = state.rows[state.rowCur];
+    const el = r && findRowEl(r.id);
+    if (!el) return echo(t('noTarget'), 'exm-warn');
+    let btn = null;
+    if (kind === 'star') btn = el.querySelector('td.apU [role="button"], td.apU span');
+    else if (kind === 'toggleUnread')
+      btn = [...el.querySelectorAll('td.bq4 li')].find((li) => isLabel(li, 'unread') || isLabel(li, 'read'));
+    if (!btn) return echo(t('noButton'), 'exm-warn');
+    press(btn);
+    setTimeout(() => refresh(), 300);
+  }
+
+  // ---------- 下書き (Gmail の作成ウィンドウを、端末風の下書きバッファで書く) ----------
+  //  Gmail の作成ウィンドウは端末風の画面の裏に置いたまま、宛先・件名・本文をこちらのバッファと行き来させる。
+  //  送信や破棄は、作成ウィンドウのボタンを押して行う。
+
+  const DRAFT_SEP = '--text follows this line--';
+  const editors = () => [...document.querySelectorAll('div.Am[role="textbox"]')];
+
+  // 本文の入力欄から親をたどって、同じ作成ウィンドウのボタンを探す。
+  // ほかの作成ウィンドウまで含む高さに来たら止める (別のメールのボタンを押さないように)
+  function findUp(from, sel) {
+    for (let el = from.parentElement; el; el = el.parentElement) {
+      if (el.querySelectorAll('div.Am[role="textbox"]').length > 1) return null;
+      const hit = el.querySelector(sel);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  // 本文の入力欄から、宛先や件名の欄も含む作成ウィンドウ全体をたどる
+  function composeRoot(editor) {
+    let el = editor;
+    while (el && !el.querySelector?.('input[name="subjectbox"]')) el = el.parentElement;
+    return el || editor.closest('[role="dialog"]') || editor.parentElement;
+  }
+
+  // 新しく開いた本文の入力欄を待つ。インラインの返信なら作成ウィンドウに移す (失敗したらインラインのまま使う)
+  async function waitEditor(before) {
+    let ed = await waitFor(() => editors().find((e) => !before.includes(e)), 8000);
+    if (!ed) return null;
+    if (!ed.closest('[role="dialog"]')) {
+      const sb = findUp(ed, '.SB[role="button"]');
+      if (sb) {
+        const inline = ed;
+        press(sb);
+        // 前から開いていた作成ウィンドウ (別のメールの下書き) を掴まないように、新しく出たものだけを見る
+        const popped = await waitFor(() => editors().find((e) => e !== inline && !before.includes(e) && e.closest('[role="dialog"]')), 3000);
+        if (popped) ed = popped;
+      }
+    }
+    return ed;
+  }
+
+  const chipAddrs = (root, name) =>
+    [...root.querySelectorAll(`div[name="${name}"] [data-hovercard-id]`)].map((c) => c.getAttribute('data-hovercard-id'));
+
+  function readCompose(root, editor) {
+    const field = (name) => {
+      const typed = root.querySelector(`div[name="${name}"] input`)?.value.trim();
+      return [...chipAddrs(root, name), ...(typed ? [typed] : [])].join(', ');
+    };
+    const headers = [`To: ${field('to')}`, `Cc: ${field('cc')}`];
+    const bcc = field('bcc');
+    if (bcc) headers.push(`Bcc: ${bcc}`);
+    headers.push(`Subject: ${root.querySelector('input[name="subjectbox"]')?.value || ''}`);
+    const body = editorText(editor);
+    return `${headers.join('\n')}\n${DRAFT_SEP}\n${body}\n`;
+  }
+
+  // 引用 (blockquote) の中の各行に "> " を付ける。入れ子の引用は ">> " のように重ねる
+  // text の中の引用の文字を、後ろから順に "> " 付きのものに置き換える (引用は本文の後ろにあるので、
+  // 自分で書いた文に同じ文があっても引用の方を置き換える)
+  function quoteInside(text, quotes) {
+    let end = text.length;
+    for (const bq of [...quotes].reverse()) {
+      const q = bq.innerText.replace(/\n+$/, '');
+      if (!q) continue;
+      const at = text.lastIndexOf(q, end - q.length);
+      if (at < 0) continue;
+      text = text.slice(0, at) + quoteText(bq) + text.slice(at + q.length);
+      end = at;
+    }
+    return text;
+  }
+
+  function quoteText(bq) {
+    const text = quoteInside(bq.innerText.replace(/\n+$/, ''), topQuotes(bq));
+    return text
+      .split('\n')
+      .map((l) => (l.startsWith('>') ? `>${l}` : l.trim() ? `> ${l}` : '>'))
+      .join('\n');
+  }
+  // el の中の、いちばん外側の引用
+  const topQuotes = (el) =>
+    [...el.querySelectorAll('blockquote')].filter((b) => {
+      const outer = b.parentElement.closest('blockquote');
+      return !outer || outer === el || !el.contains(outer);
+    });
+
+  // 本文の入力欄の文字。空のときに出る案内 (「/ を押して文書作成サポートを利用する」など) は除く。
+  // 引用は、Wanderlust の引用と同じく行の頭に "> " を付けて見せる
+  function editorText(editor) {
+    let text = editor.innerText;
+    for (const el of editor.querySelectorAll('[contenteditable="false"], [aria-hidden="true"], [data-placeholder]')) {
+      const s = el.innerText?.trim();
+      if (s) text = text.replace(s, '');
+    }
+    text = quoteInside(text, topQuotes(editor));
+    if (!editor.textContent.trim()) text = '';
+    return text.replace(/\n+$/, '');
+  }
+
+  // 宛先をカンマ (、) で区切る。"Doe, John" <john@example.com> のような引用符の中のカンマでは区切らない
+  function splitAddrs(v) {
+    const out = [];
+    let cur = '';
+    let q = false;
+    for (const ch of v) {
+      if (ch === '"') q = !q;
+      if (!q && (ch === ',' || ch === '、')) {
+        out.push(cur);
+        cur = '';
+      } else cur += ch;
+    }
+    out.push(cur);
+    return out;
+  }
+
+  function parseDraft(text) {
+    const lines = text.split('\n');
+    let sep = lines.indexOf(DRAFT_SEP);
+    if (sep < 0) sep = lines.findIndex((l) => l === '');
+    if (sep < 0) sep = lines.length;
+    const hd = { to: '', cc: '', bcc: '', subject: '' };
+    let last = '';
+    for (const line of lines.slice(0, sep)) {
+      const m = line.match(/^([A-Za-z-]+):\s?(.*)$/);
+      if (m && Object.hasOwn(hd, m[1].toLowerCase())) {
+        last = m[1].toLowerCase();
+        hd[last] = m[2];
+      } else if (last && /^\s/.test(line)) hd[last] += ' ' + line.trim(); // 折り返した行
+    }
+    const addrs = (v) =>
+      splitAddrs(v)
+        .map((a) => a.trim())
+        .filter(Boolean)
+        .map((a) => (a.match(/<([^>]+)>/)?.[1] || a).trim());
+    return { to: addrs(hd.to), cc: addrs(hd.cc), bcc: addrs(hd.bcc), subject: hd.subject.trim(), body: lines.slice(sep + 1).join('\n') };
+  }
+
+  // 宛先の欄を、バッファに書いたとおりにそろえる
+  async function setRecipients(root, name, want) {
+    const box = root.querySelector(`div[name="${name}"]`);
+    if (!box) return;
+    let input = box.querySelector('input');
+    if (want.length && !shown(input)) {
+      // 返信では宛先がまとめて 1 行で表示されている。押すと入力欄が開く。Cc / Bcc は欄を出すボタンを押す
+      const opener =
+        name === 'to'
+          ? root.querySelector('.aoD.hl')
+          : root.querySelector(name === 'cc' ? 'span.aB.gQ.pE' : 'span.aB.gQ.pB') || root.querySelector('.aoD.hl');
+      if (opener) {
+        press(opener);
+        await sleep(200);
+      }
+      input = box.querySelector('input');
+    }
+    const lc = want.map((a) => a.toLowerCase());
+    for (const chip of box.querySelectorAll('[data-hovercard-id]')) {
+      if (!lc.includes(chip.getAttribute('data-hovercard-id').toLowerCase())) {
+        const x = chip.querySelector('.afX');
+        if (x) press(x);
+        await sleep(50);
+      }
+    }
+    if (!input) return;
+    const have = chipAddrs(root, name).map((a) => a.toLowerCase());
+    input.value = '';
+    for (const a of want) {
+      if (have.includes(a.toLowerCase())) continue;
+      input.focus();
+      input.value = a;
+      input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+      await sleep(60);
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+      await sleep(120);
+    }
+  }
+
+  // 本文を貼り付けで置き換える。リッチテキストの返信で隠れている引用 (「…」の部分) は残す
+  function setBody(editor, text) {
+    editor.focus();
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    // 畳まれたままの引用は残す (開いた引用は、"> " 付きの文として書き直す)
+    const quote = [...editor.querySelectorAll('.gmail_quote, .adL')].find((q) => !shown(q));
+    if (quote) {
+      let top = quote;
+      while (top.parentElement !== editor) top = top.parentElement;
+      range.setEndBefore(top);
+    }
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    const dt = new DataTransfer();
+    dt.setData('text/plain', text);
+    editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }
+
+  // 空白の違い (改行の数、末尾の空白など) を無視して比べるための形
+  const squash = (s) => s.replace(/[\s\u00a0]+/g, '');
+  // 本文を変えたかどうかは、改行や空行の違いも変更として見る (行末の空白と末尾の改行だけはそろえる)
+  const near = (s) => s.replace(/\u00a0/g, ' ').replace(/[ \t]+$/gm, '').replace(/\n+$/, '');
+  const addrKey = (list) => list.map((a) => a.toLowerCase()).sort().join(',');
+
+  // 作成ウィンドウに書き写せたか確かめる。宛先は @ を含むものはアドレスで、名前だけのものは数で比べる
+  function draftMismatch(d, v, bodyPushed) {
+    for (const name of ADDRESS_FIELDS) {
+      const typed = d.root.querySelector(`div[name="${name}"] input`)?.value.trim();
+      const have = [...chipAddrs(d.root, name), ...(typed ? [typed] : [])];
+      const want = v[name];
+      const same = want.every((a) => a.includes('@')) ? addrKey(have) === addrKey(want) : have.length === want.length;
+      if (!same) return name;
+    }
+    const subj = d.root.querySelector('input[name="subjectbox"]');
+    if (subj && subj.value !== v.subject) return 'subject';
+    if (bodyPushed && squash(editorText(d.editor)) !== squash(v.body)) return 'body';
+    return '';
+  }
+
+  // バッファの内容を Gmail の作成ウィンドウに書き写す。
+  // 戻り値: '' 書き写せた / 'gone' 作成ウィンドウがない / 'busy' 書き写している途中 / 'mismatch' 書き写せなかった
+  //  本文は変えたときだけ書き写す (書き写すと書式なしの文字になるので、署名や転送の書式を残すため)
+  async function pushDraft() {
+    const d = state.draft;
+    if (!d || !d.editor.isConnected) return 'gone';
+    if (d.busy) return 'busy';
+    const value = d.ta.value;
+    const v = parseDraft(value);
+    const body = v.body.replace(/\n+$/, '');
+    const bodyPushed = near(body) !== near(d.syncedBody);
+    d.busy = true;
+    d.ta.readOnly = true; // 書き写しの途中は打てない (日本語の変換や貼り付けも)
+    try {
+      await setRecipients(d.root, 'to', v.to);
+      await setRecipients(d.root, 'cc', v.cc);
+      await setRecipients(d.root, 'bcc', v.bcc);
+      const subj = d.root.querySelector('input[name="subjectbox"]');
+      if (subj && subj.value !== v.subject) {
+        subj.value = v.subject;
+        subj.dispatchEvent(new InputEvent('input', { bubbles: true }));
+        subj.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      if (bodyPushed) setBody(d.editor, body);
+      await sleep(150);
+      if (!d.editor.isConnected) return 'gone';
+      if (draftMismatch(d, v, bodyPushed)) return 'mismatch';
+      d.syncedBody = editorText(d.editor);
+      d.synced = readCompose(d.root, d.editor);
+      d.dirty = d.ta.value !== value;
+      return '';
+    } finally {
+      d.busy = false;
+      d.ta.readOnly = d.sending;
+      if (state.view === 'draft' && state.draft === d) {
+        d.ta.focus({ preventScroll: true });
+        renderDraftMode();
+      }
+    }
+  }
+
+  // pushDraft の結果をエコー欄に出す。書き写せたら真
+  function pushed(result) {
+    if (!result) return true;
+    if (result === 'busy') echo(t('draftBusy'), 'exm-warn');
+    else echo(t(result === 'gone' ? 'composeGone' : 'pushMismatch'), 'exm-warn');
+    return false;
+  }
+
+  function renderDraftMode() {
+    const d = state.draft;
+    if (!d) return;
+    const subj = parseDraft(d.ta.value).subject;
+    modeline(ui.message.mode, 'Draft', `*draft*  ${subj}`, true, d.dirty ? '**' : '--');
+  }
+
+  function showDraft() {
+    const d = state.draft;
+    state.view = 'draft';
+    state.threadKey = '';
+    html.classList.add('exm-drafting');
+    ui.message.buf.replaceChildren(d.ta);
+    renderDraftMode();
+    d.ta.focus({ preventScroll: true });
+  }
+
+  function closeDraft() {
+    state.draft = null; // 補完の一覧も一緒に消える
+    html.classList.remove('exm-drafting');
+    state.view = 'message';
+    state.threadKey = '';
+    ui.message.buf.replaceChildren();
+    refresh(true);
+    ui.root.focus({ preventScroll: true });
+  }
+
+  // Gmail が「…」に畳んでいる引用を開く
+  async function openTrimmed(editor) {
+    const toggle = await waitFor(() => [...composeRoot(editor).querySelectorAll('.ajR[role="button"]')].find(shown), 2000);
+    if (!toggle) return;
+    const was = editor.innerText;
+    press(toggle);
+    await waitFor(() => editor.innerText !== was, 2000);
+  }
+
+  async function openDraft(start, kind) {
+    if (!settings.draftBuffer) {
+      if (state.opening) return;
+      state.opening = true;
+      state.cancel = false;
+      try {
+        // 下書きバッファを使わないときも、引用付きの返信 (A) では畳まれた引用を開く
+        const before = editors();
+        if ((await start()) === false || kind !== 'cite') return;
+        const editor = await waitFor(() => editors().find((e) => !before.includes(e)), 5000);
+        if (editor) await openTrimmed(editor);
+      } finally {
+        state.opening = false;
+      }
+      return;
+    }
+    if (state.draft?.editor.isConnected) {
+      showDraft();
+      return echo(t('draftResumed'));
+    }
+    // 作成ウィンドウが閉じられて、書き写せなかった文が残っている。黙って捨てずに見せる
+    if (state.draft?.dirty) {
+      showDraft();
+      return echo(t('draftOrphan'), 'exm-warn');
+    }
+    if (state.opening) return;
+    state.opening = true;
+    state.cancel = false;
+    try {
+      await openDraftNow(start, kind);
+    } finally {
+      state.opening = false;
+      // 途中で失敗したときに、作成ウィンドウを裏に隠したままにしない
+      if (!state.draft) html.classList.remove('exm-drafting');
+    }
+  }
+
+  async function openDraftNow(start, kind) {
+    const before = editors();
+    html.classList.add('exm-drafting'); // 開いた作成ウィンドウを、最初から端末風の画面の裏に置く
+    if ((await start()) === false) return html.classList.remove('exm-drafting');
+    echo(t('draftOpening'));
+    const editor = await waitEditor(before);
+    if (!editor) {
+      html.classList.remove('exm-drafting');
+      return echo(t('noButton'), 'exm-warn');
+    }
+    // 引用付きの返信 (A): Gmail が「…」に畳んでいる元のメールを開いて、本文に入れる
+    if (kind === 'cite') await openTrimmed(editor);
+    // Gmail が宛先や署名を入れ終わるのを待つ (中身が 0.4 秒変わらなくなるまで、長くても 3 秒)
+    for (let last = '', same = 0, end = Date.now() + 3000; same < 4 && Date.now() < end; ) {
+      await sleep(100);
+      const now = editor.innerText + composeRoot(editor).querySelectorAll('[data-hovercard-id]').length;
+      same = now === last ? same + 1 : 0;
+      last = now;
+    }
+    const root = composeRoot(editor);
+    const ta = h('textarea', { class: 'exm-draft', spellcheck: 'false', autocomplete: 'off' });
+    ta.value = readCompose(root, editor);
+    const d = { root, editor, ta, dirty: false, prefix: '', busy: false, sending: false };
+    d.synced = ta.value;
+    d.syncedBody = editorText(editor);
+    state.draft = d;
+    protectSeparator(ta);
+    let modeFrame = 0;
+    ta.addEventListener('input', () => {
+      d.dirty = true;
+      // モード行 (** と件名) は、打つたびではなく描画のたびに 1 回だけ直す
+      if (!modeFrame) modeFrame = requestAnimationFrame(() => {
+        modeFrame = 0;
+        if (state.draft === d && state.view === 'draft') renderDraftMode();
+      });
+    });
+    ta.addEventListener('keydown', draftKey);
+    for (const type of ['keypress', 'keyup']) ta.addEventListener(type, (e) => e.stopPropagation());
+    showDraft();
+    // 新しいメールと転送は To: の行末、返信は本文の先頭にカーソルを置く
+    const pos = kind === 'new' || kind === 'forward' ? ta.value.indexOf('\n') : ta.value.indexOf(DRAFT_SEP) + DRAFT_SEP.length + 1;
+    ta.setSelectionRange(pos, pos);
+    ta.scrollTop = 0;
+    echo(t('draftHelp'));
+  }
+
+  // ---------- 下書きでの補完 (TAB) ----------
+  //  Wanderlust と同じく、To / Cc / Bcc の行では宛先を、行頭では項目名を補完する。
+  //  候補が 1 つならそのまま入れ、複数なら右上の欄に *Completions* を出す。続けて TAB で候補を順に入れ、Enter で決める。
+  //  宛先の候補は、裏に置いた Gmail の作成ウィンドウの宛先欄に文字を送り、Gmail が出す候補 (連絡先) を読む。
+
+  const FIELD_NAMES = ['To: ', 'Cc: ', 'Bcc: ', 'Subject: '];
+  const ADDRESS_FIELDS = ['to', 'cc', 'bcc'];
+
+  function renderCompletions() {
+    const c = state.draft.comp;
+    const { buf, mode } = ui.summary;
+    buf.replaceChildren(
+      h('div', { class: 'exm-line exm-dim' }, t('completionsTitle')),
+      ...c.cands.map((x, i) =>
+        h('div', { class: `exm-line${i === c.idx ? ' exm-cur' : ''}`, 'data-ci': i }, span('exm-num', `${String(i + 1).padStart(2)} `), x),
+      ),
+    );
+    buf.querySelector('.exm-cur')?.scrollIntoView({ block: 'nearest' });
+    modeline(mode, 'Completion List', '*Completions*', false);
+  }
+
+  function closeCompletions(revert = false) {
+    const d = state.draft;
+    const c = d?.comp;
+    if (!c) return;
+    if (revert) replaceRange(c.start, c.end, c.token);
+    d.comp = null;
+    renderSummary();
+  }
+
+  // 下書きの start..end を text に置き換える (元に戻す (Ctrl+Z) の履歴にも残るように、入力として入れる)
+  function replaceRange(start, end, text) {
+    const ta = state.draft.ta;
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(start, end);
+    if (!document.execCommand('insertText', false, text)) ta.setRangeText(text, start, end, 'end');
+    const c = state.draft.comp;
+    if (c) c.end = start + text.length;
+  }
+
+  // カーソルのある行が、どの項目の続きか (折り返した行は前の行の項目)
+  function fieldAt(value, pos) {
+    let ls = value.lastIndexOf('\n', pos - 1) + 1;
+    while (ls > 0 && /^[ \t]/.test(value.slice(ls))) ls = value.lastIndexOf('\n', ls - 2) + 1;
+    const m = value.slice(ls).match(/^([A-Za-z-]+):/);
+    return m ? m[1].toLowerCase() : '';
+  }
+
+  // Gmail に宛先の候補を聞く
+  async function gmailSuggest(token) {
+    const root = state.draft.root;
+    let input = root.querySelector('div[name="to"] input');
+    if (input && !shown(input)) {
+      const opener = root.querySelector('.aoD.hl');
+      if (opener) {
+        press(opener);
+        await sleep(200);
+      }
+      input = root.querySelector('div[name="to"] input');
+    }
+    const lb = input && document.getElementById(input.getAttribute('aria-controls') || '');
+    if (!lb) return null;
+    const read = () =>
+      [...lb.querySelectorAll('[role="option"]')].map((o) => ({
+        name: o.querySelector('.aL8')?.textContent.trim() || '',
+        email: o.querySelector('.agM')?.textContent.trim() || '',
+      }));
+    const sig = () => read().map((x) => x.email).join('|');
+    const before = input.getAttribute('aria-expanded') === 'true' ? sig() : '';
+    const key = (type, k) => input.dispatchEvent(new KeyboardEvent(type, { key: k, bubbles: true }));
+    const last = token.slice(-1);
+    input.value = token;
+    key('keydown', last);
+    input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: last }));
+    key('keyup', last);
+    // 候補が出て、0.3 秒変わらなくなるまで待つ (長くても 2.5 秒)
+    let got = [];
+    for (let prev = '', same = 0, end = Date.now() + 2500; Date.now() < end; ) {
+      await sleep(100);
+      const now = input.getAttribute('aria-expanded') === 'true' ? sig() : '';
+      if (now && now !== before && now === prev) {
+        if (++same >= 3) break;
+      } else same = 0;
+      prev = now;
+    }
+    if (input.getAttribute('aria-expanded') === 'true') got = read().filter((x) => x.email.includes('@'));
+    // 宛先欄に打った文字は消す (宛先として残さない)。空にすると候補も閉じる。
+    // Esc は送らない (Gmail では作成ウィンドウが閉じてしまう)
+    input.value = '';
+    input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+    return got;
+  }
+
+  const formatAddr = ({ name, email }) => {
+    if (!name || name === email) return email;
+    const n = /[",<>@;:()[\]\\]/.test(name) || name.includes(',') ? `"${name.replace(/["\\]/g, '\\$&')}"` : name;
+    return `${n} <${email}>`;
+  };
+
+  async function draftTab() {
+    const d = state.draft;
+    const ta = d.ta;
+    const v = ta.value;
+    const pos = ta.selectionStart;
+    const sep = v.split('\n').indexOf(DRAFT_SEP);
+    const sepAt = v.split('\n').slice(0, sep).join('\n').length + (sep > 0 ? 1 : 0);
+    // 本文では字下げ (タブ文字を入れる)
+    if (sep < 0 || pos >= sepAt || ta.selectionStart !== ta.selectionEnd) return replaceRange(pos, ta.selectionEnd, '\t');
+    const ls = v.lastIndexOf('\n', pos - 1) + 1;
+    const head = v.slice(ls, pos);
+    let token;
+    let start;
+    let cands;
+    if (!head.includes(':') && !/^[ \t]/.test(head)) {
+      // 行頭: 項目名を補完する
+      token = head;
+      start = ls;
+      cands = FIELD_NAMES.filter((f) => f.toLowerCase().startsWith(head.toLowerCase()));
+    } else {
+      if (!ADDRESS_FIELDS.includes(fieldAt(v, pos))) return;
+      const cut = Math.max(head.lastIndexOf(','), head.lastIndexOf('、'), head.indexOf(':'));
+      start = ls + cut + 1;
+      while (start < pos && /[ \t]/.test(v[start])) start++;
+      token = v.slice(start, pos);
+      if (!token) return echo(t('noMatch'), 'exm-warn');
+      echo(t('completing'));
+      const got = await gmailSuggest(token);
+      ta.focus({ preventScroll: true });
+      ta.setSelectionRange(pos, pos);
+      if (state.draft !== d || ta.value !== v) return; // 待っている間に書き換えられた
+      if (!got) return echo(t('noButton'), 'exm-warn');
+      cands = [...new Set(got.map(formatAddr))];
+    }
+    if (!cands.length) return echo(t('noMatch'), 'exm-warn');
+    if (cands.length === 1) {
+      replaceRange(start, pos, cands[0]);
+      return echo(t('soleCompletion'));
+    }
+    d.comp = { start, end: pos, token, cands, idx: -1 };
+    renderCompletions();
+    echo(t('completionsHelp'));
+  }
+
+  // *Completions* を出している間のキー。TAB / Shift+TAB で候補を入れ替え、Enter で決め、C-g / Esc で取り消す
+  function completionKey(e) {
+    const d = state.draft;
+    const c = d.comp;
+    if (MODIFIERS.includes(e.key)) return true;
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const n = c.cands.length;
+      c.idx = e.shiftKey ? (c.idx <= 0 ? n - 1 : c.idx - 1) : (c.idx + 1) % n;
+      replaceRange(c.start, c.end, c.cands[c.idx]);
+      renderCompletions();
+      return true;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      closeCompletions(false);
+      clearEcho();
+      return true;
+    }
+    if (e.key === 'Escape' || (e.ctrlKey && e.key.toLowerCase() === 'g')) {
+      e.preventDefault();
+      closeCompletions(true);
+      echo(t('quit'));
+      return true;
+    }
+    closeCompletions(false); // ほかのキーは、選んだ候補のまま一覧を閉じて、ふつうに入力する
+    return false;
+  }
+
+  // 下書きバッファの Emacs 風のキー: C-c C-c 送信、C-c C-k 破棄、C-c C-z 保存して閉じる、C-x C-s 保存
+  function draftKey(e) {
+    e.stopPropagation();
+    if (e.isComposing) return;
+    const d = state.draft;
+    const k = e.key.toLowerCase();
+    // 書き写しや送信の途中は打てないようにする (打った文字が裏の Gmail の欄に入ったり、書き写した内容とずれたりしないように)
+    if (d.busy || d.sending) {
+      if (!MODIFIERS.includes(e.key)) e.preventDefault();
+      return;
+    }
+    if (d.comp && completionKey(e)) return;
+    if (d.resizeRepeat && !MODIFIERS.includes(e.key)) {
+      d.resizeRepeat = false;
+      if (['{', '}', '^'].includes(e.key) && !e.ctrlKey) {
+        e.preventDefault();
+        d.resizeRepeat = true;
+        return resizePane(e.key, 'message');
+      }
+    }
+    if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey && !d.prefix) {
+      e.preventDefault();
+      if (!e.shiftKey) draftTab();
+      return;
+    }
+    if (d.prefix) {
+      if (MODIFIERS.includes(e.key)) return;
+      e.preventDefault();
+      const chord = `${d.prefix} ${e.ctrlKey ? 'C-' : ''}${k}`;
+      d.prefix = '';
+      clearEcho();
+      if (['C-x }', 'C-x {', 'C-x ^'].includes(chord)) {
+        d.resizeRepeat = true;
+        return resizePane(e.key, 'message');
+      }
+      if (chord === 'C-c C-c') draftSend();
+      else if (chord === 'C-c C-k') draftKill();
+      else if (chord === 'C-c C-z') draftSaveExit();
+      else if (chord === 'C-x C-s') draftSave();
+      else if (k !== 'g') echo(t('undefinedKey', chord), 'exm-warn');
+      else echo(t('quit'));
+      return;
+    }
+    // テキストを選んでいるときの Ctrl+C / Ctrl+X は、ふつうのコピー・切り取りにする
+    const selected = d.ta.selectionStart !== d.ta.selectionEnd;
+    if (e.ctrlKey && !e.altKey && !e.metaKey && (k === 'c' || k === 'x') && !selected) {
+      e.preventDefault();
+      d.prefix = `C-${k}`;
+      echo(`C-${k}-`);
+    } else if (e.ctrlKey && k === 'g') {
+      e.preventDefault();
+      echo(t('quit'));
+    }
+  }
+
+  // 区切り行 (--text follows this line--) は Emacs の読み取り専用の文字のように、変えたり消したりできなくする。
+  //  入力の前に、入力後の内容を計算して区切り行が崩れるなら止める。計算できない入力 (日本語の変換など) は、
+  //  入力の後で確かめて元に戻す
+  function protectSeparator(ta) {
+    const intact = (v) => v.split('\n').includes(DRAFT_SEP);
+    let good = { value: ta.value, start: 0, end: 0 };
+    const deny = () => echo(t('readOnly'), 'exm-warn');
+    ta.addEventListener('beforeinput', (e) => {
+      const v = ta.value;
+      let s = ta.selectionStart;
+      let en = ta.selectionEnd;
+      good = { value: v, start: s, end: en };
+      const type = e.inputType;
+      let ins = '';
+      if (type.startsWith('insert')) {
+        if (type === 'insertLineBreak' || type === 'insertParagraph') ins = '\n';
+        else if (e.data != null) ins = e.data;
+        else if (e.dataTransfer) ins = e.dataTransfer.getData('text/plain');
+        else return; // 内容が分からない入力は、入力の後で確かめる
+      } else if (type.startsWith('delete') && s === en) {
+        const back = type.includes('Backward');
+        const lineStart = v.lastIndexOf('\n', s - 1) + 1;
+        let lineEnd = v.indexOf('\n', s);
+        if (lineEnd < 0) lineEnd = v.length;
+        if (type === 'deleteContentBackward') s = Math.max(0, s - 1);
+        else if (type === 'deleteContentForward') en = Math.min(v.length, en + 1);
+        else if (back) s = s === lineStart ? Math.max(0, s - 1) : lineStart; // 単語・行の削除は、多めに見積もる
+        else en = en === lineEnd ? Math.min(v.length, en + 1) : lineEnd;
+      } else if (!type.startsWith('delete')) return;
+      if (!intact(v.slice(0, s) + ins + v.slice(en))) {
+        e.preventDefault();
+        deny();
+      }
+    });
+    ta.addEventListener('input', (e) => {
+      if (intact(ta.value)) return;
+      e.stopImmediatePropagation();
+      ta.value = good.value;
+      ta.setSelectionRange(good.start, good.end);
+      deny();
+    });
+  }
+
+  // y / n で確かめる
+  // Emacs と同じ 2 種類の確認。
+  //  y-or-n-p: y か n を 1 文字押すだけ (送信)
+  //  yes-or-no-p: yes か no を入力して Enter (下書きの破棄。Wanderlust の C-c C-k と同じ)
+  function ask(question, yes, { full = false, onNo = null } = {}) {
+    const ta = state.draft?.ta;
+    const back = () => ta?.focus({ preventScroll: true });
+    const no = () => {
+      if (onNo) return onNo();
+      echo(t('quit'));
+      back();
+    };
+    if (!full) {
+      return prompt(`${question} (y or n) `, {
+        single: (key) => (/^[yY]$/.test(key) ? true : /^[nN]$/.test(key) ? false : null),
+        onDone: (v) => (v ? yes() : no()),
+        onCancel: back,
+      });
+    }
+    prompt(`${question} (yes or no) `, {
+      onDone: (v) => {
+        const a = v.toLowerCase();
+        if (a === 'yes') yes();
+        else if (a === 'no') no();
+        else {
+          // yes / no 以外は、Emacs と同じく聞き直す
+          ask(question, yes, { full, onNo });
+          showHint(t('answerYesNo'));
+        }
+      },
+      onCancel: back,
+    });
+  }
+
+  function draftSend() {
+    const d = state.draft;
+    if (d.sending) return echo(t('draftBusy'), 'exm-warn');
+    const v = parseDraft(d.ta.value);
+    const all = [...v.to, ...v.cc, ...v.bcc];
+    // 名前だけの宛先は、Gmail が候補のどれかに決めてしまうことがあるので送らない
+    const bare = all.find((a) => !a.includes('@'));
+    if (bare) return echo(t('needAddress', bare), 'exm-warn');
+    if (!all.length) return echo(t('noRecipient'), 'exm-warn');
+    const list = all.join(', ');
+    ask(`${t('askSend')} → ${list.length > 60 ? `${list.slice(0, 59)}…` : list}`, async () => {
+      if (state.draft !== d || d.sending) return;
+      d.sending = true;
+      d.ta.readOnly = true;
+      echo(t('sending'));
+      try {
+        if (!pushed(await pushDraft())) return;
+        await sleep(300);
+        const btn = findUp(d.editor, '.T-I.aoO[role="button"]');
+        if (!btn) return echo(t('noButton'), 'exm-warn');
+        press(btn);
+        const gone = await waitFor(() => !d.editor.isConnected || !shown(d.editor), 10000);
+        if (gone) {
+          if (state.draft === d) closeDraft();
+          echo(t('sending') + t('done'));
+        } else {
+          // 宛先の誤りなどで送れなかった (Gmail のダイアログが出ている)
+          echo(t('sendFailed'), 'exm-warn');
+        }
+      } finally {
+        d.sending = false;
+        d.ta.readOnly = false;
+        if (state.draft === d && state.view === 'draft') d.ta.focus({ preventScroll: true });
+      }
+    });
+  }
+
+  function draftKill() {
+    ask(t('askKill'), () => {
+      const d = state.draft;
+      const btn = d && findUp(d.editor, '.oh[role="button"]');
+      if (d?.editor.isConnected && !btn) return echo(t('noButton'), 'exm-warn');
+      if (btn) press(btn);
+      closeDraft();
+      echo(t('draftKilled'));
+    }, { full: true });
+  }
+
+  async function draftSave() {
+    if (pushed(await pushDraft())) echo(t('draftSaved'));
+  }
+
+  async function draftSaveExit() {
+    const d = state.draft;
+    if (!pushed(await pushDraft())) return;
+    await sleep(300);
+    const close = d.root.closest('[role="dialog"]')?.querySelector('.Ha');
+    if (close) press(close);
+    closeDraft();
+    echo(t('draftSaved'));
+  }
+
+  // 返信・全員に返信・転送。スレッドを開いてから、下の返信ボタンを押す
+  // kind: reply | replyAll | forward。cite が真なら引用付きの返信 (Gmail の返信ボタンを押して、畳まれた引用を開く)
+  function replyAction(kind, cite = false) {
+    openDraft(async () => {
+      const r = state.rows[state.rowCur];
+      if (!r) return false;
+      if (!isShown()) displayCurrent();
+      // 前に開いていたスレッドの返信ボタンを押さないように、この行のスレッドが開くのを待つ
+      if (!(await waitFor(() => threadIs(r)))) {
+        echo(t('threadNotOpen'), 'exm-warn');
+        return false;
+      }
+      const btn = await waitFor(() => {
+        const scope = firstShown('h2.hP')?.closest('[role="main"]');
+        if (!threadIs(r)) return null;
+        const buttons = [...(scope || document).querySelectorAll('.ams')].filter(shown);
+        // 返信のボタンが並んでいるのに目当てのもの (宛先が 1 人のときの「全員に返信」など) がなければ、待たずにあきらめる
+        return buttons.find((e) => isLabel(e, kind)) || (buttons.length ? 'missing' : null);
+      });
+      if (!btn || btn === 'missing') {
+        echo(t('noButton'), 'exm-warn');
+        return false;
+      }
+      press(btn);
+      if (!settings.draftBuffer) popout();
+    }, cite ? 'cite' : kind);
+  }
+
+  // インラインの入力欄を作成ウィンドウに移す (Gmail の「返信をポップアウト」を押す)
+  async function popout() {
+    const sb = await waitFor(() => [...document.querySelectorAll('td.I5 .SB[role="button"]')].find((b) => b.offsetWidth));
+    if (sb) press(sb);
+  }
+
+  function compose() {
+    openDraft(() => {
+      const btn = firstShown('.T-I.T-I-KE') || document.querySelector('.T-I.T-I-KE');
+      if (btn) press(btn);
+      else {
+        echo(t('noButton'), 'exm-warn');
+        return false;
+      }
+    }, 'new');
+  }
+
+  function sync() {
+    const btn = firstShown('.G-atb .T-I.nu');
+    if (btn) {
+      press(btn);
+      progress(t('syncing'), listReady(state.listFolder));
+    } else refresh(true);
+  }
+
+  function undo() {
+    const link = document.getElementById('link_undo');
+    if (link && shown(link)) {
+      press(link);
+      echo(t('undone'));
+    } else echo(t('nothingToUndo'));
+  }
+
+  function expandAll() {
+    const btn = [...document.querySelectorAll('[role="main"] [aria-label], [role="main"] [data-tooltip]')].find(
+      (e) => shown(e) && isLabel(e, 'expandAll'),
+    );
+    if (btn) press(btn);
+    else echo(t('noButton'), 'exm-warn');
+  }
+
+  function page(delta) {
+    const folder = state.listFolder;
+    const p = state.listPage;
+    const next = Math.max(1, p + delta);
+    if (next === p) return echo(t('firstPage'));
+    // 印は、表示しているページの行に付けたもの。ページを移る前に実行するか捨てる
+    leaveFolder(() => {
+      state.rowCur = 0;
+      location.hash = next === 1 ? folder : `${folder}/p${next}`;
+    });
+  }
+
+  // ---------- ミニバッファ (エコー欄での入力) ----------
+
+  // ミニバッファの入力欄の右に、補完の候補や案内を出す
+  function showHint(text) {
+    let el = ui.echo.querySelector('.exm-hint');
+    if (!el) ui.echo.append((el = span('exm-hint', '')));
+    el.textContent = text ? `  [${text}]` : '';
+  }
+
+  function prompt(label, { complete, onDone, onCancel, single }) {
+    const input = h('input', { class: 'exm-input', type: 'text', spellcheck: 'false', autocomplete: 'off' });
+    // 1 文字で答える確認では、日本語入力が始まらないように読み取り専用にする (キーは届く)
+    if (single) input.readOnly = true;
+    state.mini = { onDone, complete };
+    ui.echo.className = 'exm-echo';
+    ui.echo.replaceChildren(span('exm-prompt', label), input);
+    const finish = (value) => {
+      state.mini = null;
+      ui.echo.replaceChildren();
+      ui.root.focus({ preventScroll: true });
+      if (value != null) onDone(value);
+      else onCancel?.();
+    };
+    const quitKey = (e) => e.key === 'Escape' || (e.ctrlKey && e.code === 'KeyG');
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      // y-or-n-p: 1 文字で答える。入力欄には何も入れず、Enter でも決めない。
+      // 日本語入力がオンでも答えられるように、文字ではなくキーの位置 (KeyY / KeyN) で見る
+      if (single) {
+        e.preventDefault();
+        if (quitKey(e)) {
+          finish(null);
+          echo(t('quit'));
+          return;
+        }
+        if (MODIFIERS.includes(e.key) || e.ctrlKey || e.altKey || e.metaKey) return;
+        // ふだんは押した文字で見る (配列が違っても y は y)。日本語入力中 (Process) や全角の文字のときだけ、キーの位置で見る
+        let k = e.key;
+        if (!/^[\x21-\x7e]$/.test(k)) k = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : k.normalize('NFKC');
+        const v = single(k);
+        if (v == null) showHint(t('answerYN'));
+        else finish(v);
+        return;
+      }
+      if (e.isComposing) return;
+      if (e.key === 'Enter') finish(input.value.trim());
+      else if (quitKey(e)) {
+        e.preventDefault();
+        finish(null);
+        echo(t('quit'));
+      } else if (e.key === 'Tab' && complete) {
+        e.preventDefault();
+        const { value, hint } = complete(input.value);
+        input.value = value;
+        showHint(hint || '');
+      }
+    });
+    input.addEventListener('keypress', (e) => e.stopPropagation());
+    // 欄からフォーカスが外れたら取り消す (すぐ後に別の入力が始まっていたら、そちらは取り消さない)
+    input.addEventListener('blur', () => {
+      const mine = state.mini;
+      if (mine) setTimeout(() => state.mini === mine && finish(null), 0);
+    });
+    input.focus();
+  }
+
+  function gotoFolder() {
+    const names = state.folders.map((f) => f.name);
+    prompt(t('promptFolder'), {
+      complete(v) {
+        const c = names.filter((n) => n.toLowerCase().startsWith(v.toLowerCase()));
+        if (!c.length) return { value: v };
+        let p = c[0];
+        for (const n of c) while (!n.toLowerCase().startsWith(p.toLowerCase())) p = p.slice(0, -1);
+        return { value: p.length > v.length ? p : v, hint: c.slice(0, 8).join('  ') };
+      },
+      onDone(v) {
+        if (!v) return;
+        const lc = v.toLowerCase();
+        const f =
+          state.folders.find((x) => x.name.toLowerCase() === lc) ||
+          state.folders.find((x) => x.name.toLowerCase().startsWith(lc)) ||
+          state.folders.find((x) => x.name.toLowerCase().includes(lc));
+        if (f) {
+          state.folderCur = state.folders.indexOf(f);
+          openFolder(f);
+        } else echo(t('noFolder', v), 'exm-warn');
+      },
+    });
+  }
+
+  function search() {
+    prompt(t('promptSearch'), {
+      onDone(v) {
+        if (!v) return;
+        leaveFolder(() => {
+          state.focus = 'summary';
+          state.rowCur = 0;
+          location.hash = `#search/${encodeURIComponent(v)}`;
+          progress(t('searching', v), listReady(parseHash().folder));
+        });
+      },
+    });
+  }
+
+  // ---------- キー操作 ----------
+
+  const ACTIONS = {
+    j: () => moveCursor(1),
+    ArrowDown: () => moveCursor(1),
+    k: () => moveCursor(-1),
+    ArrowUp: () => moveCursor(-1),
+    n: () => (state.focus === 'folder' ? moveCursor(1) : nextMessage(1, false)),
+    p: () => (state.focus === 'folder' ? moveCursor(-1) : nextMessage(-1, false)),
+    N: () => nextMessage(1, true),
+    P: () => nextMessage(-1, true),
+    ' ': () => (state.focus === 'folder' ? openFolder() : space()),
+    Enter: () => (state.focus === 'folder' ? openFolder() : isShown() ? ui.message.buf.scrollBy({ top: lineHeight() }) : displayCurrent()),
+    Backspace: () => scrollMessage(-1),
+    '<': () => (ui.message.buf.scrollTop = 0),
+    '>': () => (ui.message.buf.scrollTop = ui.message.buf.scrollHeight),
+    Tab: () => {
+      state.focus = state.focus === 'folder' ? 'summary' : 'folder';
+      refresh(true);
+    },
+    q: () => {
+      state.focus = 'folder';
+      if (parseHash().thread) location.hash = listHash(); // 分割表示でない Gmail ではスレッドを閉じて一覧に戻る (同じページへ)
+      refresh(true);
+    },
+    g: gotoFolder,
+    '/': search,
+    '[': () => page(-1),
+    ']': () => page(1),
+    w: compose,
+    a: () => replyAction('reply'),
+    A: () => replyAction('reply', true),
+    f: () => replyAction('forward'),
+    d: () => setMark('d'),
+    e: () => setMark('o', '#all'),
+    o: () => askRefile((dest) => setMark('o', dest)),
+    '*': () => setMark('*'),
+    x: execMarks,
+    u: unmark,
+    U: unmarkAll,
+    m: () => {
+      state.mprefix = true;
+      echo('m-');
+    },
+    '!': () => rowAction('toggleUnread'),
+    $: () => rowAction('star'),
+    E: expandAll,
+    M: toggleFormat,
+    '.': showFull,
+    s: sync,
+    '?': renderHelp,
+    O: () => alive() && chrome.runtime.sendMessage({ type: 'exm-options' }).catch(() => {}),
+    Q: () => setOn(false),
+    '`': () => setOn(false),
+  };
+
+  // Gmail 自身のダイアログの中か (作成ウィンドウと、端末風の画面の中は除く)
+  const gmailDialog = (el) =>
+    el instanceof Element &&
+    !ui?.root.contains(el) &&
+    !!el.closest('[role="dialog"]:not(:has(input[name="subjectbox"])), [role="alertdialog"]');
+
+  const editing = (el) => el instanceof Element && !!el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]');
+
+  addEventListener(
+    'keydown',
+    (e) => {
+      // 拡張機能を更新・再読み込みしたあとに残った古いスクリプトは、画面を片づけて何もしない
+      if (!alive()) {
+        const cleanUp = () => {
+          ui?.root.remove();
+          ui?.pill.remove();
+          html.classList.remove('exm-on', 'exm-drafting');
+          state.on = false;
+        };
+        // 書きかけの下書きは、片づける前に Gmail の作成ウィンドウへ書き写す
+        if (state.draft?.dirty) pushDraft().finally(cleanUp);
+        else cleanUp();
+        return;
+      }
+      // m や C-u や C-x の続きは、次のキーが入力欄などへ行ったら取り消す
+      if (state.mini || e.isComposing || editing(e.target)) resetPrefixes();
+      if (state.mini || e.isComposing) return;
+      // Gmail 自身のダイアログ (「送信できません」など) は、Gmail のキー操作のまま使えるようにする
+      if (gmailDialog(e.target)) return;
+      // 書き写しの途中は、裏の Gmail の欄にフォーカスがあっても打てないようにする
+      if (state.on && (state.draft?.busy || state.draft?.sending || state.opening) && !MODIFIERS.includes(e.key)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        // 作成ウィンドウを開くのを待っている間は、C-g でやめられる
+        if (state.opening && e.ctrlKey && e.key.toLowerCase() === 'g') {
+          state.cancel = true;
+          echo(t('quit'));
+        }
+        return;
+      }
+      if (editing(e.target)) return;
+      if (!state.on) {
+        if (e.key === '`' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setOn(true);
+        }
+        return;
+      }
+      if (e.altKey || e.metaKey) return;
+      if (MODIFIERS.includes(e.key)) return;
+      // C-x の続き (C-x } / C-x { / C-x ^)
+      if (state.ctlx) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        state.ctlx = false;
+        clearEcho();
+        if (['{', '}', '^'].includes(e.key) && !e.ctrlKey) {
+          state.resizeRepeat = true;
+          resizePane(e.key, state.focus);
+        } else if (e.ctrlKey && e.key.toLowerCase() === 'g') echo(t('quit'));
+        else echo(t('undefinedKey', `C-x ${e.ctrlKey ? 'C-' : ''}${e.key}`), 'exm-warn');
+        return;
+      }
+      // 大きさを変えた直後は、C-x なしで { } ^ を続けて押せる (Emacs の repeat-mode と同じ)
+      if (state.resizeRepeat) {
+        state.resizeRepeat = false;
+        if (['{', '}', '^'].includes(e.key) && !e.ctrlKey) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          state.resizeRepeat = true;
+          resizePane(e.key, state.focus);
+          return;
+        }
+      }
+      if (e.ctrlKey && e.key.toLowerCase() === 'x') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        state.ctlx = true;
+        state.mprefix = state.universal = false;
+        echo('C-x-');
+        return;
+      }
+      // 印を実行している途中は、ほかの操作をしない (C-g で残りをやめる)
+      if (state.busy) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (e.ctrlKey && e.key.toLowerCase() === 'g') state.cancel = true;
+        return;
+      }
+      // m の続き (m d / m o / m u / m a)
+      if (state.mprefix) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        state.mprefix = false;
+        clearEcho();
+        const sub = {
+          d: () => markTargets('d'),
+          o: () => askRefile((dest) => markTargets('o', dest), { here: false }),
+          u: clearMarks,
+          a: targetAll,
+        }[e.ctrlKey ? '' : e.key];
+        if (sub) sub();
+        else if (e.ctrlKey && e.key.toLowerCase() === 'g') echo(t('quit'));
+        else echo(t('undefinedKey', `m ${e.ctrlKey ? 'C-' : ''}${e.key}`), 'exm-warn');
+        return;
+      }
+      // C-u の続き。C-u a は全員に返信 (Wanderlust と同じ)
+      const universal = state.universal;
+      state.universal = false;
+      if (universal && e.key === 'a' && !e.ctrlKey) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        clearEcho();
+        return replyAction('replyAll');
+      }
+      let key = e.key;
+      if (e.ctrlKey) {
+        // Emacs 風の Ctrl キー。ブラウザが使うもの (Ctrl+N など) は取れないので、取れるものだけ
+        const map = { v: 'PageDown', g: 'Quit', u: 'Universal', '/': 'Undo', _: 'Undo' };
+        key = map[e.key];
+        if (!key) return;
+      }
+      if (e.shiftKey && key === ' ') key = 'Backspace';
+      const CTRL = {
+        PageDown: () => scrollMessage(1),
+        Quit: () => echo(t('quit')),
+        Undo: undo,
+        Universal: () => {
+          state.universal = true;
+          echo('C-u-');
+        },
+      };
+      const fn = CTRL[key] || ACTIONS[key];
+      // 割り当てのない文字キーも Gmail のショートカットに渡さない (誤操作を防ぐ)
+      if (fn || key.length === 1 || ['Enter', 'Tab', 'Backspace', 'Delete', 'Escape'].includes(key)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+      if (fn) {
+        clearEcho();
+        fn();
+      }
+    },
+    true,
+  );
+
+  for (const type of ['keypress', 'keyup']) {
+    addEventListener(
+      type,
+      (e) => {
+        if (!state.on || state.mini || editing(e.target) || gmailDialog(e.target) || e.ctrlKey || e.altKey || e.metaKey) return;
+        e.stopImmediatePropagation();
+      },
+      true,
+    );
+  }
+
+  // ---------- 起動 ----------
+
+  let refreshTimer = 0;
+  // Gmail の画面が変わり続けている間も 120ms ごとには読み直す (変化が止むのを待つと後回しになり続ける)
+  // 自分の画面 (#exm、モード表示の丸) を描き直したときの変化は無視する。拾うと描き直しが止まらなくなる
+  const ours = (n) => !!ui && (ui.root.contains(n) || ui.pill.contains(n));
+  new MutationObserver((records) => {
+    if (!state.on || refreshTimer) return;
+    if (records.every((r) => ours(r.target))) return;
+    refreshTimer = setTimeout(() => {
+      refreshTimer = 0;
+      if (alive()) refresh();
+    }, 120);
+  }).observe(document.body, { childList: true, subtree: true, characterData: true });
+
+  addEventListener('hashchange', () => state.on && setTimeout(() => refresh(true), 50));
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applySettings);
+
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg?.type === 'exm-toggle') {
+      setOn(!state.on);
+      sendResponse({ ok: true }); // 届いたことを返す (返さないと、設定画面まで開くことがある)
+    }
+    return false;
+  });
+
+  chrome.storage.sync.get(EXM_DEFAULTS, (s) => {
+    settings = { ...EXM_DEFAULTS, ...s };
+    if (settings.enabled) {
+      setOn(true);
+      echo(t('welcome'));
+    }
+  });
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'sync' || !alive()) return;
+    for (const [k, { newValue }] of Object.entries(changes)) settings[k] = newValue ?? EXM_DEFAULTS[k];
+    applySettings();
+    if ('enabled' in changes && !changes.enabled.newValue && state.on) setOn(false);
+    // メッセージの表示の設定を変えたら、表示中のメールを描き直す
+    if (('messageFormat' in changes || 'htmlDark' in changes) && state.on) {
+      if ('messageFormat' in changes) state.format = null;
+      state.threadKey = '';
+      refresh(true);
+    }
+  });
+})();

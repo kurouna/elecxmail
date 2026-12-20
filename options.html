@@ -1,0 +1,165 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="dark light" />
+    <title>elecxmail for Gmail</title>
+    <style>
+      :root {
+        --bg: #1d1f21;
+        --surface: #25282b;
+        --line: #34383c;
+        --text: #c5c8c6;
+        --muted: #8a8d8b;
+        --accent: #f0c674;
+        --font: 'BIZ UDGothic', 'HackGen Console', 'Osaka-Mono', 'MS Gothic', 'Cascadia Mono', Consolas, monospace;
+      }
+      @media (prefers-color-scheme: light) {
+        :root {
+          --bg: #fbfaf5;
+          --surface: #ffffff;
+          --line: #e2dfd4;
+          --text: #2b2b2b;
+          --muted: #77776f;
+          --accent: #a1490f;
+        }
+      }
+      body {
+        margin: 0;
+        padding: 40px 16px;
+        background: var(--bg);
+        color: var(--text);
+        font: 14px/1.6 var(--font);
+      }
+      main {
+        max-width: 640px;
+        margin: 0 auto;
+      }
+      h1 {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 20px;
+        margin: 0 0 20px;
+      }
+      h1 img {
+        width: 32px;
+        height: 32px;
+      }
+      section {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 4px 18px;
+        margin-bottom: 16px;
+      }
+      h2 {
+        font-size: 13px;
+        color: var(--accent);
+        margin: 12px 0 2px;
+      }
+      h2::before {
+        content: ';; ';
+        color: var(--muted);
+      }
+      label.row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 10px 0;
+        border-top: 1px solid var(--line);
+      }
+      h2 + label.row {
+        border-top: none;
+      }
+      small {
+        display: block;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      input[type='checkbox'] {
+        width: 18px;
+        height: 18px;
+        accent-color: var(--accent);
+        flex: none;
+      }
+      input[type='number'],
+      select {
+        font: inherit;
+        color: inherit;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 2px 6px;
+      }
+      input[type='number'] {
+        width: 5em;
+      }
+      p {
+        margin: 10px 0;
+      }
+      .note {
+        color: var(--muted);
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1><img src="icons/128.png" alt="" /><span id="appName"></span></h1>
+
+      <section>
+        <h2 data-i18n="optGeneral"></h2>
+        <label class="row">
+          <span><span data-i18n="optEnabled"></span><small data-i18n="optEnabledHint"></small></span>
+          <input type="checkbox" id="enabled" />
+        </label>
+        <label class="row">
+          <span data-i18n="optTheme"></span>
+          <select id="theme">
+            <option value="dark" data-i18n="optThemeDark"></option>
+            <option value="light" data-i18n="optThemeLight"></option>
+            <option value="auto" data-i18n="optThemeAuto"></option>
+          </select>
+        </label>
+        <label class="row">
+          <span data-i18n="optFontSize"></span>
+          <input type="number" id="fontSize" min="10" max="24" />
+        </label>
+        <label class="row">
+          <span data-i18n="optFolderWidth"></span>
+          <input type="number" id="folderWidth" min="16" max="60" />
+        </label>
+        <label class="row">
+          <span data-i18n="optSummaryHeight"></span>
+          <input type="number" id="summaryHeight" min="15" max="85" />
+        </label>
+        <label class="row">
+          <span><span data-i18n="optDraft"></span><small data-i18n="optDraftHint"></small></span>
+          <input type="checkbox" id="draftBuffer" />
+        </label>
+        <label class="row">
+          <span><span data-i18n="optFormat"></span><small data-i18n="optFormatHint"></small></span>
+          <select id="messageFormat">
+            <option value="html" data-i18n="optFormatHtml"></option>
+            <option value="text" data-i18n="optFormatText"></option>
+          </select>
+        </label>
+        <label class="row">
+          <span><span data-i18n="optHtmlDark"></span><small data-i18n="optHtmlDarkHint"></small></span>
+          <input type="checkbox" id="htmlDark" />
+        </label>
+      </section>
+
+      <section>
+        <h2 data-i18n="optKeys"></h2>
+        <p data-i18n="optKeysNote"></p>
+      </section>
+
+      <p class="note" data-i18n="optNote"></p>
+    </main>
+    <script src="defaults.js"></script>
+    <script src="options.js"></script>
+  </body>
+</html>

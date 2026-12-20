@@ -1,0 +1,447 @@
+/* elecxmail: Gmail の上に重ねる端末風の画面。
+ * 色は Emacs の暗いテーマ風 (data-theme="dark") と、明るいテーマ (data-theme="light")。
+ * 等幅の和文フォントを先に並べ、全角 1 文字 = 半角 2 文字の幅でそろうようにする。 */
+
+#exm,
+.exm-pill {
+  --exm-bg: #1d1f21;
+  --exm-fg: #c5c8c6;
+  --exm-dim: #7c7f7d;
+  --exm-cur: #373b41;
+  --exm-mode-bg: #2a2d31;
+  --exm-mode-fg: #969896;
+  --exm-mode-active-bg: #4b5560;
+  --exm-mode-active-fg: #ffffff;
+  --exm-border: #2f3236;
+  --exm-unread: #f0c674;
+  --exm-mark: #de935f;
+  --exm-date: #81a2be;
+  --exm-from: #b5bd68;
+  --exm-num: #707880;
+  --exm-folder: #8abeb7;
+  --exm-group: #b294bb;
+  --exm-hk: #81a2be;
+  --exm-quote: #8abeb7;
+  --exm-link: #81a2be;
+  --exm-warn: #cc6666;
+  --exm-shown: #2c3a2c;
+  --exm-font: 'BIZ UDGothic', 'HackGen Console NF', 'HackGen Console', 'Osaka-Mono', 'MS Gothic', 'Noto Sans Mono CJK JP',
+    'Cascadia Mono', Consolas, monospace;
+}
+
+#exm[data-theme='light'],
+.exm-pill[data-theme='light'] {
+  --exm-bg: #fbfaf5;
+  --exm-fg: #2b2b2b;
+  --exm-dim: #8a8a85;
+  --exm-cur: #e4e1d6;
+  --exm-mode-bg: #e9e6dc;
+  --exm-mode-fg: #6b6b66;
+  --exm-mode-active-bg: #3a4a5a;
+  --exm-mode-active-fg: #ffffff;
+  --exm-border: #dedbd0;
+  --exm-unread: #a1490f;
+  --exm-mark: #b5521b;
+  --exm-date: #2f5f8f;
+  --exm-from: #4d7a12;
+  --exm-num: #9a9a94;
+  --exm-folder: #22777a;
+  --exm-group: #7a4a8a;
+  --exm-hk: #2f5f8f;
+  --exm-quote: #22777a;
+  --exm-link: #1f5fbf;
+  --exm-warn: #b3261e;
+  --exm-shown: #e3efd9;
+}
+
+#exm {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 2147482000;
+  flex-direction: column;
+  background: var(--exm-bg);
+  color: var(--exm-fg);
+  font-family: var(--exm-font);
+  font-size: var(--exm-size, 14px);
+  line-height: 1.45;
+  outline: none;
+  font-variant-ligatures: none;
+}
+
+html.exm-on #exm {
+  display: flex;
+}
+
+/* Gmail 本体の画面はスクロールさせない (裏で動いていても見えない) */
+html.exm-on body {
+  overflow: hidden !important;
+}
+
+/* 作成ウィンドウや Gmail のダイアログ・メニューは、端末風の画面より手前に出す */
+html.exm-on :is([role='alertdialog'], .J-M, .Kj-JD, .ZF-Av, .vh),
+html.exm-on:not(.exm-drafting) :is(.dw, .aSs, [role='dialog']) {
+  z-index: 2147483000 !important;
+}
+
+/* 下書きバッファで書いている間は、Gmail の作成ウィンドウを端末風の画面の裏に置く。
+   エラーなどのダイアログ (作成ウィンドウではないもの) は手前に出す */
+html.exm-on.exm-drafting [role='dialog']:not(:has(input[name='subjectbox'])) {
+  z-index: 2147483000 !important;
+}
+
+.exm-draft {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 2px 1ch;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--exm-fg);
+  caret-color: var(--exm-mark);
+  font: inherit;
+  line-height: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.exm-message-buf:has(.exm-draft) {
+  overflow: hidden;
+  padding: 0;
+}
+
+.exm-frame {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: var(--exm-folder, 28ch) 1fr;
+}
+
+.exm-right {
+  display: grid;
+  grid-template-rows: var(--exm-summary, 38%) minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+
+.exm-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--exm-border);
+}
+
+.exm-buf {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 2px 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--exm-cur) transparent;
+}
+
+.exm-line,
+.exm-text,
+.exm-quote,
+.exm-hdr,
+.exm-dim,
+.exm-sep,
+.exm-blank {
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 1ch;
+}
+
+.exm-message-buf :is(.exm-text, .exm-quote, .exm-hdr) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.exm-line {
+  cursor: default;
+}
+
+.exm-line.exm-cur {
+  background: var(--exm-cur);
+}
+
+.exm-line.exm-shown {
+  background: var(--exm-shown);
+}
+
+.exm-line.exm-cur.exm-shown {
+  background: var(--exm-cur);
+}
+
+.exm-unread {
+  color: var(--exm-unread);
+  font-weight: bold;
+}
+
+.exm-unread .exm-subj,
+.exm-unread .exm-fname {
+  color: var(--exm-unread);
+}
+
+.exm-num {
+  color: var(--exm-num);
+}
+
+.exm-mark {
+  color: var(--exm-mark);
+  font-weight: bold;
+}
+
+.exm-date {
+  color: var(--exm-date);
+}
+
+.exm-from {
+  color: var(--exm-from);
+}
+
+.exm-attach {
+  color: var(--exm-mark);
+}
+
+.exm-fname {
+  color: var(--exm-folder);
+}
+
+.exm-count {
+  color: var(--exm-unread);
+}
+
+.exm-group {
+  color: var(--exm-group);
+  font-weight: bold;
+}
+
+.exm-dim {
+  color: var(--exm-dim);
+}
+
+.exm-hk {
+  color: var(--exm-hk);
+  font-weight: bold;
+}
+
+.exm-quote {
+  color: var(--exm-quote);
+}
+
+.exm-sep {
+  color: var(--exm-dim);
+}
+
+.exm-key {
+  color: var(--exm-unread);
+}
+
+#exm a:not(.exm-html *) {
+  color: var(--exm-link);
+  text-decoration: underline;
+}
+
+.exm-mode {
+  flex: none;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 1ch;
+  background: var(--exm-mode-bg);
+  color: var(--exm-mode-fg);
+}
+
+.exm-mode.exm-active {
+  background: var(--exm-mode-active-bg);
+  color: var(--exm-mode-active-fg);
+}
+
+.exm-modename {
+  opacity: 0.85;
+}
+
+.exm-echo {
+  flex: none;
+  display: flex;
+  min-height: 1.45em;
+  white-space: pre;
+  overflow: hidden;
+  padding: 0 1ch;
+}
+
+.exm-echo.exm-warn {
+  color: var(--exm-warn);
+}
+
+.exm-prompt {
+  color: var(--exm-hk);
+  font-weight: bold;
+}
+
+.exm-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  caret-color: var(--exm-unread);
+}
+
+/* 端末風の画面を閉じているときに右下へ出す、戻るためのボタン */
+.exm-pill {
+  display: none;
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2147482000;
+  padding: 4px 10px;
+  border: 1px solid var(--exm-border);
+  border-radius: 4px;
+  background: var(--exm-bg);
+  color: var(--exm-fg);
+  font: 13px var(--exm-font);
+  cursor: pointer;
+  opacity: 0.85;
+}
+
+.exm-pill:hover {
+  opacity: 1;
+}
+
+html:not(.exm-on) .exm-pill:not([hidden]) {
+  display: block;
+}
+
+.exm-hint {
+  color: var(--exm-dim);
+  white-space: pre;
+}
+
+/* 欄の境目。ドラッグで幅・高さを変える */
+.exm-split {
+  position: absolute;
+  z-index: 2;
+}
+
+.exm-split-v {
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+}
+
+.exm-split-h {
+  left: 0;
+  right: 0;
+  bottom: -3px;
+  height: 6px;
+  cursor: row-resize;
+}
+
+.exm-split:hover,
+html.exm-dragging .exm-split.exm-active-split {
+  background: var(--exm-cur);
+}
+
+html.exm-dragging #exm {
+  user-select: none;
+}
+
+html.exm-dragging.exm-drag-v #exm {
+  cursor: col-resize;
+}
+
+html.exm-dragging.exm-drag-h #exm {
+  cursor: row-resize;
+}
+
+/* ヘルプのキーの欄。矢印などフォントによって幅の変わる文字があるので、空白で詰めずに幅を決める */
+.exm-help-key {
+  display: inline-block;
+  min-width: 38ch;
+  padding-right: 2ch;
+}
+
+/* HTML メール (M で切り替え)。
+ * HTML メールの多くは白い背景に黒い文字を前提に作られていて、暗いテーマの上にそのまま置くと読めなくなる。
+ * そこでテーマに関係なく、明るい「紙」の上に出す。暗いテーマでは紙を少し暗くして、まぶしさを抑える。
+ * 設定で「暗いテーマでは HTML メールも暗くする」を選ぶと、色を反転して暗い紙にする (写真や画像は元の色に戻す) */
+.exm-html {
+  /* メールの中身 (position: fixed など) が、端末風の画面の外や上に出ないようにする */
+  position: relative;
+  contain: layout paint;
+  margin: 2px 1ch 10px;
+  padding: 12px 16px;
+  background: #fff;
+  color: #222;
+  color-scheme: light;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.18);
+  font: var(--exm-size, 14px) / 1.5 Arial, 'Hiragino Sans', 'Yu Gothic UI', Meiryo, sans-serif;
+  white-space: normal;
+  overflow-x: auto;
+  overflow-wrap: break-word;
+  cursor: auto;
+  user-select: text;
+}
+
+.exm-html a {
+  color: #1a5fd0;
+}
+
+.exm-html img {
+  max-width: 100%;
+}
+
+/* 高さを指定していない画像だけ、縮めたときに縦横比を保つ (高さを指定した余白用の画像は潰さない) */
+.exm-html img:not([height]) {
+  height: auto;
+}
+
+#exm[data-theme='dark'] .exm-html {
+  filter: brightness(0.92);
+}
+
+#exm[data-theme='dark'] .exm-html[data-invert] {
+  /* 反転すると、この色が端末の背景色 (#1d1f21) に近い色になる */
+  background: #e2e0de;
+  filter: invert(1) hue-rotate(180deg);
+}
+
+#exm[data-theme='dark']
+  .exm-html[data-invert]
+  :is(img, video, picture, svg, [background], [style*='url(']):not(:is([background], [style*='url(']) *) {
+  filter: invert(1) hue-rotate(180deg);
+}
+
+/* 一時的な印 (d o *)。Wanderlust と同じく、印を付けた行は色で分かるようにする */
+.exm-tmark {
+  color: var(--exm-warn);
+  font-weight: bold;
+}
+
+.exm-line.exm-m-d,
+.exm-line.exm-m-d :is(.exm-subj, .exm-from, .exm-date) {
+  color: var(--exm-dim);
+}
+
+.exm-line.exm-m-o :is(.exm-subj, .exm-from) {
+  color: var(--exm-link);
+}
+
+.exm-line.exm-m-t :is(.exm-subj, .exm-from) {
+  color: var(--exm-mark);
+}

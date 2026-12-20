@@ -1,0 +1,11 @@
+// 設定の既定値。content と options で共有する。
+const EXM_DEFAULTS = {
+  enabled: true, // Gmail を開いたら端末風の画面で表示する
+  theme: 'dark', // dark / light / auto (OS の設定に合わせる)
+  fontSize: 14, // 文字の大きさ (px)
+  folderWidth: 28, // フォルダ欄の幅 (半角の文字数)
+  summaryHeight: 38, // サマリ欄の高さ (右側に占める割合 %)
+  draftBuffer: true, // メールを端末風の下書きバッファで書く
+  messageFormat: 'html', // メッセージの表示の既定: html / text (M で切り替え)
+  htmlDark: false, // 暗いテーマでは HTML メールも色を反転して暗くする
+};

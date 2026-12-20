@@ -1,0 +1,451 @@
+{
+  "appName": {
+    "message": "elecxmail for Gmail"
+  },
+  "appDescription": {
+    "message": "Read and write Gmail in a keyboard-driven, terminal-style screen with folder, summary and message panes."
+  },
+  "actionTitle": {
+    "message": "elecxmail: toggle the terminal view"
+  },
+  "pillTitle": {
+    "message": "Back to the terminal view (`)"
+  },
+  "weekdays": {
+    "message": "Sun,Mon,Tue,Wed,Thu,Fri,Sat"
+  },
+  "labels": {
+    "message": "Labels"
+  },
+  "folders": {
+    "message": "folders"
+  },
+  "noMessages": {
+    "message": "(no messages)"
+  },
+  "waiting": {
+    "message": "Waiting for Gmail..."
+  },
+  "noSubject": {
+    "message": "(no subject)"
+  },
+  "collapsed": {
+    "message": "[folded: E expands all]"
+  },
+  "noThread": {
+    "message": "Press Space or Enter to show the message.  ? shows the keys."
+  },
+  "helpTitle": {
+    "message": "Keys"
+  },
+  "helpNote": {
+    "message": "Keys are ignored while you type in a text box. Gmail's own shortcuts are blocked while this screen is shown."
+  },
+  "help_move": {
+    "message": "Move the cursor (n/p in the summary also shows the message)"
+  },
+  "help_unread": {
+    "message": "Next / previous unread message"
+  },
+  "help_show": {
+    "message": "Open the folder / show the message"
+  },
+  "help_scroll": {
+    "message": "Scroll the message (Space goes to the next at the end) / top / bottom"
+  },
+  "help_folder": {
+    "message": "Back to folders / switch panes / go to a folder"
+  },
+  "help_page": {
+    "message": "Previous / next page"
+  },
+  "help_search": {
+    "message": "Search mail (Gmail search syntax)"
+  },
+  "help_write": {
+    "message": "Write a new message"
+  },
+  "help_reply": {
+    "message": "Reply / reply with citation / reply to all / forward"
+  },
+  "help_toggleUnread": {
+    "message": "Toggle read / unread"
+  },
+  "help_star": {
+    "message": "Toggle star"
+  },
+  "help_undo": {
+    "message": "Undo the last action"
+  },
+  "help_expand": {
+    "message": "Expand all messages in the thread"
+  },
+  "help_sync": {
+    "message": "Refresh"
+  },
+  "help_hide": {
+    "message": "Hide this screen (` shows it again)"
+  },
+  "help_options": {
+    "message": "Open the options"
+  },
+  "undoHint": {
+    "message": "(u: undo)"
+  },
+  "opening": {
+    "message": "Opening $NAME$...",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "noMoreUnread": {
+    "message": "No more unread messages"
+  },
+  "noMore": {
+    "message": "No more messages"
+  },
+  "noTarget": {
+    "message": "No message here"
+  },
+  "noButton": {
+    "message": "Gmail's button was not found"
+  },
+  "syncing": {
+    "message": "Refreshing..."
+  },
+  "undone": {
+    "message": "Undone"
+  },
+  "nothingToUndo": {
+    "message": "Nothing to undo"
+  },
+  "firstPage": {
+    "message": "Already on the first page"
+  },
+  "quit": {
+    "message": "Quit"
+  },
+  "promptFolder": {
+    "message": "Folder: "
+  },
+  "noFolder": {
+    "message": "No folder matches $NAME$",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "promptSearch": {
+    "message": "Search: "
+  },
+  "searching": {
+    "message": "Searching $QUERY$...",
+    "placeholders": {
+      "query": {
+        "content": "$1"
+      }
+    }
+  },
+  "welcome": {
+    "message": "elecxmail ready.  ? shows the keys,  ` hides this screen."
+  },
+  "htmlLang": {
+    "message": "en"
+  },
+  "settingsTitle": {
+    "message": "$APP$ options",
+    "placeholders": {
+      "app": {
+        "content": "$1"
+      }
+    }
+  },
+  "optGeneral": {
+    "message": "General"
+  },
+  "optEnabled": {
+    "message": "Show the terminal view when Gmail opens"
+  },
+  "optEnabledHint": {
+    "message": "When off, press ` in Gmail or click the toolbar button to show it."
+  },
+  "optTheme": {
+    "message": "Theme"
+  },
+  "optThemeDark": {
+    "message": "Dark"
+  },
+  "optThemeLight": {
+    "message": "Light"
+  },
+  "optThemeAuto": {
+    "message": "Follow the system"
+  },
+  "optFontSize": {
+    "message": "Font size (px)"
+  },
+  "optFolderWidth": {
+    "message": "Folder pane width (characters)"
+  },
+  "optKeys": {
+    "message": "Keys"
+  },
+  "optKeysNote": {
+    "message": "Press ? on the terminal view to see all keys."
+  },
+  "optNote": {
+    "message": "elecxmail reads the Gmail page you have open and presses Gmail's own buttons. It does not use OAuth or send your mail anywhere."
+  },
+  "done": {
+    "message": "done"
+  },
+  "optDraft": {
+    "message": "Write mail in the terminal-style draft buffer"
+  },
+  "optDraftHint": {
+    "message": "When off, Gmail's compose window comes to the front and you write there."
+  },
+  "draftOpening": {
+    "message": "Preparing the draft..."
+  },
+  "draftHelp": {
+    "message": "C-c C-c to send, C-c C-k to discard, C-c C-z to save and close, C-x C-s to save."
+  },
+  "askSend": {
+    "message": "Send this message?"
+  },
+  "askKill": {
+    "message": "Discard this draft?"
+  },
+  "sending": {
+    "message": "Sending..."
+  },
+  "draftKilled": {
+    "message": "Draft discarded."
+  },
+  "draftSaved": {
+    "message": "Draft saved."
+  },
+  "help_draft": {
+    "message": "Draft: send / discard / save and close / save"
+  },
+  "undefinedKey": {
+    "message": "$KEY$ is undefined.",
+    "placeholders": {
+      "key": {
+        "content": "$1"
+      }
+    }
+  },
+  "answerYN": {
+    "message": "Please answer y or n."
+  },
+  "answerYesNo": {
+    "message": "Please answer yes or no."
+  },
+  "readOnly": {
+    "message": "Text is read-only"
+  },
+  "completionsTitle": {
+    "message": "Possible completions (TAB to cycle, Enter to choose, C-g to cancel):"
+  },
+  "completionsHelp": {
+    "message": "Several completions. TAB cycles through them, Enter chooses."
+  },
+  "completing": {
+    "message": "Looking up addresses..."
+  },
+  "noMatch": {
+    "message": "[No match]"
+  },
+  "soleCompletion": {
+    "message": "[Sole completion]"
+  },
+  "composeGone": {
+    "message": "Gmail's compose window has been closed. Copy your text, then close this draft with C-c C-k."
+  },
+  "optSummaryHeight": {
+    "message": "Summary pane height (% of the right side)"
+  },
+  "help_resize": {
+    "message": "Widen / narrow / heighten the current pane (repeat with { } ^)"
+  },
+  "cannotResize": {
+    "message": "The folder pane cannot change height."
+  },
+  "splitTitle": {
+    "message": "Drag to resize (double-click to reset)"
+  },
+  "layoutSize": {
+    "message": "Folder pane $W$ columns, summary pane $H$%",
+    "placeholders": {
+      "w": {
+        "content": "$1"
+      },
+      "h": {
+        "content": "$2"
+      }
+    }
+  },
+  "draftBusy": {
+    "message": "Copying to the compose window. Please wait"
+  },
+  "pushMismatch": {
+    "message": "Could not copy the draft to the Gmail compose window. Press ` to go back to Gmail and check the recipients and body"
+  },
+  "sendFailed": {
+    "message": "Could not send. Press ` to go back to Gmail and check"
+  },
+  "draftResumed": {
+    "message": "Back to your unfinished draft (C-c C-k to discard)"
+  },
+  "threadNotOpen": {
+    "message": "Could not open the thread. Please try again"
+  },
+  "formatHtml": {
+    "message": "Showing HTML (plain mails stay as text)"
+  },
+  "formatText": {
+    "message": "Showing plain text"
+  },
+  "help_format": {
+    "message": "Switch between HTML and plain text"
+  },
+  "optFormat": {
+    "message": "Message view"
+  },
+  "optFormatHint": {
+    "message": "Press M to switch at any time"
+  },
+  "optFormatHtml": {
+    "message": "HTML"
+  },
+  "optFormatText": {
+    "message": "Plain text"
+  },
+  "optHtmlDark": {
+    "message": "Darken HTML mail in the dark theme"
+  },
+  "optHtmlDarkHint": {
+    "message": "Shows HTML mail with inverted colors. Photos and images keep their colors. When off, HTML mail is shown on a light background"
+  },
+  "draftOrphan": {
+    "message": "The Gmail compose window was closed, so this draft cannot be sent. Copy the text, then press C-c C-k to discard it"
+  },
+  "needAddress": {
+    "message": "The recipient \"$NAME$\" has no address. Complete it with TAB or write the address",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "noRecipient": {
+    "message": "No recipients"
+  },
+  "alreadyMarked": {
+    "message": "Already marked as `$MARK$'",
+    "placeholders": {
+      "mark": {
+        "content": "$1"
+      }
+    }
+  },
+  "refileTo": {
+    "message": "Refile to $FOLDER$ (x executes)",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "promptRefile": {
+    "message": "Refile to (%all or %trash, empty for %all): "
+  },
+  "cannotRefile": {
+    "message": "Cannot refile to $FOLDER$. Gmail can only refile to %all (archive) and %trash",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "promptUnmark": {
+    "message": "Unmark (type marks such as d o *): "
+  },
+  "unmarking": {
+    "message": "Unmarking..."
+  },
+  "noTargets": {
+    "message": "No lines with the * mark"
+  },
+  "noMarks": {
+    "message": "No marks"
+  },
+  "disposing": {
+    "message": "Disposing messages..."
+  },
+  "refiling": {
+    "message": "Refiling messages..."
+  },
+  "execFailed": {
+    "message": "$N$ execution(s) were failed",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      }
+    }
+  },
+  "askExecMarks": {
+    "message": "Execute marks in $FOLDER$? (answer \"n\" to discard them)",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "help_mark": {
+    "message": "Mark: trash / refile / archive (refile to %all) / target"
+  },
+  "help_exec": {
+    "message": "Execute the marks"
+  },
+  "help_unmark": {
+    "message": "Unmark this line / unmark by mark / unmark all"
+  },
+  "help_target": {
+    "message": "Turn * lines into d / o / mark all lines with *"
+  },
+  "cannotMarkHere": {
+    "message": "Cannot put d or o marks in $FOLDER$ (it may delete forever)",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "archiveInboxOnly": {
+    "message": "Archiving (refile to %all) works only in %inbox"
+  },
+  "marksBusy": {
+    "message": "Executing marks. Please wait"
+  },
+  "notClipped": {
+    "message": "No clipped message here"
+  },
+  "loadingFull": {
+    "message": "Loading the entire message..."
+  },
+  "loadFullFailed": {
+    "message": "Could not load the entire message"
+  },
+  "clippedHint": {
+    "message": "  [Gmail clipped this message. Press . to view it all]"
+  },
+  "help_full": {
+    "message": "View the entire clipped message"
+  }
+}
