@@ -86,6 +86,14 @@ html.exm-on:not(.exm-drafting) :is(.dw, .aSs, [role='dialog']) {
   z-index: 2147483000 !important;
 }
 
+/* elecxmail が Gmail のメニューやダイアログを操作している間 (o / O / F / z / x) は、それらを見えなくする。
+   見えないだけで、Gmail の中では開いて動く (Escape やボタンを送る操作はそのまま効く)。作成ウィンドウは除く */
+html.exm-on.exm-driving :is([role='menu'], [role='alertdialog'], [role='dialog']:not(:has(input[name='subjectbox']))):not(#exm *) {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: none !important;
+}
+
 /* 下書きバッファで書いている間は、Gmail の作成ウィンドウを端末風の画面の裏に置く。
    エラーなどのダイアログ (作成ウィンドウではないもの) は手前に出す */
 html.exm-on.exm-drafting [role='dialog']:not(:has(input[name='subjectbox'])) {

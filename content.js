@@ -606,6 +606,12 @@
     ui.echo.className = `exm-echo ${kind}`;
   }
 
+  // Gmail を操作している間 (印の実行、F、z)。html の exm-driving で、操作するメニューとダイアログを見えなくする (elecxmail.css)
+  function setBusy(on) {
+    state.busy = on;
+    html.classList.toggle('exm-driving', on);
+  }
+
   function clearEcho() {
     state.pending = null;
     echo('');
@@ -1229,7 +1235,18 @@
   const knownLabel = (name) =>
     state.knownLabels.has(name.toLowerCase()) || state.folders.some((f) => f.group === 'labels' && f.name.toLowerCase() === `%${name}`.toLowerCase());
   // 新しく作ってよい名前か (カンマを含む名前は F で扱えないので作らない。Gmail のフォルダの名前とカテゴリも作らない)
-  const creatable = (name) => !!name && !name.includes(',') && !systemName(name) && !categoryName(name);
+  const creatable = (name) =>
+    !!name &&
+    !name.includes(',') &&
+    !systemName(name) &&
+    !categoryName(name) &&
+    !['all', 'trash'].includes(name.toLowerCase()) &&
+    !state.folders.some((f) => f.group === 'gmail' && f.name.toLowerCase() === `%${name}`.toLowerCase());
+  // メニューになかったラベルは、知っているものから外す (Gmail で消されたラベルを、次の o / O では作るか聞く)
+  const missing = (name, key) => {
+    state.knownLabels.delete(name.toLowerCase());
+    return t(key, `%${name}`);
+  };
   const learnLabels = (names) => {
     for (const n of names) if (n) state.knownLabels.add(n.toLowerCase());
   };
@@ -1244,7 +1261,7 @@
   // 答えを行き先にする。% は付けなくてもよい (%%foo は % で始まるラベル %foo)。行き先にできなければ ''
   // 大文字・小文字は区別しない (%ALL は %all、フォルダ欄の Work を work と打ってもよい)。Gmail のラベルの名前は大文字・小文字だけでは分けられない
   function parseDest(v) {
-    const name = (v.startsWith('%') ? v : `%${v}`).slice(1);
+    const name = (v.startsWith('%') ? v : `%${v}`).slice(1).trim();
     const lc = name.toLowerCase();
     if (lc === 'all' || lc === 'trash') return `#${lc}`;
     if (!name || systemName(name) || lc.startsWith('category/')) return '';
@@ -1477,6 +1494,8 @@
   // Gmail のメニューの項目から、名前 name の項目を選ぶ。title (なければ文字) がちょうど同じものか、
   // なければ大文字・小文字だけが違うものがひとつだけのとき、それ (フォルダ欄に出ていないラベルを違う大きさで打ったとき)
   const itemName = (i) => i.getAttribute('title') || i.textContent.trim();
+  // Gmail が名前を囲む引用符 (日本語と英語の画面)
+  const quotedNames = (name) => [`「${name}」`, `"${name}"`, `“${name}”`];
   const pickItem = (items, name) => pickBy(items, name, itemName);
   // list から、名前 (nameOf) が name のものを選ぶ。ちょうど同じものか、なければ大文字・小文字だけが違うものがひとつだけのとき、それ
   function pickBy(list, name, nameOf = (x) => x) {
@@ -1505,15 +1524,25 @@
   }
 
   // fn を、C-g を後に回して最後まで行う (Gmail で決めた後の確かめ)。押された C-g は、済んでから効かせる
+  // 入れ子にできる (いちばん外が終わったときに C-g を効かせる)。
+  // 入る前に C-g が効いていても、取っておく (作った後の確かめなど、Gmail で決めた後に続けて呼ぶとき、確かめ終えるまで待つ)
+  let holdDepth = 0;
   async function holdingCancel(fn) {
+    if (state.cancel) {
+      state.cancel = false;
+      state.heldCancel = true;
+    }
     state.holdCancel = true;
+    holdDepth++;
     try {
       return await fn();
     } finally {
-      state.holdCancel = false;
-      if (state.heldCancel) {
-        state.heldCancel = false;
-        state.cancel = true;
+      if (--holdDepth === 0) {
+        state.holdCancel = false;
+        if (state.heldCancel) {
+          state.heldCancel = false;
+          state.cancel = true;
+        }
       }
     }
   }
@@ -1541,6 +1570,8 @@
 
   // 「1 行ずつやり直す」の印 (ラベルの付いた行と付いていない行が混ざっていた)
   const MIXED = Symbol('mixed');
+  // labelItem で「新規作成」から作って付けた (setLabel で、付いたことを確かめる)
+  const CREATED = Symbol('created');
 
   // 行 ids にチェックを入れて act() で操作し、行が一覧から消えるのを待つ。act() はできたら true、C-g なら null、だめなら理由の文言を返す。
   //  1. Gmail でチェックの入っている行は、利用者が入れたものも外す (ツールバーはチェックの入った行すべてに効くため。戻さない)
@@ -1611,7 +1642,7 @@
     learnLabels(items().map(itemName));
     if (!exact()) {
       // なければ作る印なら、新規作成の項目を ↓ で選んで Enter (大文字・小文字だけが違うラベルがあれば作らない)
-      if (!create || !creatable(name) || items().some((i) => itemName(i).toLowerCase() === name.toLowerCase())) return t('labelMissing', `%${name}`);
+      if (!create || !creatable(name) || items().some((i) => itemName(i).toLowerCase() === name.toLowerCase())) return missing(name, 'labelMissing');
       if (!createItem(menu, name)) return t('noCreateItem', `%${name}`);
       const all = () => [...menu.querySelectorAll('[role="menuitem"]')].filter(shown);
       for (let i = all().length + 1; i > 0 && !createItem(menu, name)?.classList.contains('J-JK-JT'); i--) {
@@ -1679,18 +1710,17 @@
     if (state.cancel) return null;
     learnLabels(items().map(itemName));
     const hit = pickItem(items(), name);
-    if (hit || !create || !creatable(name) || items().some((i) => itemName(i).toLowerCase() === name.toLowerCase())) return hit || t('copyMissing', `%${name}`);
+    if (hit || !create || !creatable(name) || items().some((i) => itemName(i).toLowerCase() === name.toLowerCase())) return hit || missing(name, 'copyMissing');
     const item = createItem(menu, name);
     if (!item) return t('noCreateItem', `%${name}`);
     const r = await createLabel(name, () => press(item));
     return r === true ? CREATED : r;
   }
-  const CREATED = Symbol('created');
 
   // メニューの「"name" (新規作成)」の項目 (「移動」でも「ラベルを付ける」でも [role=menuitem].J-JK。「ラベルの管理」も J-JK なので、
   // 引用符で囲んだ名前で見分ける。閉じる引用符まで比べて、名前を含む別の名前の項目と取り違えない)
   const createItem = (menu, name) =>
-    [...menu.querySelectorAll('[role="menuitem"].J-JK')].find((i) => shown(i) && [`"${name}"`, `“${name}”`, `「${name}」`].some((q) => i.textContent.trim().startsWith(q)));
+    [...menu.querySelectorAll('[role="menuitem"].J-JK')].find((i) => shown(i) && quotedNames(name).some((q) => i.textContent.trim().startsWith(q)));
 
   // Gmail のダイアログ (端末風の画面は除く)
   const shownDialogs = () => [...document.querySelectorAll('[role="alertdialog"], [role="dialog"]')].filter((d) => shown(d) && !ui.root.contains(d));
@@ -1718,7 +1748,7 @@
       open();
       const dlg = await waitFor(() => shownDialogs().find((d) => !before.has(d) && d.querySelector('input[type="text"]')), 3000);
       if (!dlg) return t('noCreateDialog');
-      let made = false;
+      let leave = false; // できた、または時間切れ (できたか分からないので、キャンセルは押さない)
       try {
         if (state.heldCancel) return null;
         const input = dlg.querySelector('input[type="text"]');
@@ -1732,9 +1762,12 @@
         const r = await waitFor(() => (!dlg.isConnected || !shown(dlg) ? 'closed' : shownDialogs().find((d) => !before2.has(d) && d !== dlg) || null), 15000);
         if (r === 'closed') {
           learnLabels([name]); // フォルダ欄にすぐ出なくても、次の o で「作りますか」と聞かないように
-          return (made = true);
+          return (leave = true);
         }
-        if (!r) return t('createUnknown', `%${name}`);
+        if (!r) {
+          leave = true;
+          return t('createUnknown', `%${name}`);
+        }
         const msg = [...r.querySelectorAll('*')]
           .filter((e) => !e.children.length && shown(e) && !e.closest('button, [role="button"]'))
           .map((e) => e.textContent.trim())
@@ -1743,7 +1776,7 @@
         await closeDialog(r, (b) => shown(b));
         return t('createFailed', msg || name);
       } finally {
-        if (!made && dlg.isConnected && shown(dlg)) await cancelDialog(dlg);
+        if (!leave && dlg.isConnected && shown(dlg)) await cancelDialog(dlg);
       }
     });
   }
@@ -1804,7 +1837,7 @@
     learnLabels(all.map(itemName));
     Object.assign(out, { names: [], current: [], kept: [] });
     for (const i of all) {
-      const n = i.getAttribute('title') || i.textContent.trim();
+      const n = itemName(i);
       const on = i.getAttribute('aria-checked') === 'true';
       if (!n || systemName(n)) continue;
       if (n.includes(',')) {
@@ -1820,7 +1853,7 @@
   // ラベルの一覧で、ツールバーの「ラベル「…」を削除」を押す (ボタンの名前に今のラベルの名前が入っていることを確かめる)
   function removeViewLabel() {
     const name = viewLabel();
-    const quoted = [`「${name}」`, `"${name}"`, `“${name}”`];
+    const quoted = quotedNames(name);
     const btn = [...document.querySelectorAll('.G-atb [role="button"].nv')].find((b) => shown(b) && quoted.some((q) => (b.getAttribute('aria-label') || '').includes(q)));
     if (!btn) return t('noButton');
     press(btn);
@@ -1847,7 +1880,7 @@
       echo(t('noMarks'));
       return true;
     }
-    state.busy = true;
+    setBusy(true);
     let failed = 0;
     let label = '';
     let cancelled = false;
@@ -1921,7 +1954,7 @@
         if (cancelled) break;
       }
     } finally {
-      state.busy = false;
+      setBusy(false);
       state.cancel = false;
     }
     refresh();
@@ -1968,7 +2001,7 @@
     const back = parseHash().thread ? location.hash : '';
     const got = {};
     let res;
-    state.busy = true;
+    setBusy(true);
     state.cancel = false;
     echo(t('readingLabels'));
     try {
@@ -1976,7 +2009,7 @@
       const id = parseHash().folder === folder ? targetId(target) : '';
       res = id ? await onChecked([id], () => readLabelMenu(got), { stay: true }) : { reason: t('noTarget') };
     } finally {
-      state.busy = false;
+      setBusy(false);
       state.cancel = false;
     }
     if (res.cancelled || res.reason) {
@@ -2036,7 +2069,7 @@
   // 足すもの add を先に、外すもの del を後に、1 つずつ反映する。今見ているラベルを外すのは最後に、e と同じボタンで (行が一覧から消える)
   async function applyLabels(target, folder, back, add, del, creates = []) {
     if (state.busy) return echo(t('marksBusy'), 'exm-warn');
-    state.busy = true;
+    setBusy(true);
     state.cancel = false;
     echo(t('changingLabels'));
     const ops0 = gmailOps;
@@ -2097,7 +2130,7 @@
         }
       }
     } finally {
-      state.busy = false;
+      setBusy(false);
       state.cancel = false;
     }
     // 行が一覧から消えたら、開いていたスレッドには戻らない (e や d で消したときと同じく、一覧のまま)
@@ -2305,7 +2338,7 @@
     const r = state.rows[state.rowCur];
     askSnooze(async (when) => {
       if (state.busy) return echo(t('marksBusy'), 'exm-warn');
-      state.busy = true;
+      setBusy(true);
       state.cancel = false;
       let res;
       try {
@@ -2313,7 +2346,7 @@
         await showList();
         res = await snoozeRow(r.id, when);
       } finally {
-        state.busy = false;
+        setBusy(false);
         state.cancel = false;
       }
       if (res === true) state.marks.delete(r.id);

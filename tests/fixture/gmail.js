@@ -179,12 +179,14 @@
   // ---- 「新しいラベル」のダイアログ (新規作成を選ぶと開く。実際の Gmail で調べた形) ----
   //  名前の欄には絞り込みの文字が入っている。「作成」でラベルができ、then(name) で移動 / 付ける
   fx.dialogs = 0;
+  fx.labelNames = labelNames; // テストで、Gmail 側でラベルを消したことにする
   function newLabelDialog(name, then) {
     const show = () => {
       fx.dialogs++;
       const input = el('input', { type: 'text', class: 'mock-newlabel' });
       input.value = q.get('createname') || name;
       const nest = el('input', { type: 'checkbox' });
+      nest.checked = !!q.get('createnest');
       const cancel = el('button', { text: M.cancelBtn });
       const create = el('button', { text: M.createBtn });
       const dlg = el('div', { role: 'alertdialog', class: 'mock-dialog' }, el('span', { text: M.newLabel }), input, nest, cancel, create);

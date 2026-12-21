@@ -2313,6 +2313,50 @@
 
     // ---------- ラベル 段階 4 (ないラベルを作る、M-o / M-O) ----------
     {
+      name: 'popups: Gmail menus and dialogs elecxmail drives stay out of sight (o with create, O, F, z)',
+      async run() {
+        // 操作の間、Gmail のメニューとダイアログ (作成ウィンドウ以外) が見えていないか、こまめに見張る
+        const seen = new Set();
+        const visible = new Set();
+        const look = () => {
+          for (const el of document.querySelectorAll('[role="menu"], [role="dialog"], [role="alertdialog"]')) {
+            if (el.closest('#exm') || !el.getClientRects().length || el.querySelector('input[name="subjectbox"]')) continue;
+            const name = el.className || el.getAttribute('role');
+            seen.add(name);
+            if (getComputedStyle(el).opacity !== '0' || getComputedStyle(el).visibility === 'hidden') visible.add(name);
+          }
+        };
+        const timer = setInterval(look, 5);
+        const mo = new MutationObserver(look);
+        mo.observe(document.body, { subtree: true, childList: true, attributes: true });
+        try {
+          await refile('%新規');
+          await until(() => $('.exm-echo input'), 2000, 'ask');
+          key('y', {}, $('.exm-echo input'));
+          keys('x');
+          await until(() => echo().includes(t('done')), 6000, () => `o: ${echo()}`);
+          await refile(`%${LB().travel}`, 'O');
+          keys('x');
+          await until(() => echo().includes(t('done')), 6000, () => `O: ${echo()}`);
+          keys('F');
+          const input = await labelsPrompt();
+          key('g', { ctrlKey: true }, input);
+          const d = new Date();
+          d.setDate(d.getDate() + 1);
+          keys('z');
+          await snoozeAnswer(`${d.getMonth() + 1}/${d.getDate()} 2330`);
+          await until(() => window.FX.snoozed.length, 4000, 'snoozed');
+        } finally {
+          clearInterval(timer);
+          mo.disconnect();
+        }
+        ok(seen.size >= 4, `popups seen: ${[...seen].join(' | ')}`);
+        eq([...visible].join(' | '), '', 'visible popups');
+        await sleep(100);
+        ok(!document.documentElement.classList.contains('exm-driving'), 'class removed afterwards');
+      },
+    },
+    {
       name: 'create: o to an unknown label asks, and y creates it at x',
       async run() {
         await refile('%新規');
@@ -2456,6 +2500,105 @@
         await until(() => window.FX.moved.length === 1, 4000, 'moved');
         await until(() => tmarks()[0]?.trim() !== 'o', 4000, 'mark cleared');
         eq(window.FX.created.join(' '), '新規', 'created');
+      },
+    },
+    {
+      name: 'create: C-g after Create with O still checks and reports success',
+      query: 'createdelay=800',
+      async run() {
+        await refile('%新規', 'O');
+        await until(() => $('.exm-echo input'), 2000, 'ask');
+        key('y', {}, $('.exm-echo input'));
+        keys('x');
+        await until(() => $('.mock-dialog'), 3000, 'dialog');
+        await sleep(200);
+        key('g', { ctrlKey: true });
+        await until(() => window.FX.labelOps.includes('新規:+:t01'), 4000, 'labelled');
+        await until(() => tmarks()[0]?.trim() !== 'O', 6000, () => `mark cleared: ${echo()}`);
+        ok(!echo().includes(t('copyNotApplied', '%新規')), `echo: ${echo()}`);
+      },
+    },
+    {
+      name: 'create: C-g after Create with F still checks and reports success',
+      query: 'createdelay=800',
+      async run() {
+        await editLabels('新規');
+        await until(() => $('.exm-echo input') && $('.exm-echo .exm-prompt')?.textContent.startsWith(t('askCreateMany', '%新規')), 2000, 'ask');
+        key('y', {}, $('.exm-echo input'));
+        await until(() => $('.mock-dialog'), 3000, 'dialog');
+        await sleep(200);
+        key('g', { ctrlKey: true });
+        await until(() => window.FX.labelOps.includes('新規:+:t01'), 4000, 'labelled');
+        await until(() => !$('.exm-echo input') && changedEcho(), 6000, () => `changed: ${echo()}`);
+      },
+    },
+    {
+      name: 'create: a timeout after Create leaves the dialog and says it could not check',
+      query: 'createdelay=20000',
+      async run() {
+        await refile('%新規');
+        await until(() => $('.exm-echo input'), 2000, 'ask');
+        key('y', {}, $('.exm-echo input'));
+        keys('x');
+        await until(() => echo().includes(t('createUnknown', '%新規')), 20000, () => `unknown: ${echo()}`);
+        ok($('.mock-dialog'), 'Cancel not pressed');
+        eq(tmarks()[0], 'o', 'mark stays');
+      },
+    },
+    {
+      name: 'create: a dialog with the nest box ticked is cancelled',
+      query: 'createnest=1',
+      async run() {
+        await refile('%新規');
+        await until(() => $('.exm-echo input'), 2000, 'ask');
+        key('y', {}, $('.exm-echo input'));
+        keys('x');
+        await until(() => echo().includes(t('createMismatch', '%新規')), 6000, () => `mismatch: ${echo()}`);
+        ok(!$('.mock-dialog') && !window.FX.created.length, 'cancelled');
+      },
+    },
+    {
+      name: 'create: m o with y creates for every marked line',
+      async run() {
+        const ids = $$('[role=main] tr.zA').map((tr) => tr.dataset.id);
+        keys('m a');
+        await refile('%新規', 'm o');
+        await until(() => $('.exm-echo input'), 2000, 'ask');
+        key('y', {}, $('.exm-echo input'));
+        eq(tmarks().slice(0, ids.length).join(''), 'o'.repeat(ids.length), 'marked');
+        keys('x');
+        await until(() => echo().includes(t('done')), 8000, () => `done: ${echo()}`);
+        eq(window.FX.created.join(' '), '新規', 'created once');
+        eq(window.FX.moved.join(' '), `新規:${ids.join(',')}`, 'moved together');
+      },
+    },
+    {
+      name: 'create: a known label that Gmail no longer has is asked about again after x fails',
+      async run() {
+        await refile('%新規');
+        await until(() => $('.exm-echo input'), 2000, 'ask');
+        key('y', {}, $('.exm-echo input'));
+        keys('x');
+        await until(() => echo().includes(t('done')), 6000, () => `done: ${echo()}`);
+        window.FX.labelNames.splice(window.FX.labelNames.indexOf('新規'), 1);
+        await refile('%新規');
+        eq(echo(), t('refileTo', '%新規'), 'known: not asked');
+        keys('x');
+        await until(() => echo().includes(t('labelMissing', '%新規')), 6000, () => `missing: ${echo()}`);
+        await refile('%新規');
+        ok($('.exm-echo input'), 'asked again');
+      },
+    },
+    {
+      name: 'create: odd names (F all, O to a category, spaces after %)',
+      async run() {
+        await editLabels('all');
+        ok(!$('.exm-echo input') || !$('.exm-echo .exm-prompt')?.textContent.startsWith(t('askCreateMany', '%all').split('%')[0]), `F all: ${echo()}`);
+        eq(echo(), t('noSuchLabel', '%all'), 'F all refused');
+        await refile('%ソーシャル', 'O');
+        eq(echo(), t('cannotCopy', '%ソーシャル'), 'O category: labels only');
+        await refile('% 新規 ');
+        await until(() => $('.exm-echo .exm-prompt')?.textContent.startsWith(t('askCreate', '%新規')), 2000, () => `trimmed: ${$('.exm-echo .exm-prompt')?.textContent}`);
       },
     },
     {
