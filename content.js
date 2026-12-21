@@ -493,10 +493,14 @@
   }
 
   // 2 つ以上のキーで 1 つの操作になるもの (m d、C-u a、C-x } など) の途中の状態を消す
-  function resetPrefixes() {
-    state.seq = [];
-    state.uarg = null;
-    state.resizeRepeat = false;
+  // 続きを待っているキー (C-x や m のあと)、C-u の引数、続けて { } ^ を押せる状態を捨てる。holder は state か下書き (state.draft)。
+  // 続きを待っていたら true
+  function resetKeys(holder) {
+    const pending = holder.seq.length > 0 || holder.uarg != null;
+    holder.seq = [];
+    holder.uarg = null;
+    holder.resizeRepeat = false;
+    return pending;
   }
 
   // C-O: 端末風の画面を閉じて、Gmail の設定を開く (書きかけの下書きを書き写せず、閉じなかったときは開かない)。
@@ -520,7 +524,8 @@
   async function setOn(on) {
     if (!ui) ui = buildUi();
     if (state.switching) return; // 下書きを書き写して閉じる途中 (ツールバーのボタンを続けて押したときなど)
-    resetPrefixes();
+    // 続き待ちを捨てたら、エコー欄の C-c- なども消す
+    if ([state, state.draft].filter(Boolean).map(resetKeys).some(Boolean)) clearEcho();
     applySettings();
     // 書きかけの下書きは、Gmail の画面に戻る前に作成ウィンドウへ書き写す
     // 書き写せなかったときは Gmail の画面に戻らない (書きかけのまま Gmail から送ってしまわないように)
@@ -2688,6 +2693,7 @@
   // コマンドに来たら実行する。途中の C-g はやめる。holder は待っているキー (seq) と C-u の引数 (uarg) を覚えておくところ。
   // C-u は引数 4 (続けて押すと 16、64…)、C-u のあとの数字はその数 (C-u 3 j)。refuse(entry) が文言を返したら、そのキーは使わない。
   // キーを使ったら true (ブラウザや Gmail には渡さない)
+  const ARG_MAX = 9999;
   function runKeymap(e, map, holder, { where, refuse } = {}) {
     if (MODIFIERS.includes(e.key)) return false;
     const name = exmKeyName(e);
@@ -2706,14 +2712,19 @@
       return true;
     }
     e.preventDefault();
+    // C-u の引数 { text: エコー欄に出す文字, n: 数, digits: 打った数字 ('' はまだ。null は数の終わり) }。
+    // 数字のあとの C-u は数の終わりで、そのあとの数字はふつうのキー (Emacs と同じ)。大きすぎる数は ARG_MAX にする
     const u = holder.uarg;
     if (entry === 'universal-argument') {
-      holder.uarg = u ? { ...u, text: `${u.text} C-u`, n: u.digits ? u.n : u.n * 4 } : { text: 'C-u', n: 4, digits: false };
+      if (!u) holder.uarg = { text: 'C-u', n: 4, digits: '' };
+      else if (u.digits === '') holder.uarg = { text: `${u.text} C-u`, n: Math.min(u.n * 4, ARG_MAX), digits: '' };
+      else holder.uarg = { ...u, text: `${u.text} C-u`, digits: null };
       echo(`${typed()}-`);
       return true;
     }
-    if (u && !holder.seq.length && /^[0-9]$/.test(name)) {
-      holder.uarg = { text: `${u.text} ${name}`, n: Number(`${u.digits ? u.n : ''}${name}`), digits: true };
+    if (u && u.digits != null && !holder.seq.length && /^[0-9]$/.test(name)) {
+      const digits = u.digits + name;
+      holder.uarg = { text: `${u.text} ${name}`, n: Math.min(Number(digits), ARG_MAX), digits };
       echo(`${typed()}-`);
       return true;
     }
@@ -2771,8 +2782,9 @@
       else cleanUp();
       return;
     }
-    // m や C-u や C-x の続きは、次のキーが入力欄などへ行ったら取り消す
-    if (state.mini || e.isComposing || editing(e.target)) resetPrefixes();
+    // m や C-u や C-x の続きは、次のキーが入力欄などへ行ったら取り消す。
+    // 下書きバッファの続き (C-c など) は下書きの分なので、ここでは捨てない (下書きに打つキーもここを通る)
+    if (state.mini || e.isComposing || editing(e.target)) resetKeys(state);
     if (state.mini || e.isComposing) return;
     // Gmail 自身のダイアログ (「送信できません」など) は、Gmail のキー操作のまま使えるようにする
     if (gmailDialog(e.target)) return;

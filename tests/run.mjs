@@ -7,49 +7,23 @@
 // tests/fixture/ の Gmail もどき (test.html) を 1 つのテストごとに開き直し、
 // cases.js の __run(名前) を呼んで結果を受け取る。拡張機能のファイルは /ext/ から読む。
 import { spawn } from 'node:child_process';
-import { createServer } from 'node:http';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, extname, join, normalize, sep } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { findChrome, serve } from './serve.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
 const fixture = join(here, 'fixture');
 const filter = process.argv[2] || '';
 
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png' };
-const server = createServer(async (req, res) => {
-  let p;
-  try {
-    p = decodeURIComponent(req.url.split('?')[0]);
-  } catch {
-    res.writeHead(400);
-    return res.end('bad request');
-  }
-  const delay = Number(new URL(req.url, 'http://x').searchParams.get('delay') || 0);
-  if (delay) await new Promise((r) => setTimeout(r, delay));
-  const base = p.startsWith('/ext/') ? root : fixture;
-  const file = normalize(join(base, p.startsWith('/ext/') ? p.slice(5) : p));
-  if (!file.startsWith(base + sep) || !existsSync(file)) {
-    res.writeHead(404);
-    return res.end('not found');
-  }
-  res.writeHead(200, { 'Content-Type': TYPES[extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
-  res.end(readFileSync(file));
-});
-await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const origin = `http://127.0.0.1:${server.address().port}`;
+const { server, origin } = await serve([
+  ['/ext/', root],
+  ['/', fixture],
+]);
 
-const CHROME_PATHS = [
-  process.env.CHROME,
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/usr/bin/google-chrome',
-  '/usr/bin/chromium',
-].filter(Boolean);
-const chromePath = CHROME_PATHS.find((p) => existsSync(p));
+const chromePath = findChrome();
 if (!chromePath) {
   console.error('Chrome が見つかりません。環境変数 CHROME に場所を入れてください');
   process.exit(2);

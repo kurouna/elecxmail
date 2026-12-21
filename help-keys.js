@@ -26,6 +26,7 @@ const EXM_KEYMAP = {
     '.': 'full',
     q: 'folders',
     Tab: 'other-pane',
+    'S-Tab': 'other-pane',
     g: 'goto-folder',
     '[': 'prev-page',
     ']': 'next-page',
@@ -124,20 +125,29 @@ const EXM_HELP = [
   ['help_resize', ['widen', 'narrow', 'taller']],
 ];
 
-// 一覧の 1 行のキー。コマンドごとに、キーマップ (サマリ、下書きの順) でそのコマンドになるキーの並びを集める
+// 一覧の 1 行のキー。続いて並ぶコマンドのまとまりごとに、キーマップ (サマリ、下書きの順) をキーマップの順にたどって、
+// そのどれかになるキーの並びを集める (j k n p ↑ ↓ のように、キーマップに書いた順に出る)。{ keys } はその位置にそのまま入れる
 function exmHelpKeys(items) {
   const keys = [];
-  const walk = (map, cmd, pre) => {
+  const walk = (map, cmds, pre) => {
     for (const [k, v] of Object.entries(map)) {
       const seq = pre ? `${pre} ${k}` : k;
-      if (typeof v === 'object') walk(v, cmd, seq);
-      else if (v === cmd && !keys.includes(seq)) keys.push(seq);
+      if (typeof v === 'object') walk(v, cmds, seq);
+      else if (cmds.has(v) && !keys.includes(seq)) keys.push(seq);
     }
   };
+  let group = [];
+  const flush = () => {
+    if (group.length) for (const map of Object.values(EXM_KEYMAP)) walk(map, new Set(group), '');
+    group = [];
+  };
   for (const item of items) {
-    if (typeof item === 'object') keys.push(item.keys);
-    else for (const map of Object.values(EXM_KEYMAP)) walk(map, item, '');
+    if (typeof item === 'object') {
+      flush();
+      keys.push(item.keys);
+    } else group.push(item);
   }
+  flush();
   return keys;
 }
 

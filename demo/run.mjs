@@ -7,11 +7,11 @@
 // 開いたウィンドウを画面の録画で撮り、クリックで始める。Chrome のウィンドウを閉じると終わる (Ctrl+C でも)。
 // ダミーのデータと Gmail もどきは、テストのもの (tests/fixture) を使う。拡張機能のファイルは /ext/ から読む。
 import { spawn } from 'node:child_process';
-import { createServer } from 'node:http';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, extname, join, normalize, sep } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { findChrome, serve } from '../tests/serve.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
@@ -22,42 +22,20 @@ const lang = args.includes('en') ? 'en' : 'ja';
 const speed = Number(opt('speed')) || 1;
 const [width, height] = (opt('size') || '1280x720').split('x').map(Number);
 
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml' };
-const server = createServer((req, res) => {
-  let p;
-  try {
-    p = decodeURIComponent(req.url.split('?')[0]);
-  } catch {
-    res.writeHead(400);
-    return res.end('bad request');
-  }
-  // /ext/ は拡張機能、/demo/ はこのフォルダ、ほかは Gmail もどき
-  const [base, rest] = p.startsWith('/ext/') ? [root, p.slice(5)] : p.startsWith('/demo/') ? [here, p.slice(6)] : [fixture, p];
-  const file = normalize(join(base, rest));
-  if (!file.startsWith(base + sep) || !existsSync(file)) {
-    res.writeHead(404);
-    return res.end('not found');
-  }
-  res.writeHead(200, { 'Content-Type': TYPES[extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
-  res.end(readFileSync(file));
-});
-await new Promise((r) => server.listen(0, '127.0.0.1', r));
+// /ext/ は拡張機能、/demo/ はこのフォルダ、ほかは Gmail もどき
+const { server, origin } = await serve([
+  ['/ext/', root],
+  ['/demo/', here],
+  ['/', fixture],
+]);
 // pip=1: キーの一覧の別ウィンドウを、ページの中の枠で見せる (本物の Picture-in-Picture は録画の範囲の外に出るため)
-const url = `http://127.0.0.1:${server.address().port}/demo/demo.html?lang=${lang}&speed=${speed}&pip=1`;
+const url = `${origin}/demo/demo.html?lang=${lang}&speed=${speed}&pip=1`;
 console.log(url);
 
 if (args.includes('--no-open')) {
   console.log('Ctrl+C で終わります');
 } else {
-  const CHROME_PATHS = [
-    process.env.CHROME,
-    'C:/Program Files/Google/Chrome/Application/chrome.exe',
-    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/usr/bin/google-chrome',
-    '/usr/bin/chromium',
-  ].filter(Boolean);
-  const chromePath = CHROME_PATHS.find((p) => existsSync(p));
+  const chromePath = findChrome();
   if (!chromePath) {
     console.error('Chrome が見つかりません。環境変数 CHROME に場所を入れるか、--no-open で URL を開いてください');
     server.close();

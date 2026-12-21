@@ -1326,6 +1326,62 @@
       },
     },
     {
+      name: 'keymap: a draft prefix left pending is dropped when the screen is hidden and shown',
+      async run() {
+        await newDraft();
+        key('c', { ctrlKey: true }, ta());
+        eq(echo(), 'C-c-', 'waiting');
+        window.FX.listener({ type: 'exm-toggle' }, {}, () => {});
+        await until(() => !html.classList.contains('exm-on'), 3000, 'hidden');
+        window.FX.listener({ type: 'exm-toggle' }, {}, () => {});
+        await until(() => html.classList.contains('exm-on') && ta()?.isConnected, 3000, 'shown');
+        await sleep(300);
+        const e = key('a', {}, ta());
+        ok(!e.defaultPrevented, 'a is typed, not C-c a');
+        ok(!echo().includes('C-c'), `echo: ${echo()}`);
+      },
+    },
+    {
+      name: 'keymap: Shift+Tab switches the pane like Tab',
+      async run() {
+        key('Tab', { shiftKey: true });
+        keys('a');
+        eq(echo(), t('summaryOnly'), 'now in the folder pane');
+        key('Tab', { shiftKey: true });
+        keys('j');
+        eq(echo(), '', 'back in the summary');
+      },
+    },
+    {
+      name: 'keymap: C-u after digits ends the number (C-u 3 C-u j moves 3)',
+      async run() {
+        const row = () => Number($('.exm-summary-buf .exm-cur').dataset.i);
+        const start = row();
+        key('u', { ctrlKey: true });
+        keys('3');
+        key('u', { ctrlKey: true });
+        eq(echo(), 'C-u 3 C-u-', 'echo');
+        keys('j');
+        eq(row(), start + 3, 'still 3');
+        key('u', { ctrlKey: true });
+        keys('1');
+        key('u', { ctrlKey: true });
+        keys('5');
+        eq(echo(), t('undefinedKey', 'C-u 1 C-u 5'), 'digits after the ending C-u are keys');
+        eq(row(), start + 3, 'not moved');
+      },
+    },
+    {
+      name: 'keymap: the key list keeps the order of the keymap in each row',
+      async run() {
+        keys('?');
+        eq(chipsOf(document, 'help_move'), 'j|k|n|p|↑|↓', 'move');
+        eq(chipsOf(document, 'help_scroll'), 'Space|C-v|Backspace|S-Space|<|>', 'scroll');
+        eq(chipsOf(document, 'help_reply'), 'a|A|C-u a|f', 'reply');
+        eq(chipsOf(document, 'help_folder'), 'q|Tab|S-Tab|g', 'folder');
+      },
+    },
+    {
       name: 'keymap: undefined keys after a prefix, and C-g in the middle',
       async run() {
         keys('m');

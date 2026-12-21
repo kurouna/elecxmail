@@ -43,7 +43,7 @@ Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), 
 | `Enter` | Open the folder / show the message (scrolls one line if shown) |
 | `<` `>` | Top / bottom of the message |
 | `q` | Back to the folder pane |
-| `Tab` | Switch between the folder and summary panes |
+| `Tab` `S-Tab` | Switch between the folder and summary panes |
 | `g` | Go to a folder (`Tab` completes) |
 | `/` | Search (Gmail search syntax) |
 | `[` `]` | Previous / next page |
