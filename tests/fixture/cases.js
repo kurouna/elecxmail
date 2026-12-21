@@ -1283,6 +1283,49 @@
       },
     })),
 
+    // ---------- 表示中の行の色と、ブラウザの Ctrl キー ----------
+    {
+      name: 'summary: the shown line is not highlighted while drafting',
+      async run() {
+        keys('SPC');
+        await until(() => $('.exm-summary-buf .exm-shown'), 2000, 'shown');
+        keys('j j');
+        await newDraft();
+        ok(!$('.exm-summary-buf .exm-shown'), 'no shown line while drafting');
+      },
+    },
+    {
+      name: 'summary: the shown line is not highlighted in help',
+      async run() {
+        keys('SPC');
+        await until(() => $('.exm-summary-buf .exm-shown'), 2000, 'shown');
+        keys('?');
+        ok(!$('.exm-summary-buf .exm-shown'), 'no shown line in help');
+        key('Enter'); // 表示し直すと、また色が付く
+        await until(() => $('.exm-summary-buf .exm-shown'), 2000, 'shown again');
+      },
+    },
+    ...['u', 's', 'p', 'o', 'd', 'h', 'j'].map((k) => ({
+      name: `keys: C-${k} does not reach the browser (summary and draft)`,
+      async run() {
+        const e1 = key(k, { ctrlKey: true, code: `Key${k.toUpperCase()}` });
+        ok(e1.defaultPrevented, 'summary');
+        if (k !== 'u') eq(echo(), t('undefinedKey', `C-${k}`), 'echo');
+        key('g', { ctrlKey: true });
+        const area = await newDraft();
+        const e2 = key(k, { ctrlKey: true, code: `Key${k.toUpperCase()}` }, area);
+        ok(e2.defaultPrevented, 'draft');
+        eq(echo(), t('undefinedKey', `C-${k}`), 'draft echo');
+      },
+    })),
+    {
+      name: 'keys: editing keys in the draft still work (C-a C-c C-v are not blocked)',
+      async run() {
+        const area = await newDraft();
+        for (const k of ['a', 'v', 'z']) ok(!key(k, { ctrlKey: true }, area).defaultPrevented, `C-${k}`);
+      },
+    },
+
     // ---------- これまでの機能 (デグレの確認) ----------
     {
       name: 'regression: d d e then x trashes and archives',

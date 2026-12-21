@@ -663,7 +663,7 @@
           return lineEl(
             i,
             i === state.rowCur,
-            `${r.unread ? 'exm-unread' : ''}${r.id && r.id === state.shownId ? ' exm-shown' : ''}${mk ? ` exm-m-${mk === '*' ? 't' : mk}` : ''}`,
+            `${r.unread ? 'exm-unread' : ''}${r.id && r.id === state.shownId && state.view === 'message' ? ' exm-shown' : ''}${mk ? ` exm-m-${mk === '*' ? 't' : mk}` : ''}`,
             // Wanderlust の既定の書式 "%n%T%P%M/%D(%W)%h:%m %t%[%17(%c %f%) %] %s" に合わせる。
             // %T は一時的な印 (d o *)、%P は持続する印 ($ が U より優先)、%c はスレッドの残りの数 (+2:)
             span('exm-num', String(i + 1).padStart(5)),
@@ -934,6 +934,7 @@
     state.view = 'help';
     state.threadKey = '';
     modeline(ui.message.mode, 'Help', '*help*', false);
+    renderSummary(); // 表示中の行の色を消す (メッセージ欄はキーの一覧)
   }
 
   // ---------- キーの一覧の別ウィンドウ (C-?) ----------
@@ -1918,6 +1919,7 @@
     html.classList.add('exm-drafting');
     ui.message.buf.replaceChildren(d.ta);
     renderDraftMode();
+    renderSummary(); // 表示中の行の色を消す (メッセージ欄は下書き)
     d.ta.focus({ preventScroll: true });
   }
 
@@ -2233,6 +2235,11 @@
       e.preventDefault();
       if (!e.shiftKey) draftTab();
       return;
+    }
+    // C-u (ソースの表示) などでブラウザが別の画面を開かないように
+    if (browserCtrl(e) && !d.prefix) {
+      e.preventDefault();
+      return echo(t('undefinedKey', `C-${k}`), 'exm-warn');
     }
     if (d.prefix) {
       if (MODIFIERS.includes(e.key)) return;
@@ -2674,6 +2681,11 @@
   // サマリの行 (カーソルのメールや印) に使うキー。フォルダ欄では使わない
   const SUMMARY_KEYS = new Set(['a', 'A', 'f', 'x', 'U', 'm', '!', '$', 'd', 'e', 'o', 'z', 'Z', '*', 'u']);
 
+  // Emacs の癖で押しがちな Ctrl キーのうち、ブラウザが別の画面を開くもの (C-u ソースの表示、C-s 保存、C-p 印刷、
+  // C-o ファイルを開く、C-d ブックマーク、C-h 履歴、C-j ダウンロード)。割り当てがなくてもブラウザには渡さない
+  const BROWSER_CTRL = new Set(['u', 's', 'p', 'o', 'd', 'h', 'j']);
+  const browserCtrl = (e) => e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && BROWSER_CTRL.has(e.key.toLowerCase());
+
   // 要素か。キーの一覧の別ウィンドウの要素は別のウィンドウの Element なので、instanceof Element では見分けられない
   const isElement = (el) => el?.nodeType === Node.ELEMENT_NODE;
 
@@ -2800,6 +2812,11 @@
       const map = { v: 'PageDown', g: 'Quit', u: 'Universal', '/': 'Undo', _: 'Undo' };
       // C-O (Ctrl+Shift+O): Gmail の設定。Shift なしの Ctrl+O (CapsLock がオンのときを含む) は使わない
       key = exmHelpWindowKey(e) ? 'HelpWindow' : e.shiftKey && e.key.toLowerCase() === 'o' ? 'GmailSettings' : map[e.key.toLowerCase()];
+      if (!key && browserCtrl(e)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return echo(t('undefinedKey', `C-${e.key.toLowerCase()}`), 'exm-warn');
+      }
       if (!key) return;
     }
     if (!e.ctrlKey && state.focus === 'folder' && SUMMARY_KEYS.has(key)) {
