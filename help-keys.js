@@ -12,6 +12,8 @@ const EXM_KEYMAP = {
     p: 'prev',
     '↑': 'up',
     '↓': 'down',
+    'C-n': 'down',
+    'C-p': 'up',
     N: 'next-unread',
     P: 'prev-unread',
     Space: 'space',
@@ -60,17 +62,43 @@ const EXM_KEYMAP = {
     '`': 'hide',
     Q: 'hide',
     'C-O': 'gmail-settings',
-    'C-c': { o: 'options' },
+    'C-c': { o: 'options', w: 'own-window' },
     'C-x': { '}': 'widen', '{': 'narrow', '^': 'taller' },
     'C-g': 'quit',
   },
-  // 下書きバッファ。ここにないキーは、ふつうに文字を打つのに使う
+  // 下書きバッファ。ここにないキーは、ふつうに文字を打つのに使う。
+  // C-a などの編集のキーは Emacs と同じ (C-n と C-w は、Windows / Linux のふつうのタブではブラウザが先に取る。C-c w の専用ウィンドウで使える)
   draft: {
     Tab: 'complete',
     'S-Tab': 'ignore',
     'C-?': 'help-window',
-    'C-c': { 'C-c': 'send', 'C-k': 'kill', 'C-z': 'save-exit', '`': 'back-to-gmail' },
-    'C-x': { 'C-s': 'save', '}': 'widen', '{': 'narrow', '^': 'taller' },
+    'C-a': 'beginning-of-line',
+    'C-e': 'end-of-line',
+    'C-f': 'forward-char',
+    'C-b': 'backward-char',
+    'C-n': 'next-line',
+    'C-p': 'previous-line',
+    'M-f': 'forward-word',
+    'M-b': 'backward-word',
+    'M-<': 'beginning-of-buffer',
+    'M->': 'end-of-buffer',
+    'C-Space': 'set-mark',
+    'C-@': 'set-mark',
+    'C-w': 'kill-region',
+    'M-w': 'copy-region',
+    'C-k': 'kill-line',
+    'M-d': 'kill-word',
+    'M-Backspace': 'backward-kill-word',
+    'C-y': 'yank',
+    'M-y': 'yank-pop',
+    'C-d': 'delete-char',
+    'C-o': 'open-line',
+    'C-j': 'newline',
+    'C-/': 'undo-edit',
+    'C-_': 'undo-edit',
+    'C-u': 'universal-argument',
+    'C-c': { 'C-c': 'send', 'C-k': 'kill', 'C-z': 'save-exit', '`': 'back-to-gmail', w: 'own-window' },
+    'C-x': { 'C-s': 'save', 'C-x': 'exchange-point-and-mark', h: 'mark-whole-buffer', u: 'undo-edit', '}': 'widen', '{': 'narrow', '^': 'taller' },
     'C-g': 'quit',
   },
 };
@@ -81,7 +109,11 @@ function exmKeyName(e) {
   if (exmHelpWindowKey(e)) return 'C-?';
   let k = { ' ': 'Space', ArrowUp: '↑', ArrowDown: '↓' }[e.key] ?? e.key;
   // Mac の Option+o は e.key が ø になるので、Alt のときは英字でなければ e.code (キーの場所) から文字を決める
-  if (e.altKey && !/^[a-z]$/i.test(k) && /^Key[A-Z]$/.test(e.code || '')) k = e.code.slice(3);
+  // 日本語入力がオンのときの Ctrl / Alt とキーは、e.key が Process になることがあるので、これも位置から決める
+  if ((e.altKey || (e.ctrlKey && k === 'Process')) && !/^[a-z]$/i.test(k) && /^Key[A-Z]$/.test(e.code || '')) k = e.code.slice(3);
+  else if ((e.ctrlKey || e.altKey) && k === 'Process') k = { Space: 'Space', Slash: '/' }[e.code] ?? k;
+  // Mac の Option+Shift+, (M-<) は e.key が ¯ になるので、同じく位置から決める (< が別のキーの配列では、e.key が ASCII の記号なので使わない)
+  else if (e.altKey && e.shiftKey && !/^[\x20-\x7e]$/.test(k) && (e.code === 'Comma' || e.code === 'Period')) k = e.code === 'Comma' ? '<' : '>';
   if (/^[a-z]$/i.test(k) && (e.ctrlKey || e.altKey || e.metaKey)) k = e.shiftKey ? k.toUpperCase() : k.toLowerCase();
   else if (e.shiftKey && (k === 'Space' || k === 'Tab')) k = `S-${k}`;
   // Command は s- (どのキーマップにもない。Cmd+O などはブラウザに任せる)
@@ -125,6 +157,16 @@ const EXM_HELP = [
   ['help_save', ['save']],
   ['help_back', ['back-to-gmail']],
   ['help_complete', ['complete']],
+  ['help_editMove', ['beginning-of-line', 'end-of-line', 'forward-char', 'backward-char', 'next-line', 'previous-line']],
+  ['help_editWord', ['forward-word', 'backward-word']],
+  ['help_editBuffer', ['beginning-of-buffer', 'end-of-buffer']],
+  ['help_editMark', ['set-mark', 'exchange-point-and-mark', 'mark-whole-buffer']],
+  ['help_editKill', ['kill-line', 'kill-word', 'backward-kill-word', 'kill-region']],
+  ['help_editCopy', ['copy-region']],
+  ['help_editYank', ['yank', 'yank-pop']],
+  ['help_editDelete', ['delete-char', 'open-line', 'newline']],
+  ['help_editUndo', ['undo-edit']],
+  ['help_ownWindow', ['own-window']],
   ['helpSec_other'],
   ['help_arg', ['universal-argument']],
   ['help_help', ['help']],

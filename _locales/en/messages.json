@@ -848,5 +848,62 @@
   },
   "help_prevDest": {
     "message": "Mark o / O with the previous destination without asking"
+  },
+  "markSet": {
+    "message": "Mark set"
+  },
+  "markDeactivated": {
+    "message": "Mark deactivated"
+  },
+  "noMark": {
+    "message": "The mark is not set now"
+  },
+  "killRingEmpty": {
+    "message": "Kill ring is empty"
+  },
+  "endOfBuffer": {
+    "message": "End of buffer"
+  },
+  "ownWindowOn": {
+    "message": "Moved to its own window. C-n and C-w work here. C-c w moves it back"
+  },
+  "ownWindowOff": {
+    "message": "Moved back to a normal window"
+  },
+  "ownWindowFailed": {
+    "message": "Could not move the window"
+  },
+  "help_editMove": {
+    "message": "Start / end of line, forward / back a character, next / previous line"
+  },
+  "help_editWord": {
+    "message": "Forward / back a word"
+  },
+  "help_editBuffer": {
+    "message": "Start / end of the draft"
+  },
+  "help_editMark": {
+    "message": "Set the mark (the region follows the cursor), swap cursor and mark, select all"
+  },
+  "help_editKill": {
+    "message": "Kill to end of line, a word, the word before, the region (kills in a row join into one)"
+  },
+  "help_editCopy": {
+    "message": "Copy the region"
+  },
+  "help_editYank": {
+    "message": "Yank what you killed or copied; right after, replace it with the one before (text from other apps: C-v)"
+  },
+  "help_editDelete": {
+    "message": "Delete a character, open a line (the cursor stays), newline"
+  },
+  "help_editUndo": {
+    "message": "Undo (redo is Ctrl+Shift+Z)"
+  },
+  "help_ownWindow": {
+    "message": "Move to its own window and back (in a Windows or Linux tab, the browser takes C-n and C-w first)"
+  },
+  "notYank": {
+    "message": "Previous command was not a yank"
   }
 }

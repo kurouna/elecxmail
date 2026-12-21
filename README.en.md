@@ -156,11 +156,36 @@ Sounds good. See you on Tuesday!
 - Separate recipients with commas. Add a `Bcc:` line for Bcc.
 - Address completion uses Gmail's own suggestions (your contacts and people you have mailed, up to 8). A sole match is inserted as `Name <address>`. With several, `*Completions*` appears in the top-right pane: press `TAB` again (`Shift+TAB` backwards) to cycle and `Enter` to choose.
 - The `--text follows this line--` line is read-only.
-- `Ctrl+C` / `Ctrl+X` with text selected copy and cut as usual.
+- `Ctrl+C` / `Ctrl+X` with text selected by the mouse or `Shift+arrows` copy and cut as usual (with a region from the `C-SPC` mark they start `C-c C-c` and the like).
 - `a` replies carry the quote Gmail adds by itself (the part folded as "…" in the compose window), still folded.
 - `A` (reply with citation) unfolds that quote and shows it in the draft buffer as lines starting with `> ` (`>>` for nested quotes). If you edit the body, the quote is sent as plain `> ` text.
 - The body is copied as plain text. Set Gmail's compose to "Plain text mode" to send exactly what you see.
 - Going back to Gmail with `` C-c ` `` (`` ` `` outside the draft buffer) first copies your draft into the compose window. If that fails, it stops and tells you; press it again to go back anyway and check the recipients and body in the compose window. Attach files from the Gmail screen. Gmail's own keyboard shortcuts are blocked while the terminal screen is shown.
+
+### Editing keys in the draft (as in Emacs)
+
+| Key | Action |
+|---|---|
+| `C-a` `C-e` | Start / end of line |
+| `C-f` `C-b` `C-n` `C-p` | Forward / back a character, next / previous line |
+| `M-f` `M-b` | Forward / back a word |
+| `M-<` `M->` | Start / end of the draft |
+| `C-SPC` (`C-@`) | Set the mark. The region follows the cursor |
+| `C-x C-x` `C-x h` | Swap cursor and mark / select all |
+| `C-k` `M-d` `M-DEL` `C-w` | Kill to end of line / a word / the word before / the region (kills in a row join into one) |
+| `M-w` | Copy the region |
+| `C-y` `M-y` | Yank what you killed or copied / right after, `M-y` replaces it with the one before |
+| `C-d` `C-o` `C-j` | Delete a character / open a line (the cursor stays) / newline |
+| `C-/` `C-_` `C-x u` | Undo (redo is `Ctrl+Shift+Z`) |
+| `C-u` | Argument (`C-u 3 C-f`, `C-u 2 C-k`, `C-u 4 a`) |
+| `C-c w` | Move to its own window and back |
+
+- **`C-n` and `C-w`**: in Chrome on Windows and Linux, a normal tab never gets `Ctrl+N` (new window) or `Ctrl+W` (close tab): the browser takes them first. `C-c w` moves the Gmail tab to an elecxmail window of its own (no tabs, no address bar), where both work. The whole tab moves, so an unfinished draft stays. They also work in full screen (`F11`) and in Gmail opened with Chrome's "Install page as app". In a normal tab use `↓` for `C-n` and `Shift+Delete` for `C-w`.
+- The own window has no toolbar, so use `` ` `` to show or hide the terminal screen. After the browser restarts, Gmail opens in a normal window.
+- While the mark is set, the arrow keys and `Home` / `End` extend the region too. Typing does not replace the region (as in Emacs). `Backspace` / `Delete` delete it.
+- Killed text also goes to the clipboard. Text copied on the page (for example selected in the message pane with `Ctrl+C`) can be yanked with `C-y` too. Paste text from other apps with `C-v` (`Ctrl+V`). The kill ring lives only while the page is open and is never saved.
+- If the draft has text not yet copied to Gmail, closing the tab or window asks first.
+- Input lines (the minibuffer, for search, destinations and so on) take `C-a` `C-e` `C-f` `C-b` `M-f` `M-b` `C-k` `C-d` `C-y` too.
 
 ## Requirements
 
@@ -202,8 +227,9 @@ Click the toolbar button on a non-Gmail tab, or press `C-c o` on the terminal sc
 | `manifest.json` | Extension definition (Manifest V3) |
 | `content.js` | Draws the terminal screen over Gmail, reads the Gmail page and turns keys into Gmail actions |
 | `elecxmail.css` | Styles of the terminal screen |
-| `background.js` | Toolbar button, and opening the options and the key list window |
+| `background.js` | Toolbar button, opening the options and the key list window, and moving the tab to its own window (`C-c w`) |
 | `defaults.js` | Default settings and the ranges of numeric settings |
+| `edit-keys.js` | Pieces for Emacs-style editing in the draft (ends of lines and words, scrolling the cursor into view) |
 | `help-keys.js` | Keymaps (key sequences kept as a tree, like Emacs) and the key list built from them (shared by the `?` screen and the `C-?` window) |
 | `help.html` / `help.js` | Key list window (when Picture-in-Picture cannot be used) |
 | `tests/` | Tests (see below) |
@@ -248,6 +274,7 @@ Start your screen recording, then click the window to start (about 70 seconds). 
 
 ## Changelog
 
+- **Unreleased**: Emacs editing keys in the draft buffer (`C-a` `C-e` `C-f` `C-b` `C-n` `C-p` `M-f` `M-b` `M-<` `M->` `C-SPC` `C-k` `C-w` `M-w` `C-y` and more). `C-c w` moves Gmail to its own window, where `C-n` and `C-w` work on Windows too. `C-n` / `C-p` also move in the summary.
 - **0.10.0** (2026-12-22): Labels: `o` refiles to a label, `O` adds a label, `F` edits labels, `e` in a label view removes that label, `M-o` / `M-O` reuse the previous destination, missing labels are created after a y/n question, and messages show `X-Gmail-Labels:`. Gmail menus and dialogs stay hidden while elecxmail drives them.
 - **0.9.0** (2026-12-21): First public version: the three-pane terminal screen, Wanderlust-style marks, `z` / `Z` snooze, terminal-style drafts, the `C-?` key list window with a filter box, `C-O` for the Gmail settings, and the tests.
 

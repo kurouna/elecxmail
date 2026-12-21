@@ -1,0 +1,101 @@
+// 下書きバッファ (textarea) の Emacs 風の編集の部品。content.js の下書きの COMMANDS から呼ぶ。
+// 位置の計算 (論理行の端、C-k の範囲、単語の端) は DOM を使わない。
+// C-n / C-p だけは getSelection().modify に任せる (textarea の中でも効き、折り返した見た目の行で動く。
+// Emacs の line-move-visual と同じ。続けて押す間の横の位置も Chrome が覚えている)
+const exmEdit = (() => {
+  // 論理行 (改行から改行まで) の先頭と末尾
+  const lineStart = (v, p) => v.lastIndexOf('\n', p - 1) + 1;
+  const lineEnd = (v, p) => {
+    const i = v.indexOf('\n', p);
+    return i < 0 ? v.length : i;
+  };
+
+  // C-k で切り取る範囲の終わり (Emacs の kill-line と同じ)。
+  //  n が null: 行末まで。行の残りが空白だけ (行末にいるときも) なら、改行まで含める。
+  //  n が 1 以上: n 行ぶん (改行まで含めて)。0 以下は何もしない (p を返す)
+  function killLineEnd(v, p, n) {
+    if (n == null) {
+      const e = lineEnd(v, p);
+      return /^[ \t]*$/.test(v.slice(p, e)) ? Math.min(v.length, e + 1) : e;
+    }
+    let e = p;
+    for (let i = 0; i < n && e < v.length; i++) e = Math.min(v.length, lineEnd(v, e) + 1);
+    return e;
+  }
+
+  // 次の文字 (サロゲートペアは 2 つで 1 文字) の終わり / 前の文字の始まり
+  const nextChar = (v, p) => Math.min(v.length, p + ((v.codePointAt(p) ?? 0) > 0xffff ? 2 : 1));
+  const prevChar = (v, p) => Math.max(0, p - (p >= 2 && /[\udc00-\udfff]/.test(v[p - 1]) && /[\ud800-\udbff]/.test(v[p - 2]) ? 2 : 1));
+
+  // 単語 (M-f / M-b / M-d)。Intl.Segmenter で区切るので、日本語も漢字・かなのまとまりで動く。
+  //  forwardWord: p より後ろで終わる最初の単語の終わり (なければ末尾)
+  //  backwardWord: p より前で始まる最後の単語の始まり (なければ先頭)
+  const segmenter = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'word' }) : null;
+  function words(v) {
+    if (segmenter) return [...segmenter.segment(v)].filter((s) => s.isWordLike).map((s) => [s.index, s.index + s.segment.length]);
+    return [...v.matchAll(/[\p{L}\p{N}_]+/gu)].map((m) => [m.index, m.index + m[0].length]);
+  }
+  function forwardWord(v, p, n = 1) {
+    const ws = words(v);
+    for (let i = 0; i < n; i++) p = ws.find(([, e]) => e > p)?.[1] ?? v.length;
+    return p;
+  }
+  function backwardWord(v, p, n = 1) {
+    const ws = words(v);
+    for (let i = 0; i < n; i++) p = ws.findLast(([s]) => s < p)?.[0] ?? 0;
+    return p;
+  }
+
+  // point (選択の動く側の端)
+  const point = (ta) => (ta.selectionDirection === 'backward' ? ta.selectionStart : ta.selectionEnd);
+
+  // a から p までを選ぶ (a が null ならカーソルを p に置く)。向きで point の側を決める
+  function select(ta, a, p) {
+    if (a == null || a === p) ta.setSelectionRange(p, p);
+    else if (p < a) ta.setSelectionRange(p, a, 'backward');
+    else ta.setSelectionRange(a, p, 'forward');
+  }
+
+  // カーソル (point) が見えるように textarea をスクロールする。
+  // Chrome は setSelectionRange では textarea をスクロールしないので、同じ幅・同じ書式の見えない要素に
+  // point までの文字を入れて、point の行の高さの位置を測る。
+  // 測る要素は毎回新しく作り、中身と書式をページの外で整えてから textarea の隣に置き、測ったらすぐ外す
+  // (ページの中の要素を書き換えると、Gmail の画面の変化として content.js の読み直しが走る)
+  function reveal(ta) {
+    const cs = getComputedStyle(ta);
+    const mirror = document.createElement('div');
+    mirror.setAttribute('aria-hidden', 'true');
+    mirror.style.cssText = 'position:absolute;top:0;left:-9999px;visibility:hidden;overflow:hidden;height:auto';
+    for (const k of ['boxSizing', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'borderStyle', 'font', 'letterSpacing', 'lineHeight', 'tabSize', 'whiteSpace', 'overflowWrap', 'wordBreak', 'textIndent']) {
+      mirror.style[k] = cs[k];
+    }
+    // スクロールバーの幅だけ狭い (折り返しの位置を textarea に合わせる)
+    mirror.style.width = `${ta.clientWidth + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth)}px`;
+    const mark = document.createElement('span');
+    mark.textContent = '\u200b';
+    mirror.replaceChildren(document.createTextNode(ta.value.slice(0, point(ta))), mark);
+    ta.parentNode.append(mirror);
+    const pad = parseFloat(cs.paddingTop) || 0;
+    const h = parseFloat(cs.lineHeight) || mark.offsetHeight || 16;
+    // 文字の箱は行の箱より少し下から始まるので、行の高さの倍数に丸めて行の上端にする
+    const top = pad + Math.floor((mark.getBoundingClientRect().top - mirror.getBoundingClientRect().top - pad + 1) / h) * h;
+    mirror.remove();
+    if (top - pad < ta.scrollTop) ta.scrollTop = Math.max(0, top - pad);
+    else if (top + h > ta.scrollTop + ta.clientHeight) ta.scrollTop = top + h - ta.clientHeight + (parseFloat(cs.paddingBottom) || 0);
+  }
+
+  // 値が old から now に変わったときの、位置 p の行き先 (Emacs のマーカーと同じく、編集に合わせて動かす)。
+  // 前と後ろの同じ部分の長さから、変わった範囲を求める。変わった範囲の中の位置は、その始まりへ
+  function shift(old, now, p) {
+    let a = 0;
+    const max = Math.min(old.length, now.length);
+    while (a < max && old[a] === now[a]) a++;
+    let b = 0;
+    while (b < max - a && old[old.length - 1 - b] === now[now.length - 1 - b]) b++;
+    if (p <= a) return p;
+    if (p >= old.length - b) return p + now.length - old.length;
+    return a;
+  }
+
+  return { lineStart, lineEnd, killLineEnd, nextChar, prevChar, forwardWord, backwardWord, point, select, reveal, shift };
+})();

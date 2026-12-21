@@ -848,5 +848,62 @@
   },
   "help_prevDest": {
     "message": "前回の行き先で、聞かずに印 o / O を付ける"
+  },
+  "markSet": {
+    "message": "マークを設定しました (Mark set)"
+  },
+  "markDeactivated": {
+    "message": "リージョンを解除しました (Mark deactivated)"
+  },
+  "noMark": {
+    "message": "マークが設定されていません (The mark is not set now)"
+  },
+  "killRingEmpty": {
+    "message": "kill ring は空です (Kill ring is empty)"
+  },
+  "endOfBuffer": {
+    "message": "バッファの末尾です (End of buffer)"
+  },
+  "ownWindowOn": {
+    "message": "専用ウィンドウに移しました。C-n や C-w も使えます。C-c w でもとのウィンドウに戻します"
+  },
+  "ownWindowOff": {
+    "message": "ふつうのウィンドウに戻しました"
+  },
+  "ownWindowFailed": {
+    "message": "ウィンドウを移せませんでした"
+  },
+  "help_editMove": {
+    "message": "行頭 / 行末 / 1 文字右 / 1 文字左 / 次の行 / 前の行"
+  },
+  "help_editWord": {
+    "message": "1 単語右 / 1 単語左"
+  },
+  "help_editBuffer": {
+    "message": "下書きの先頭 / 末尾"
+  },
+  "help_editMark": {
+    "message": "マークを置く (動かした範囲がリージョン) / マークとカーソルを入れ替える / 全体を選ぶ"
+  },
+  "help_editKill": {
+    "message": "行末まで / 単語を / 前の単語を / リージョンを切り取る (続けて切り取ると 1 つにまとまる)"
+  },
+  "help_editCopy": {
+    "message": "リージョンをコピー"
+  },
+  "help_editYank": {
+    "message": "切り取った文やコピーした文を貼る / 直後に押すと 1 つ前のものに入れ替える (ほかのアプリの文は C-v)"
+  },
+  "help_editDelete": {
+    "message": "1 文字消す / 改行を入れる (カーソルは動かさない) / 改行"
+  },
+  "help_editUndo": {
+    "message": "元に戻す (やり直しは Ctrl+Shift+Z)"
+  },
+  "help_ownWindow": {
+    "message": "専用ウィンドウに移す / 戻す (Windows などのタブでは、C-n と C-w をブラウザが先に取るため)"
+  },
+  "notYank": {
+    "message": "直前のコマンドが C-y ではありません (Previous command was not a yank)"
   }
 }

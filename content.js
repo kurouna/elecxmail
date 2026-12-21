@@ -318,6 +318,8 @@
     format: null, // メッセージの表示: html | text。M で切り替える (null は設定の既定)
     htmlShown: false, // メッセージ欄に HTML のメールを出しているか (モード行に出す)
     draft: null, // 書きかけのメール { root, editor, ta, dirty, kind }
+    killRing: [], // 下書きで切り取った文 (新しいものが先頭)。C-y で貼る
+    yankAt: 0, // C-y で貼る kill ring の位置 (M-y で回す。新しく切り取ると先頭に戻る。Emacs の kill-ring-yank-pointer)
     mini: null, // ミニバッファで入力中なら、その入力のしるし
     pending: null, // 「…を開いています...」のように、終わったら「完了」を付ける表示 { text, done(), until }
     thread: null, // メッセージ欄に出しているスレッド (readThread の結果)
@@ -585,6 +587,8 @@
           const now = readCompose(d.root, d.editor);
           if (now !== d.synced && !d.dirty) {
             d.ta.value = now;
+            // 全体を入れ替えたので、マークは消す (前の値との差分で動かせない)
+            Object.assign(d, { before: now, mark: null, markActive: false });
             d.synced = now;
             d.syncedBody = editorText(d.editor);
           }
@@ -977,6 +981,19 @@
     state.threadKey = '';
     modeline(ui.message.mode, 'Help', '*help*', false);
     renderSummary(); // 表示中の行の色を消す (メッセージ欄はキーの一覧)
+  }
+
+  // ---------- 専用ウィンドウ (C-c w) ----------
+  //  Windows / Linux の Chrome のふつうのタブでは、Ctrl+N と Ctrl+W をブラウザが先に取り、ページに届かない。
+  //  拡張機能が開くポップアップのウィンドウはアプリのウィンドウ扱いで、ブラウザが先に取るキーがないので、
+  //  background.js にタブごと移してもらう (書きかけの下書きも消えない)。専用ウィンドウでもう一度押すと、ふつうのウィンドウへ戻す
+  async function ownWindow() {
+    if (!alive()) return;
+    const to = await chrome.runtime.sendMessage({ type: 'exm-own-window' }).catch(() => null);
+    if (to !== 'popup' && to !== 'normal') return echo(t('ownWindowFailed'), 'exm-warn');
+    echo(t(to === 'popup' ? 'ownWindowOn' : 'ownWindowOff'));
+    // 移ったウィンドウでも、そのまま続けて打てるようにする
+    if (state.view === 'draft' && state.draft?.ta.isConnected) state.draft.ta.focus({ preventScroll: true });
   }
 
   // ---------- キーの一覧の別ウィンドウ (C-?) ----------
@@ -2778,6 +2795,9 @@
     const ta = h('textarea', { class: 'exm-draft', spellcheck: 'false', autocomplete: 'off' });
     ta.value = readCompose(root, editor);
     const d = { root, editor, ta, dirty: false, seq: [], uarg: null, busy: false, sending: false };
+    // Emacs 風の編集 (editCommands): mark はマークの位置 (null はなし)、markActive はマークから point までを選んで見せているか、
+    // last は直前のコマンド (続けて切り取ると 1 件にまとめる)、before はマークを編集に合わせて動かすための前の値
+    Object.assign(d, { mark: null, markActive: false, last: null, before: ta.value });
     d.synced = ta.value;
     d.syncedBody = editorText(editor);
     state.draft = d;
@@ -2791,6 +2811,23 @@
         modeFrame = 0;
         if (state.draft === d && state.view === 'draft') renderDraftMode();
       });
+    });
+    ta.addEventListener('input', () => {
+      // マークは編集に合わせて動かす (Emacs のマーカーと同じ)。編集したらリージョンは見せない
+      if (d.mark != null) d.mark = exmEdit.shift(d.before, ta.value, d.mark);
+      d.before = ta.value;
+      d.markActive = false;
+    });
+    // クリックでカーソルを動かしたら、リージョンは見せない (マークは残す)。切り取りの続きも切る
+    ta.addEventListener('mousedown', () => {
+      d.markActive = false;
+      d.last = null;
+    });
+    // 貼り付け (C-v やメニュー) は、見せているリージョンを置き換えずに point に入れる。貼った文は kill ring にも入れる
+    ta.addEventListener('paste', (e) => {
+      deactivateMark(d);
+      const text = e.clipboardData?.getData('text/plain')?.replace(/\r\n?/g, '\n');
+      if (text && text !== state.killRing[0]) pushKill(text, false);
     });
     ta.addEventListener('keydown', draftKey);
     for (const type of ['keypress', 'keyup']) ta.addEventListener(type, (e) => e.stopPropagation());
@@ -2836,8 +2873,7 @@
   function replaceRange(start, end, text) {
     const ta = state.draft.ta;
     ta.focus({ preventScroll: true });
-    ta.setSelectionRange(start, end);
-    if (!document.execCommand('insertText', false, text)) ta.setRangeText(text, start, end, 'end');
+    replaceText(ta, start, end, text);
     const c = state.draft.comp;
     if (c) c.end = start + text.length;
   }
@@ -2971,7 +3007,7 @@
       clearEcho();
       return true;
     }
-    if (e.key === 'Escape' || (e.ctrlKey && e.key.toLowerCase() === 'g')) {
+    if (e.key === 'Escape' || exmKeyName(e) === 'C-g') {
       e.preventDefault();
       closeCompletions(true);
       echo(t('quit'));
@@ -2994,17 +3030,394 @@
     }
     if (d.comp && completionKey(e)) return;
     if (repeatResize(e, 'message', d)) return e.preventDefault();
-    // テキストを選んでいるときの Ctrl+C / Ctrl+X は、ふつうのコピー・切り取りにする
+    if (MODIFIERS.includes(e.key)) return;
+    // マウスや Shift+矢印で選んだときの Ctrl+C / Ctrl+X は、ふつうのコピー・切り取りにする。
+    // C-SPC のマークで選んでいるときは、C-x C-s などの始まり (Emacs と同じ)
     const name = exmKeyName(e);
-    if (!d.seq.length && (name === 'C-c' || name === 'C-x') && d.ta.selectionStart !== d.ta.selectionEnd) return;
-    runKeymap(e, EXM_KEYMAP.draft, d, { where: 'message' });
+    if (!d.seq.length && (name === 'C-c' || name === 'C-x') && d.ta.selectionStart !== d.ta.selectionEnd && !d.markActive) {
+      d.last = null;
+      return;
+    }
+    // C-u や C-x の途中の C-g も、見せているリージョンをやめる
+    if (name === 'C-g') deactivateMark(d);
+    // C-u 4 a のように、C-u のあとの文字は、その数だけ打つ (Emacs と同じ)
+    const plain = !e.ctrlKey && !e.altKey && !e.metaKey;
+    if (d.uarg && !d.seq.length && plain && e.key.length === 1 && !(/^[0-9]$/.test(e.key) && d.uarg.digits != null)) {
+      e.preventDefault();
+      const n = d.uarg.n;
+      d.uarg = null;
+      clearEcho();
+      insertAtPoint(d, e.key.repeat(n));
+      d.last = null;
+      return;
+    }
+    // マークを見せている間は、矢印や Home / End でもリージョンを広げる (Shift 付きはブラウザのまま)
+    const arrow = plain && !e.shiftKey && !d.seq.length && d.uarg == null && d.markActive && ARROW_COMMANDS[e.key];
+    if (arrow) {
+      e.preventDefault();
+      COMMANDS[arrow]({ arg: null });
+      d.last = arrow;
+      return;
+    }
+    if (runKeymap(e, EXM_KEYMAP.draft, d, { where: 'message' })) return;
+    // キーマップにないキー (文字や Enter など) は、ふつうに入力させる。
+    // マークを見せていれば、選択を置き換えないように point に縮めてから (Emacs の既定と同じ。Backspace / Delete はリージョンを消す)
+    d.last = null;
+    if (!d.markActive || ['Backspace', 'Delete'].includes(e.key)) return;
+    if (e.key.length === 1 || ['Enter', 'Process'].includes(e.key) || e.keyCode === 229) deactivateMark(d);
+    // Ctrl+矢印や PageDown などはブラウザがカーソルを動かして選択を畳むので、リージョンを見せるのもやめる
+    else if (/^(Arrow|Page|Home|End)/.test(e.key)) d.markActive = false;
+  }
+
+  // マークを見せている間の矢印 (Home / End は論理行の端)
+  const ARROW_COMMANDS = {
+    ArrowUp: 'previous-line',
+    ArrowDown: 'next-line',
+    ArrowLeft: 'backward-char',
+    ArrowRight: 'forward-char',
+    Home: 'beginning-of-line',
+    End: 'end-of-line',
+  };
+
+  // ---------- 下書きバッファの Emacs 風の編集 (位置の計算は edit-keys.js) ----------
+  //  マークは transient-mark-mode と同じ。C-SPC でマークを置くと、動かした範囲を選んで見せる (markActive)。
+  //  C-g、文字の入力、切り取りや貼り付け、クリックで見せるのをやめる (マークの位置は残り、C-x C-x や C-w で使える)。
+  //  切り取った文は kill ring (state.killRing。新しいものが先頭) に入れ、システムのクリップボードにも書く。
+  //  kill ring はページを開いている間だけ持ち、保存しない (メールの文を残さない)
+
+  const KILL_RING_MAX = 30;
+  const KILL_COMMANDS = new Set(['kill-line', 'kill-region', 'kill-word', 'backward-kill-word']);
+
+  // 選択を point に縮める
+  function collapse(d) {
+    const p = exmEdit.point(d.ta);
+    d.ta.setSelectionRange(p, p);
+  }
+  // リージョンを見せるのをやめて、選択を point に縮める
+  function deactivateMark(d) {
+    if (!d.markActive) return;
+    d.markActive = false;
+    collapse(d);
+  }
+
+  // [s, e) を text に置き換える (空なら消す)。execCommand なら元に戻せる。使えないときも input を起こす
+  // (下書きの「変更あり」とマークの追従は input で動く)
+  function replaceText(ta, s, e, text) {
+    // 空の範囲を消すことはない (execCommand('delete') は、選択が空だと前の 1 文字を消してしまう)
+    if (s === e && !text) return;
+    ta.setSelectionRange(s, e);
+    if (document.execCommand(text ? 'insertText' : 'delete', false, text)) return;
+    ta.setRangeText(text, s, e, 'end');
+    ta.dispatchEvent(new Event('input'));
+  }
+
+  // point を p へ動かす。リージョンを見せていれば、マークから p までを選ぶ
+  function gotoPoint(d, p) {
+    exmEdit.select(d.ta, d.markActive ? d.mark : null, p);
+    exmEdit.reveal(d.ta);
+  }
+
+  // 位置を計算して動かすコマンド。to(value, point, n) が行き先
+  const moveBy = (to) => ({ arg }) => {
+    const d = state.draft;
+    gotoPoint(d, to(d.ta.value, exmEdit.point(d.ta), arg ?? 1));
+  };
+  const times = (step) => (v, p, n) => {
+    for (let i = 0; i < n; i++) p = step(v, p);
+    return p;
+  };
+
+  // C-n / C-p。見た目の行で動かす (Chrome の getSelection().modify。続けて押す間の横の位置を Chrome が覚えている)
+  const lineMove = (dir) => ({ arg }) => {
+    const d = state.draft;
+    if (!d.markActive && d.ta.selectionStart !== d.ta.selectionEnd) collapse(d); // マウスなどで選んだ範囲は縮める
+    const sel = getSelection();
+    for (let i = 0; i < (arg ?? 1); i++) sel.modify(d.markActive ? 'extend' : 'move', dir, 'line');
+    exmEdit.reveal(d.ta);
+  };
+
+  // M-< / M->。リージョンを見せていなければ、もとの位置にマークを置く (Emacs と同じ)
+  const bufferEdge = (end) => () => {
+    const d = state.draft;
+    if (!d.markActive) {
+      d.mark = exmEdit.point(d.ta);
+      echo(t('markSet'));
+    }
+    gotoPoint(d, end ? d.ta.value.length : 0);
+  };
+
+  function setEditMark() {
+    const d = state.draft;
+    // 続けて押したら、見せるのをやめる (マークは残す)
+    if (d.markActive && d.last === 'set-mark') {
+      deactivateMark(d);
+      return echo(t('markDeactivated'));
+    }
+    const p = exmEdit.point(d.ta);
+    d.mark = p;
+    d.markActive = true;
+    d.ta.setSelectionRange(p, p);
+    echo(t('markSet'));
+  }
+
+  function exchangePointAndMark() {
+    const d = state.draft;
+    if (d.mark == null) return echo(t('noMark'), 'exm-warn');
+    const p = exmEdit.point(d.ta);
+    const to = d.mark;
+    d.mark = p;
+    d.markActive = true;
+    gotoPoint(d, to);
+  }
+
+  function markWholeBuffer() {
+    const d = state.draft;
+    d.mark = d.ta.value.length;
+    d.markActive = true;
+    gotoPoint(d, 0);
+  }
+
+  // リージョン [始まり, 終わり]。マウスなどで選んでいれば、その選択。なければマークから point まで (null はマークがない)
+  function region(d) {
+    const ta = d.ta;
+    if (ta.selectionStart !== ta.selectionEnd) return [ta.selectionStart, ta.selectionEnd];
+    if (d.mark == null) return null;
+    const p = ta.selectionStart;
+    return [Math.min(p, d.mark), Math.max(p, d.mark)];
+  }
+
+  // kill ring に入れる。chain なら、いちばん新しいものにつなぐ (C-k を続けて押したとき)。
+  // 前へ切り取るとき (M-DEL) は前に付ける
+  function pushKill(text, chain, before = false) {
+    const ring = state.killRing;
+    state.yankAt = 0;
+    // textarea は CRLF を LF にして入れるので、長さ (M-y で入れ替える範囲) が合うように先にそろえる
+    text = text.replace(/\r\n?/g, '\n');
+    if (chain && ring.length) ring[0] = before ? text + ring[0] : ring[0] + text;
+    else {
+      ring.unshift(text);
+      ring.length = Math.min(ring.length, KILL_RING_MAX);
+    }
+  }
+
+  // システムのクリップボードに書く。いま選んでいる範囲の copy を起こし、その中で書く文を差し替える (同期で書けて、許可も要らない)。
+  // 書けなかったときは Clipboard API で書く (書けなくても kill ring には残るので、知らせない)
+  let ownCopy = null;
+  function copyOut(text) {
+    ownCopy = text;
+    let done = false;
+    try {
+      done = document.execCommand('copy') && ownCopy == null;
+    } catch {
+      // 書けない
+    }
+    ownCopy = null;
+    if (!done) navigator.clipboard?.writeText(text).catch(() => {});
+  }
+
+  // 知らせて、コマンドが何もしなかったことにする (false を返すと、runKeymap は直前のコマンドを覚えない。
+  // 断られた切り取りのあとの切り取りは、前の 1 件につながない)
+  const fail = (key) => {
+    echo(t(key), 'exm-warn');
+    return false;
+  };
+
+  // [s, e) を切り取る。区切り行を壊すなら断る (Emacs の Text is read-only と同じく、何もしない)。
+  // 直前のコマンド (d.last。runKeymap はコマンドを呼んだ後で入れ替えるので、ここでは前のもの) も切り取りなら、
+  // kill ring の同じ 1 件につなぐ。切り取れたら真
+  function killText(d, s, e, before = false) {
+    const v = d.ta.value;
+    if (s === e) return false;
+    if (!sepIntact(v.slice(0, s) + v.slice(e))) return fail('readOnly');
+    pushKill(v.slice(s, e), KILL_COMMANDS.has(d.last), before);
+    d.markActive = false;
+    d.ta.setSelectionRange(s, e);
+    copyOut(state.killRing[0]);
+    replaceText(d.ta, s, e, '');
+    exmEdit.reveal(d.ta);
+    return true;
+  }
+
+  function killLine({ arg }) {
+    const d = state.draft;
+    deactivateMark(d);
+    const v = d.ta.value;
+    const p = exmEdit.point(d.ta);
+    if (arg != null && arg <= 0) return false;
+    if (p >= v.length) return fail('endOfBuffer');
+    return killText(d, p, exmEdit.killLineEnd(v, p, arg));
+  }
+
+  function killRegion() {
+    const d = state.draft;
+    const r = region(d);
+    if (!r) return fail('noMark');
+    return killText(d, r[0], r[1]);
+  }
+
+  function killWord({ arg }) {
+    const d = state.draft;
+    deactivateMark(d);
+    const p = exmEdit.point(d.ta);
+    return killText(d, p, exmEdit.forwardWord(d.ta.value, p, arg ?? 1));
+  }
+
+  function backwardKillWord({ arg }) {
+    const d = state.draft;
+    deactivateMark(d);
+    const p = exmEdit.point(d.ta);
+    return killText(d, exmEdit.backwardWord(d.ta.value, p, arg ?? 1), p, true);
+  }
+
+  // M-w。消さずに kill ring とクリップボードに入れ、リージョンを見せるのをやめる
+  function copyRegion() {
+    const d = state.draft;
+    const r = region(d);
+    if (!r) return fail('noMark');
+    const p = exmEdit.point(d.ta);
+    const text = d.ta.value.slice(r[0], r[1]);
+    d.markActive = false;
+    if (text) {
+      pushKill(text, false);
+      d.ta.setSelectionRange(r[0], r[1]);
+      copyOut(text);
+    }
+    d.ta.setSelectionRange(p, p);
+  }
+
+  // point に文を入れる (区切り行の中なら断る)。選んでいる範囲は置き換えない。入れたら真
+  function insertAtPoint(d, text) {
+    d.markActive = false;
+    collapse(d);
+    const ta = d.ta;
+    const p = ta.selectionStart;
+    const v = ta.value;
+    if (!sepIntact(v.slice(0, p) + text + v.slice(p))) return fail('readOnly');
+    replaceText(ta, p, p, text);
+    exmEdit.reveal(ta);
+    return true;
+  }
+
+  // C-y。入れた文の始まりにマークを置く (見せない。Emacs と同じ)。M-y で入れ替える範囲を d.yank に覚える
+  function yank() {
+    const d = state.draft;
+    const text = state.killRing[state.yankAt];
+    if (text == null) return fail('killRingEmpty');
+    const p = exmEdit.point(d.ta);
+    if (!insertAtPoint(d, text)) return false;
+    d.mark = p;
+    d.yank = { s: p, e: p + text.length };
+    return true;
+  }
+
+  // M-y。C-y (か M-y) の直後だけ、入れた文を kill ring の 1 つ前のものに入れ替える (最後まで行ったら最初に戻る)。
+  // 回した位置は覚えておき、次の C-y もそこから貼る (Emacs と同じ)
+  function yankPop() {
+    const d = state.draft;
+    const y = d.yank;
+    if (!['yank', 'yank-pop'].includes(d.last) || !y) return fail('notYank');
+    const ring = state.killRing;
+    const idx = (state.yankAt + 1) % ring.length;
+    const text = ring[idx];
+    const v = d.ta.value;
+    if (!sepIntact(v.slice(0, y.s) + text + v.slice(y.e))) return fail('readOnly');
+    replaceText(d.ta, y.s, y.e, text);
+    state.yankAt = idx;
+    d.mark = y.s;
+    d.yank = { s: y.s, e: y.s + text.length };
+    exmEdit.reveal(d.ta);
+    return true;
+  }
+
+  // C-d。リージョンを見せていれば、それを消す。kill ring には入れない
+  function deleteChar({ arg }) {
+    const d = state.draft;
+    const ta = d.ta;
+    const v = ta.value;
+    const s = ta.selectionStart;
+    let e = ta.selectionEnd;
+    if (s === e) {
+      if (s >= v.length) return fail('endOfBuffer');
+      e = times(exmEdit.nextChar)(v, s, arg ?? 1);
+    }
+    if (!sepIntact(v.slice(0, s) + v.slice(e))) return fail('readOnly');
+    d.markActive = false;
+    replaceText(ta, s, e, '');
+    exmEdit.reveal(ta);
+    return true;
+  }
+
+  // C-o。改行を入れて、カーソルは前に残す
+  function openLine({ arg }) {
+    const d = state.draft;
+    const p = exmEdit.point(d.ta);
+    if (!insertAtPoint(d, '\n'.repeat(arg ?? 1))) return false;
+    d.ta.setSelectionRange(p, p);
+    return true;
+  }
+
+  function undoEdit() {
+    const d = state.draft;
+    deactivateMark(d);
+    document.execCommand('undo');
+    exmEdit.reveal(d.ta);
+  }
+
+  const editCommands = {
+    'beginning-of-line': moveBy((v, p) => exmEdit.lineStart(v, p)),
+    'end-of-line': moveBy((v, p) => exmEdit.lineEnd(v, p)),
+    'forward-char': moveBy(times(exmEdit.nextChar)),
+    'backward-char': moveBy(times(exmEdit.prevChar)),
+    'forward-word': moveBy((v, p, n) => exmEdit.forwardWord(v, p, n)),
+    'backward-word': moveBy((v, p, n) => exmEdit.backwardWord(v, p, n)),
+    'next-line': lineMove('forward'),
+    'previous-line': lineMove('backward'),
+    'beginning-of-buffer': bufferEdge(false),
+    'end-of-buffer': bufferEdge(true),
+    'set-mark': setEditMark,
+    'exchange-point-and-mark': exchangePointAndMark,
+    'mark-whole-buffer': markWholeBuffer,
+    'kill-line': killLine,
+    'kill-region': killRegion,
+    'kill-word': killWord,
+    'backward-kill-word': backwardKillWord,
+    'copy-region': copyRegion,
+    yank,
+    'yank-pop': yankPop,
+    newline: ({ arg }) => insertAtPoint(state.draft, '\n'.repeat(arg ?? 1)),
+    'delete-char': deleteChar,
+    'open-line': openLine,
+    'undo-edit': undoEdit,
+  };
+
+  // ページの中でコピー・切り取りした文 (メッセージ欄で選んで Ctrl+C など) も kill ring に入れる。C-y で返信に貼れる
+  for (const type of ['copy', 'cut']) {
+    document.addEventListener(
+      type,
+      (e) => {
+        if (ownCopy != null) {
+          // 自分の切り取り (copyOut) のときは、kill ring の 1 件をそのままクリップボードに書く
+          e.clipboardData?.setData('text/plain', ownCopy);
+          e.preventDefault();
+          ownCopy = null;
+          return;
+        }
+        if (!state.on || !alive()) return;
+        const el = e.target;
+        if (isElement(el) && el.type === 'password') return;
+        const field = isElement(el) && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT');
+        const text = field ? el.value.slice(el.selectionStart ?? 0, el.selectionEnd ?? 0) : String(getSelection() || '');
+        if (text) pushKill(text, false);
+      },
+      true,
+    );
   }
 
   // 区切り行 (--text follows this line--) は Emacs の読み取り専用の文字のように、変えたり消したりできなくする。
   //  入力の前に、入力後の内容を計算して区切り行が崩れるなら止める。計算できない入力 (日本語の変換など) は、
   //  入力の後で確かめて元に戻す
+  const sepIntact = (v) => v.split('\n').includes(DRAFT_SEP);
   function protectSeparator(ta) {
-    const intact = (v) => v.split('\n').includes(DRAFT_SEP);
     let good = { value: ta.value, start: 0, end: 0 };
     const deny = () => echo(t('readOnly'), 'exm-warn');
     ta.addEventListener('beforeinput', (e) => {
@@ -3029,14 +3442,14 @@
         else if (back) s = s === lineStart ? Math.max(0, s - 1) : lineStart; // 単語・行の削除は、多めに見積もる
         else en = en === lineEnd ? Math.min(v.length, en + 1) : lineEnd;
       } else if (!type.startsWith('delete')) return;
-      if (!intact(v.slice(0, s) + ins + v.slice(en))) {
+      if (!sepIntact(v.slice(0, s) + ins + v.slice(en))) {
         e.preventDefault();
         deny();
       }
     });
     ta.addEventListener('input', (e) => {
       // 内容の分からない入力 (日本語の変換など) の後も、戻す先を新しくしておく
-      if (intact(ta.value)) {
+      if (sepIntact(ta.value)) {
         good = { value: ta.value, start: ta.selectionStart, end: ta.selectionEnd };
         return;
       }
@@ -3289,6 +3702,7 @@
         return;
       }
       if (e.isComposing) return;
+      if (miniEditKey(e, input)) return;
       if (e.key === 'Enter') finish(input.value.trim());
       else if (quitKey(e)) {
         e.preventDefault();
@@ -3310,6 +3724,35 @@
     input.focus();
     // 初期値があれば、カーソルは末尾に (そのまま書き足せるように)
     if (initial) input.setSelectionRange(initial.length, initial.length);
+  }
+
+  // ミニバッファの入力欄での Emacs の編集キー (1 行なので、行の移動とマークはない)。
+  // ブラウザの画面を開く Ctrl キー (専用ウィンドウの C-w / C-n など) は、割り当てがなくても止める。キーを使ったら真
+  const MINI_MOVE = {
+    'C-a': () => 0,
+    'C-e': (v) => v.length,
+    'C-f': exmEdit.nextChar,
+    'C-b': exmEdit.prevChar,
+    'M-f': (v, p) => exmEdit.forwardWord(v, p),
+    'M-b': (v, p) => exmEdit.backwardWord(v, p),
+  };
+  function miniEditKey(e, input) {
+    const name = exmKeyName(e);
+    const v = input.value;
+    const p = input.selectionStart;
+    if (MINI_MOVE[name]) {
+      const to = MINI_MOVE[name](v, p);
+      input.setSelectionRange(to, to);
+    } else if (name === 'C-k') {
+      if (p < v.length) pushKill(v.slice(p), false);
+      replaceText(input, p, v.length, '');
+    } else if (name === 'C-d') replaceText(input, p, input.selectionEnd > p ? input.selectionEnd : exmEdit.nextChar(v, p), '');
+    else if (name === 'C-y') {
+      const text = state.killRing[state.yankAt];
+      if (text != null) replaceText(input, p, input.selectionEnd, text.replace(/\n/g, ' '));
+    } else if (!browserCtrl(e)) return false;
+    e.preventDefault();
+    return true;
   }
 
   function gotoFolder() {
@@ -3432,14 +3875,23 @@
     widen: resizeCommand('}'),
     narrow: resizeCommand('{'),
     taller: resizeCommand('^'),
-    quit: () => echo(t('quit')),
+    quit: () => {
+      // 下書きでは、見せているリージョンもやめる (Emacs の keyboard-quit と同じ)
+      if (state.view === 'draft' && state.draft) deactivateMark(state.draft);
+      echo(t('quit'));
+    },
+    'own-window': ownWindow,
     // 下書きバッファ
+    ...editCommands,
+    complete: () => {
+      deactivateMark(state.draft);
+      draftTab();
+    },
     send: () => draftSend(),
     kill: () => draftKill(),
     'save-exit': () => draftSaveExit(),
     save: () => draftSave(),
     'back-to-gmail': () => setOn(false), // 下書きを書き写して Gmail の画面に戻る
-    complete: () => draftTab(),
     ignore: () => {},
   };
 
@@ -3452,8 +3904,9 @@
     state.focus === 'folder' && (entry === EXM_KEYMAP.summary.m || SUMMARY_ONLY.has(entry)) ? t('summaryOnly') : '';
 
   // Emacs の癖で押しがちな Ctrl キーのうち、ブラウザが別の画面を開くもの (C-u ソースの表示、C-s 保存、C-p 印刷、
-  // C-o ファイルを開く、C-d ブックマーク、C-h 履歴、C-j ダウンロード)。割り当てがなくてもブラウザには渡さない
-  const BROWSER_CTRL = new Set(['u', 's', 'p', 'o', 'd', 'h', 'j']);
+  // C-o ファイルを開く、C-d ブックマーク、C-h 履歴、C-j ダウンロード、C-w と C-n は専用ウィンドウで、ウィンドウを閉じる・開く)。
+  // 割り当てがなくてもブラウザには渡さない
+  const BROWSER_CTRL = new Set(['u', 's', 'p', 'o', 'd', 'h', 'j', 'w', 'n']);
   const browserCtrl = (e) => e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && BROWSER_CTRL.has(e.key.toLowerCase());
 
   // キーマップ map を、押したキーでたどる (Emacs と同じ)。続きのキーマップに来たら次のキーを待ち (エコー欄に C-x- のように出す)、
@@ -3475,6 +3928,7 @@
     if (!entry && !pending) {
       if (!browserCtrl(e)) return false;
       e.preventDefault();
+      holder.last = null;
       echo(t('undefinedKey', name), 'exm-warn');
       return true;
     }
@@ -3503,6 +3957,7 @@
     if (!entry) {
       const keys = `${typed()} ${name}`;
       reset();
+      holder.last = null;
       echo(t('undefinedKey', keys), 'exm-warn');
       return true;
     }
@@ -3519,7 +3974,8 @@
     }
     reset();
     clearEcho();
-    COMMANDS[entry]({ arg: u ? u.n : null, where, holder });
+    // 直前のコマンド (下書きの C-k を続けたときや M-y で使う)。何もしなかったコマンド (false を返したもの) は覚えない
+    holder.last = COMMANDS[entry]({ arg: u ? u.n : null, where, holder }) === false ? null : entry;
     return true;
   }
 
@@ -3633,6 +4089,11 @@
     }
   }
   addEventListener('keydown', onKeydown, true);
+
+  // 書き写していない下書きがあるときは、タブやウィンドウを閉じる前に確かめる (C-w の押し間違いなどで消えないように)
+  addEventListener('beforeunload', (e) => {
+    if (alive() && state.draft?.dirty) e.preventDefault();
+  });
 
   for (const type of ['keypress', 'keyup']) {
     addEventListener(

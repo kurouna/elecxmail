@@ -74,6 +74,26 @@
   }
   const tmarks = () => $$('.exm-summary-buf .exm-tmark').map((e) => e.textContent);
 
+  // 下書きの Emacs 風の編集: 中身を text にして、| の位置にカーソルを置く
+  const SEP = '--text follows this line--';
+  const HEAD = `To: a@example.com\nSubject: hi\n${SEP}\n`;
+  async function editDraft(text) {
+    const area = await newDraft();
+    const pos = text.indexOf('|');
+    area.value = text.replace('|', '');
+    area.dispatchEvent(new Event('input'));
+    area.focus();
+    area.setSelectionRange(pos, pos);
+    return area;
+  }
+  const keyCode = (k) => (/^[a-z]$/i.test(k) ? `Key${k.toUpperCase()}` : undefined);
+  const C = (k, area, o = {}) => key(k, { ctrlKey: true, code: keyCode(k), ...o }, area);
+  const M = (k, area, o = {}) => key(k, { altKey: true, code: keyCode(k), ...o }, area);
+  const at = (area) => JSON.stringify([area.selectionStart, area.selectionEnd]);
+  const b0 = (area) => area.value.indexOf(SEP) + SEP.length + 1; // 本文の先頭
+  // 選んでいる範囲を text にする (ふつうの入力と同じく input が起きる)
+  const replaceAll = (area, text) => document.execCommand(text ? 'insertText' : 'delete', false, text);
+
   // ラベル: Gmail もどきのラベルの名前 (仕事、仕事/報告、旅行)
   const LB = () => (window.FX.lang === 'ja' ? { work: '仕事', reports: '仕事/報告', travel: '旅行', tr: '旅', family: '家族' } : { work: 'Work', reports: 'Work/Reports', travel: 'Travel', tr: 'Tr', family: 'Family' });
   // o で refile 先を答える (空なら既定の行き先)
@@ -1410,7 +1430,7 @@
       name: 'keymap: the key list keeps the order of the keymap in each row',
       async run() {
         keys('?');
-        eq(chipsOf(document, 'help_move'), 'j|k|n|p|↑|↓', 'move');
+        eq(chipsOf(document, 'help_move'), 'j|k|n|p|↑|↓|C-n|C-p', 'move');
         eq(chipsOf(document, 'help_scroll'), 'Space|C-v|Backspace|S-Space|<|>', 'scroll');
         eq(chipsOf(document, 'help_reply'), 'a|A|C-u a|f', 'reply');
         eq(chipsOf(document, 'help_folder'), 'q|Tab|S-Tab|g', 'folder');
@@ -1456,24 +1476,712 @@
         await until(() => $('.exm-summary-buf .exm-shown'), 2000, 'shown again');
       },
     },
-    ...['u', 's', 'p', 'o', 'd', 'h', 'j'].map((k) => ({
+    // 割り当てのない Ctrl キーも、ブラウザの画面を開くものは止める (C-w / C-n は専用ウィンドウで、ウィンドウを閉じる・開く)。
+    // 割り当てのあるもの (サマリの C-u C-p C-n、下書きの C-u C-p C-o C-d C-w C-n C-j) は、それぞれのコマンドになる
+    ...['u', 's', 'p', 'o', 'd', 'h', 'j', 'w', 'n'].map((k) => ({
       name: `keys: C-${k} does not reach the browser (summary and draft)`,
       async run() {
         const e1 = key(k, { ctrlKey: true, code: `Key${k.toUpperCase()}` });
         ok(e1.defaultPrevented, 'summary');
-        if (k !== 'u') eq(echo(), t('undefinedKey', `C-${k}`), 'echo');
+        if (!'upn'.includes(k)) eq(echo(), t('undefinedKey', `C-${k}`), 'echo');
         key('g', { ctrlKey: true });
         const area = await newDraft();
         const e2 = key(k, { ctrlKey: true, code: `Key${k.toUpperCase()}` }, area);
         ok(e2.defaultPrevented, 'draft');
-        eq(echo(), t('undefinedKey', `C-${k}`), 'draft echo');
+        if (!'upodwnj'.includes(k)) eq(echo(), t('undefinedKey', `C-${k}`), 'draft echo');
       },
     })),
     {
-      name: 'keys: editing keys in the draft still work (C-a C-c C-v are not blocked)',
+      name: 'keys: editing keys in the draft still work (C-c C-v C-z are not blocked)',
       async run() {
         const area = await newDraft();
-        for (const k of ['a', 'v', 'z']) ok(!key(k, { ctrlKey: true }, area).defaultPrevented, `C-${k}`);
+        for (const k of ['v', 'z']) ok(!key(k, { ctrlKey: true }, area).defaultPrevented, `C-${k}`);
+      },
+    },
+
+    // ---------- 下書きの Emacs 風の編集 (edit-keys.js) ----------
+    {
+      name: 'edit: C-a C-e go to the ends of the logical line, C-f C-b move by a character',
+      async run() {
+        const long = 'word '.repeat(60).trim();
+        const area = await editDraft(`${HEAD}ab|c 😀d\n${long}\n`);
+        const b = HEAD.length;
+        C('e', area);
+        eq(at(area), JSON.stringify([b + 7, b + 7]), 'C-e');
+        C('b', area);
+        eq(at(area), JSON.stringify([b + 6, b + 6]), 'C-b before d');
+        C('b', area);
+        eq(at(area), JSON.stringify([b + 4, b + 4]), 'C-b over the emoji');
+        C('f', area);
+        eq(at(area), JSON.stringify([b + 6, b + 6]), 'C-f over the emoji');
+        C('a', area);
+        eq(at(area), JSON.stringify([b, b]), 'C-a');
+        // 折り返す長い行でも、論理行の端
+        area.setSelectionRange(b + 20, b + 20);
+        C('e', area);
+        eq(area.selectionStart, b + 8 + long.length, 'C-e on a wrapped line');
+        C('a', area);
+        eq(area.selectionStart, b + 8, 'C-a on a wrapped line');
+      },
+    },
+    {
+      name: 'edit: C-n C-p move by line, M-< M-> go to the ends and set the mark',
+      async run() {
+        const area = await editDraft(`${HEAD}ab|c\ndef\nghi`);
+        const b = HEAD.length;
+        C('n', area);
+        eq(area.selectionStart, b + 6, 'C-n');
+        C('p', area);
+        eq(area.selectionStart, b + 2, 'C-p');
+        M('>', area, { shiftKey: true, code: 'Period' });
+        eq(area.selectionStart, area.value.length, 'M->');
+        eq(echo(), t('markSet'), 'M-> sets the mark');
+        M('<', area, { shiftKey: true, code: 'Comma' });
+        eq(area.selectionStart, 0, 'M-<');
+        // マークは M-< の前の位置 (末尾)
+        key('x', { ctrlKey: true }, area);
+        key('x', { ctrlKey: true }, area);
+        eq(at(area), JSON.stringify([0, area.value.length]), 'C-x C-x goes back and shows the region');
+      },
+    },
+    {
+      name: 'edit: Mac Option+Shift+, is M-<',
+      async run() {
+        const area = await editDraft(`${HEAD}abc|`);
+        key('¯', { altKey: true, shiftKey: true, code: 'Comma' }, area);
+        eq(area.selectionStart, 0, 'M-<');
+      },
+    },
+    {
+      name: 'edit: C-SPC then moves extend the region, C-g clears it, typing does not replace it',
+      async run() {
+        const area = await editDraft(`${HEAD}|abcdef`);
+        const b = HEAD.length;
+        key(' ', { ctrlKey: true }, area);
+        eq(echo(), t('markSet'), 'mark set');
+        C('f', area);
+        C('f', area);
+        eq(at(area), JSON.stringify([b, b + 2]), 'region by C-f');
+        C('e', area);
+        eq(at(area), JSON.stringify([b, b + 6]), 'region by C-e');
+        key('g', { ctrlKey: true }, area);
+        eq(at(area), JSON.stringify([b + 6, b + 6]), 'C-g clears the region at point');
+        key(' ', { ctrlKey: true }, area);
+        C('b', area);
+        const typed = key('x', {}, area);
+        ok(!typed.defaultPrevented, 'the letter is typed');
+        eq(at(area), JSON.stringify([b + 5, b + 5]), 'typing collapses to point first');
+        // 日本語入力の始まりのキー (Process) も同じ
+        key(' ', { ctrlKey: true }, area);
+        C('b', area);
+        key('Process', { keyCode: 229 }, area);
+        eq(at(area), JSON.stringify([b + 4, b + 4]), 'IME start collapses to point');
+      },
+    },
+    {
+      name: 'edit: C-SPC twice deactivates, arrows extend while the mark is shown',
+      async run() {
+        const area = await editDraft(`${HEAD}|abc\ndef`);
+        const b = HEAD.length;
+        key(' ', { ctrlKey: true }, area);
+        key('ArrowRight', {}, area);
+        key('ArrowDown', {}, area);
+        eq(at(area), JSON.stringify([b, b + 5]), 'arrows extend');
+        key('End', {}, area);
+        eq(at(area), JSON.stringify([b, b + 7]), 'End extends to the end of the line');
+        key(' ', { ctrlKey: true }, area);
+        key(' ', { ctrlKey: true }, area);
+        eq(echo(), t('markDeactivated'), 'second C-SPC');
+        eq(at(area), JSON.stringify([b + 7, b + 7]), 'no region');
+        ok(!key('ArrowLeft', {}, area).defaultPrevented, 'arrows are the browser\'s again');
+      },
+    },
+    {
+      name: 'edit: C-k kills to the end of the line, C-k C-k joins, C-y yanks it back',
+      async run() {
+        const area = await editDraft(`${HEAD}|abc\ndef\n  \nghi`);
+        const b = HEAD.length;
+        C('k', area);
+        eq(area.value.slice(b), '\ndef\n  \nghi', 'rest of the line');
+        C('k', area);
+        eq(area.value.slice(b), 'def\n  \nghi', 'the newline at the end of a line');
+        C('e', area);
+        C('k', area);
+        eq(area.value.slice(b), 'def  \nghi', 'joins the next line');
+        C('k', area);
+        eq(area.value.slice(b), 'defghi', 'a line of only spaces goes with its newline');
+        // 続けた C-k は 1 件 (C-e で切れる)
+        C('y', area);
+        eq(area.value.slice(b), 'def\n  \nghi', 'C-y gives the last chain');
+        C('a', area);
+        C('y', area);
+        eq(area.value.slice(b), 'def\n  \n\n  \nghi', 'still the same chain');
+        C('n', area);
+        C('n', area);
+        C('e', area);
+        C('k', area);
+        C('k', area);
+        C('k', area);
+        C('k', area);
+        C('k', area);
+        eq(echo(), t('endOfBuffer'), 'C-k at the end');
+        area.setSelectionRange(b, b);
+        C('y', area);
+        ok(area.value.slice(b).startsWith('\n  \ndef'), 'C-k at the end did not add an empty kill');
+      },
+    },
+    {
+      name: 'edit: C-u 2 C-k, C-u 3 C-f, C-u 4 a',
+      async run() {
+        const area = await editDraft(`${HEAD}|a1\na2\na3`);
+        const b = HEAD.length;
+        C('u', area);
+        key('2', {}, area);
+        C('k', area);
+        eq(area.value.slice(b), 'a3', 'two lines');
+        C('u', area);
+        key('3', {}, area);
+        C('f', area);
+        eq(area.selectionStart, b + 2, 'three characters (stops at the end)');
+        C('u', area);
+        const e = key('x', {}, area);
+        ok(e.defaultPrevented, 'C-u x is ours');
+        eq(area.value.slice(b), 'a3xxxx', 'four x');
+      },
+    },
+    {
+      name: 'edit: C-w kills the region, M-w copies it, both need a mark',
+      async run() {
+        const area = await editDraft(`${HEAD}|one two`);
+        const b = HEAD.length;
+        C('w', area);
+        eq(echo(), t('noMark'), 'no mark');
+        key(' ', { ctrlKey: true }, area);
+        M('f', area);
+        M('w', area, { code: 'KeyW' });
+        eq(at(area), JSON.stringify([b + 3, b + 3]), 'M-w leaves the text and the region');
+        eq(area.value.slice(b), 'one two', 'nothing deleted');
+        C('e', area);
+        C('y', area);
+        eq(area.value.slice(b), 'one twoone', 'M-w copied');
+        // マークは C-y の始まりに残る。C-w で入れたばかりの文を切り取る
+        C('w', area);
+        eq(area.value.slice(b), 'one two', 'C-w from the yank mark');
+      },
+    },
+    {
+      name: 'edit: a mouse selection is the region for C-w even with an old mark',
+      async run() {
+        const area = await editDraft(`${HEAD}|abcdef`);
+        const b = HEAD.length;
+        key(' ', { ctrlKey: true }, area);
+        key('g', { ctrlKey: true }, area);
+        area.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        area.setSelectionRange(b + 3, b + 5);
+        C('w', area);
+        eq(area.value.slice(b), 'abcf', 'the selection, not mark to point');
+      },
+    },
+    {
+      name: 'edit: the mark moves with edits before it',
+      async run() {
+        const area = await editDraft(`${HEAD}ab|cd`);
+        const b = HEAD.length;
+        key(' ', { ctrlKey: true }, area);
+        key('g', { ctrlKey: true }, area);
+        area.setSelectionRange(b, b);
+        document.execCommand('insertText', false, 'XYZ');
+        C('e', area);
+        key('x', { ctrlKey: true }, area);
+        key('x', { ctrlKey: true }, area);
+        eq(area.selectionStart, b + 5, 'mark after the insert');
+      },
+    },
+    {
+      name: 'edit: kills and yanks that would break the separator are refused',
+      async run() {
+        const area = await editDraft(`To: a@example.com\nSubject: hi|\n${SEP}\nbody`);
+        const before = area.value;
+        C('k', area);
+        eq(echo(), t('readOnly'), 'C-k into the separator');
+        eq(area.value, before, 'unchanged');
+        key(' ', { ctrlKey: true }, area);
+        C('n', area);
+        C('n', area);
+        C('w', area);
+        eq(echo(), t('readOnly'), 'C-w over the separator');
+        eq(area.value, before, 'unchanged');
+        C('y', area);
+        eq(echo(), t('killRingEmpty'), 'nothing was killed');
+        const s = before.indexOf(SEP) + 4;
+        area.setSelectionRange(b0(area), b0(area));
+        M('d', area, { code: 'KeyD' });
+        area.setSelectionRange(s, s);
+        C('y', area);
+        eq(echo(), t('readOnly'), 'C-y inside the separator');
+        C('d', area);
+        eq(echo(), t('readOnly'), 'C-d inside the separator');
+        eq(area.value, before.replace('body', ''), 'only M-d deleted');
+      },
+    },
+    {
+      name: 'edit: C-y with a region shown puts the text at point and keeps the region text',
+      async run() {
+        const area = await editDraft(`${HEAD}|abc`);
+        const b = HEAD.length;
+        C('k', area);
+        document.execCommand('insertText', false, 'xyz');
+        C('a', area);
+        key(' ', { ctrlKey: true }, area);
+        C('f', area);
+        C('y', area);
+        eq(area.value.slice(b), 'xabcyz', 'inserted at point');
+        eq(area.selectionStart, area.selectionEnd, 'no region');
+      },
+    },
+    {
+      name: 'edit: M-f M-b M-d move and kill by words (Japanese too)',
+      async run() {
+        const area = await editDraft(`${HEAD}|hello, world 日本語の文`);
+        const b = HEAD.length;
+        M('f', area);
+        eq(area.selectionStart, b + 5, 'M-f to the end of hello');
+        M('f', area);
+        eq(area.selectionStart, b + 12, 'M-f over the comma');
+        M('b', area);
+        eq(area.selectionStart, b + 7, 'M-b');
+        area.setSelectionRange(b + 13, b + 13);
+        M('d', area);
+        ok(area.value.length < b + 18 && !area.value.slice(b).startsWith('hello, world 日'), 'M-d kills a Japanese word');
+      },
+    },
+    {
+      name: 'edit: C-d deletes, C-o opens a line, C-/ undoes',
+      async run() {
+        const area = await editDraft(`${HEAD}a|bc`);
+        const b = HEAD.length;
+        C('d', area);
+        eq(area.value.slice(b), 'ac', 'C-d');
+        C('o', area);
+        eq(area.value.slice(b), 'a\nc', 'C-o');
+        eq(area.selectionStart, b + 1, 'C-o keeps the cursor');
+        key('/', { ctrlKey: true, code: 'Slash' }, area);
+        eq(area.value.slice(b), 'ac', 'C-/ undoes C-o');
+        C('e', area);
+        C('d', area);
+        eq(echo(), t('endOfBuffer'), 'C-d at the end');
+      },
+    },
+    {
+      name: 'edit: C-x h selects all, then C-x C-s is still a prefix (not the browser cut)',
+      async run() {
+        const area = await editDraft(`${HEAD}|abc`);
+        key('x', { ctrlKey: true }, area);
+        key('h', {}, area);
+        eq(at(area), JSON.stringify([0, area.value.length]), 'all');
+        const e = key('x', { ctrlKey: true }, area);
+        ok(e.defaultPrevented, 'C-x is ours while the mark is shown');
+        eq(echo(), 'C-x-', 'prefix');
+        key('g', { ctrlKey: true }, area);
+        // マウスで選んだときは、今までどおりブラウザの切り取り
+        area.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        area.setSelectionRange(0, 3);
+        ok(!key('x', { ctrlKey: true }, area).defaultPrevented, 'C-x cuts a mouse selection');
+      },
+    },
+    {
+      name: 'edit: C-e with Japanese input on (Process) still moves',
+      async run() {
+        const area = await editDraft(`${HEAD}|abc`);
+        key('Process', { ctrlKey: true, code: 'KeyE' }, area);
+        eq(area.selectionStart, area.value.length, 'C-e');
+      },
+    },
+    {
+      name: 'edit: M-> scrolls the draft to the cursor',
+      async run() {
+        const area = await editDraft(`${HEAD}|${'line\n'.repeat(200)}end`);
+        area.scrollTop = 0;
+        M('>', area, { shiftKey: true, code: 'Period' });
+        ok(area.scrollTop > 0, 'scrolled down');
+        ok(area.scrollTop + area.clientHeight >= area.scrollHeight - 40, 'to the end');
+        M('<', area, { shiftKey: true, code: 'Comma' });
+        eq(area.scrollTop, 0, 'back to the top');
+      },
+    },
+    {
+      name: 'edit: text copied in the page goes to the kill ring',
+      async run() {
+        keys('SPC');
+        await until(() => $('.exm-message-buf .exm-text'), 3000, 'message');
+        const node = $('.exm-message-buf .exm-text');
+        const r = document.createRange();
+        r.selectNodeContents(node);
+        getSelection().removeAllRanges();
+        getSelection().addRange(r);
+        const text = String(getSelection());
+        document.dispatchEvent(new ClipboardEvent('copy', { bubbles: true }));
+        const area = await editDraft(`${HEAD}|`);
+        C('y', area);
+        eq(area.value.slice(HEAD.length), text, 'yanked the copied text');
+      },
+    },
+    {
+      name: 'edit: C-c w asks to move the tab to its own window',
+      async run() {
+        const fake = window.FX.chrome.runtime;
+        const orig = fake.sendMessage;
+        fake.sendMessage = (m) => {
+          window.FX.messages.push(m);
+          return Promise.resolve(m.type === 'exm-own-window' ? 'popup' : undefined);
+        };
+        try {
+          const area = await editDraft(`${HEAD}|`);
+          key('c', { ctrlKey: true }, area);
+          key('w', {}, area);
+          await until(() => echo() === t('ownWindowOn'), 2000, 'moved');
+          ok(window.FX.messages.some((m) => m.type === 'exm-own-window'), 'message sent');
+          eq(document.activeElement, area, 'focus back in the draft');
+          fake.sendMessage = orig;
+          key('c', { ctrlKey: true }, area);
+          key('w', {}, area);
+          await until(() => echo() === t('ownWindowFailed'), 2000, 'failure shown');
+        } finally {
+          fake.sendMessage = orig;
+        }
+      },
+    },
+    {
+      name: 'edit: C-x C-x needs a mark, C-@ sets it, C-_ and C-x u undo',
+      async run() {
+        const area = await editDraft(`${HEAD}|abc`);
+        const b = HEAD.length;
+        key('x', { ctrlKey: true }, area);
+        key('x', { ctrlKey: true }, area);
+        eq(echo(), t('noMark'), 'no mark yet');
+        key('@', { ctrlKey: true, shiftKey: true, code: 'Digit2' }, area);
+        eq(echo(), t('markSet'), 'C-@');
+        C('e', area);
+        eq(at(area), JSON.stringify([b, b + 3]), 'region from C-@');
+        key('g', { ctrlKey: true }, area);
+        C('o', area);
+        key('_', { ctrlKey: true, shiftKey: true, code: 'Minus' }, area);
+        eq(area.value.slice(b), 'abc', 'C-_');
+        C('o', area);
+        key('x', { ctrlKey: true }, area);
+        key('u', {}, area);
+        eq(area.value.slice(b), 'abc', 'C-x u');
+      },
+    },
+    {
+      name: 'edit: C-SPC with Japanese input on (Process) sets the mark',
+      async run() {
+        const area = await editDraft(`${HEAD}|abc`);
+        key('Process', { ctrlKey: true, code: 'Space' }, area);
+        eq(echo(), t('markSet'), 'mark set');
+        C('f', area);
+        eq(area.selectionEnd - area.selectionStart, 1, 'region');
+      },
+    },
+    {
+      name: 'edit: Alt+Shift+, on a layout where it types ; is not M-<',
+      async run() {
+        const area = await editDraft(`${HEAD}abc|`);
+        const p = area.selectionStart;
+        key(';', { altKey: true, shiftKey: true, code: 'Comma' }, area);
+        eq(area.selectionStart, p, 'did not move');
+      },
+    },
+    {
+      name: 'edit: C-n with the mark shown extends the region',
+      async run() {
+        const area = await editDraft(`${HEAD}|abc\ndef`);
+        const b = HEAD.length;
+        key(' ', { ctrlKey: true }, area);
+        C('n', area);
+        eq(at(area), JSON.stringify([b, b + 4]), 'region to the next line');
+      },
+    },
+    {
+      name: 'edit: Ctrl+arrow and PageDown stop showing the region',
+      async run() {
+        const area = await editDraft(`${HEAD}|abc def`);
+        const b = HEAD.length;
+        key(' ', { ctrlKey: true }, area);
+        C('f', area);
+        ok(!key('ArrowRight', { ctrlKey: true }, area).defaultPrevented, 'the browser moves');
+        area.setSelectionRange(b + 4, b + 4); // ブラウザが動かしたことにする
+        C('f', area);
+        eq(at(area), JSON.stringify([b + 5, b + 5]), 'C-f does not bring the region back');
+      },
+    },
+    {
+      name: 'edit: Tab and paste with the region shown do not replace it; pasted text goes to the kill ring',
+      async run() {
+        const area = await editDraft(`${HEAD}|abc`);
+        const b = HEAD.length;
+        key(' ', { ctrlKey: true }, area);
+        C('f', area);
+        key('Tab', { code: 'Tab' }, area);
+        eq(area.value.slice(b), 'a\tbc', 'tab at point');
+        key(' ', { ctrlKey: true }, area);
+        C('f', area);
+        const dt = new DataTransfer();
+        dt.setData('text/plain', 'pasted');
+        area.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+        eq(area.selectionStart, area.selectionEnd, 'region collapsed before the paste');
+        C('e', area);
+        C('y', area);
+        ok(area.value.endsWith('pasted'), 'C-y gives the pasted text');
+      },
+    },
+    {
+      name: 'edit: text cut in the page goes to the kill ring, password fields do not',
+      async run() {
+        const pw = document.createElement('input');
+        pw.type = 'password';
+        pw.value = 'secret';
+        document.body.append(pw);
+        pw.setSelectionRange(0, 6);
+        pw.dispatchEvent(new ClipboardEvent('cut', { bubbles: true }));
+        const area = await editDraft(`${HEAD}|`);
+        C('y', area);
+        eq(echo(), t('killRingEmpty'), 'password not taken');
+        area.value = `${HEAD}cut me`;
+        area.dispatchEvent(new Event('input'));
+        area.setSelectionRange(HEAD.length, HEAD.length + 3);
+        area.dispatchEvent(new ClipboardEvent('cut', { bubbles: true }));
+        area.setSelectionRange(area.value.length, area.value.length);
+        C('y', area);
+        ok(area.value.endsWith('cut mecut'), 'cut text yanked');
+      },
+    },
+    {
+      name: 'edit: kills chain only after kills that killed',
+      async run() {
+        const area = await editDraft(`${HEAD}|one two three\nfour`);
+        const b = HEAD.length;
+        M('d', area);
+        M('d', area);
+        eq(area.value.slice(b), ' three\nfour', 'two words');
+        C('k', area);
+        C('y', area);
+        eq(area.value.slice(b), 'one two three\nfour', 'M-d M-d C-k are one kill');
+        // C-f を挟むと別の 1 件
+        area.setSelectionRange(b, b);
+        C('k', area);
+        C('f', area);
+        C('k', area);
+        C('y', area);
+        eq(area.value.slice(b), '\nfour', 'only the last kill (four)');
+        // 断られた切り取り (末尾の C-k) のあとは、つながない
+        area.value = `${HEAD}ab cd`;
+        area.dispatchEvent(new Event('input'));
+        area.setSelectionRange(area.value.length, area.value.length);
+        M('Backspace', area);
+        C('k', area);
+        eq(echo(), t('endOfBuffer'), 'refused');
+        M('Backspace', area);
+        eq(area.value.slice(b), '', 'all killed');
+        C('y', area);
+        eq(area.value.slice(b), 'ab ', 'not joined to the kill before the refused one');
+      },
+    },
+    {
+      name: 'edit: M-DEL kills the word before (joined in front), C-j breaks the line',
+      async run() {
+        const area = await editDraft(`${HEAD}one two|`);
+        const b = HEAD.length;
+        M('Backspace', area);
+        M('Backspace', area);
+        eq(area.value.slice(b), '', 'both words');
+        C('y', area);
+        eq(area.value.slice(b), 'one two', 'joined in front, in order');
+        C('j', area);
+        eq(area.value.slice(b), 'one two\n', 'C-j');
+      },
+    },
+    {
+      name: 'edit: M-y right after C-y swaps in the kill before',
+      async run() {
+        const area = await editDraft(`${HEAD}|aa bb`);
+        const b = HEAD.length;
+        M('y', area, { code: 'KeyY' });
+        eq(echo(), t('notYank'), 'M-y needs a C-y first');
+        M('d', area);
+        C('f', area);
+        M('d', area);
+        eq(area.value.slice(b), ' ', 'two kills');
+        C('y', area);
+        eq(area.value.slice(b), ' bb', 'C-y gives the newest');
+        M('y', area, { code: 'KeyY' });
+        eq(area.value.slice(b), ' aa', 'M-y gives the one before');
+        // 次の C-y は、M-y で回したところから (Emacs と同じ)
+        C('e', area);
+        C('y', area);
+        eq(area.value.slice(b), ' aaaa', 'C-y after M-y yanks the rotated one');
+        M('y', area, { code: 'KeyY' });
+        eq(area.value.slice(b), ' aabb', 'and round again');
+      },
+    },
+    {
+      name: 'edit: CRLF from a paste is yanked as LF, and M-y replaces just that text',
+      async run() {
+        const area = await editDraft(`${HEAD}|xyz`);
+        const b = HEAD.length;
+        M('d', area);
+        const dt = new DataTransfer();
+        dt.setData('text/plain', 'a\r\nb');
+        area.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+        area.value = `${HEAD}|tail`.replace('|', '');
+        area.dispatchEvent(new Event('input'));
+        area.setSelectionRange(b, b);
+        C('y', area);
+        eq(area.value.slice(b), 'a\nbtail', 'LF');
+        M('y', area, { code: 'KeyY' });
+        eq(area.value.slice(b), 'xyztail', 'M-y keeps the text after it');
+        // 同じ文 (CRLF) をもう一度貼っても、kill ring に二重には入らない
+        area.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+        area.setSelectionRange(b, b + 3);
+        replaceAll(area, '');
+        // 入っていれば、貼る位置が先頭 (この文) に戻る。入っていなければ、M-y で回した xyz のまま
+        C('y', area);
+        eq(area.value.slice(b), 'xyztail', 'the same paste was not added again');
+      },
+    },
+    {
+      name: 'edit: C-u 3 C-d and C-u 2 C-o',
+      async run() {
+        const area = await editDraft(`${HEAD}|abcdef`);
+        const b = HEAD.length;
+        C('u', area);
+        key('3', {}, area);
+        C('d', area);
+        eq(area.value.slice(b), 'def', 'three deleted');
+        C('u', area);
+        key('2', {}, area);
+        C('o', area);
+        eq(area.value.slice(b), '\n\ndef', 'two lines');
+        eq(area.selectionStart, b, 'cursor stays');
+        // C-u 0 は何もしない (前の文字を消したりしない)
+        C('f', area);
+        for (const k of ['d', 'o', 'j']) {
+          C('u', area);
+          key('0', {}, area);
+          C(k, area);
+        }
+        eq(area.value.slice(b), '\n\ndef', `C-u 0 changes nothing`);
+      },
+    },
+    {
+      name: 'edit: moving does not touch the page outside the overlay (no Gmail re-read)',
+      async run() {
+        const area = await editDraft(`${HEAD}|${'line\n'.repeat(50)}`);
+        const seen = [];
+        const mo = new MutationObserver((ms) => seen.push(...ms.filter((m) => !$('#exm')?.contains(m.target))));
+        mo.observe(document.body, { childList: true, subtree: true });
+        for (let i = 0; i < 5; i++) C('n', area);
+        M('>', area, { shiftKey: true, code: 'Period' });
+        await sleep(50);
+        mo.disconnect();
+        eq(seen.length, 0, 'changes outside the overlay');
+      },
+    },
+    {
+      name: 'edit: the minibuffer takes C-a C-e C-k C-y and stops C-w',
+      async run() {
+        keys('/');
+        const input = await until(() => $('.exm-echo input'), 2000, 'prompt');
+        input.value = 'abc';
+        input.setSelectionRange(3, 3);
+        const k2 = (k, o = {}) => key(k, { code: keyCode(k), ...o }, input);
+        k2('a', { ctrlKey: true });
+        eq(input.selectionStart, 0, 'C-a');
+        k2('e', { ctrlKey: true });
+        eq(input.selectionStart, 3, 'C-e');
+        k2('b', { ctrlKey: true });
+        k2('k', { ctrlKey: true });
+        eq(input.value, 'ab', 'C-k');
+        k2('y', { ctrlKey: true });
+        eq(input.value, 'abc', 'C-y gives the last kill (c)');
+        k2('e', { ctrlKey: true });
+        k2('k', { ctrlKey: true });
+        k2('d', { ctrlKey: true });
+        eq(input.value, 'abc', 'C-k and C-d at the end change nothing');
+        ok(k2('w', { ctrlKey: true }).defaultPrevented, 'C-w does not close the window');
+        ok(k2('n', { ctrlKey: true }).defaultPrevented, 'C-n does not open a window');
+        k2('g', { ctrlKey: true });
+      },
+    },
+    {
+      name: 'edit: C-n and C-p move in the summary too',
+      async run() {
+        const row = () => Number($('.exm-summary-buf .exm-cur').dataset.i);
+        const start = row();
+        key('n', { ctrlKey: true, code: 'KeyN' });
+        eq(row(), start + 1, 'C-n');
+        key('p', { ctrlKey: true, code: 'KeyP' });
+        eq(row(), start, 'C-p');
+      },
+    },
+    {
+      name: 'edit: leaving without a changed draft does not ask',
+      async run() {
+        const e = new Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(e);
+        ok(!e.defaultPrevented, 'no draft');
+      },
+    },
+    {
+      name: 'edit: pure helpers (C-k range, characters, words, the mark after edits)',
+      async run() {
+        const E = window.FX.exmEdit;
+        eq(E.killLineEnd('ab\ncd', 1, null), 2, 'to the end of the line');
+        eq(E.killLineEnd('ab\ncd', 2, null), 3, 'the newline');
+        eq(E.killLineEnd('ab  \ncd', 2, null), 5, 'spaces and the newline');
+        eq(E.killLineEnd('ab\ncd', 0, 2), 5, 'two lines up to the end');
+        eq(E.killLineEnd('ab', 2, null), 2, 'at the end');
+        eq(E.prevChar('a\udc00', 2), 1, 'a lone low surrogate is one character');
+        eq(E.nextChar('😀a', 0), 2, 'emoji forward');
+        eq(E.prevChar('a😀', 3), 1, 'emoji back');
+        eq(E.forwardWord('  ab cd', 0), 4, 'M-f skips spaces');
+        eq(E.backwardWord('ab cd  ', 7), 3, 'M-b');
+        eq(E.shift('abc', 'aXbc', 2), 3, 'insert before the mark');
+        eq(E.shift('abc', 'abXc', 1), 1, 'insert after the mark');
+        eq(E.shift('abcdef', 'af', 3), 1, 'the mark inside a deletion');
+      },
+    },
+    {
+      name: 'edit: background moves the tab to its own window and back to where it was',
+      async run() {
+        const f = window.FX.el('iframe', { src: '/bgpage.html' });
+        document.body.append(f);
+        const bg = await until(() => f.contentWindow?.__bg?.onMessage && f.contentWindow.__bg, 3000, 'background');
+        const c = f.contentWindow.chrome;
+        const moved = [];
+        let type = 'normal';
+        c.windows.get = async (id) => ({ id, type, state: 'normal', left: 10, top: 20, width: 800, height: 600 });
+        c.windows.update = async () => {};
+        c.tabs = { move: async (id, o) => moved.push([id, o]), update: async () => {} };
+        const ask = (tab) => new Promise((r) => bg.onMessage({ type: 'exm-own-window' }, { tab }, r) || r('sync'));
+        eq(await ask({ id: 5, windowId: 1, index: 3 }), 'popup', 'moved to its own window');
+        eq(JSON.stringify(bg.created[0]), JSON.stringify({ tabId: 5, type: 'popup', focused: true, incognito: false, left: 10, top: 20, width: 800, height: 600 }), 'popup with the same place');
+        type = 'popup';
+        eq(await ask({ id: 5, windowId: 7, index: 0 }), 'normal', 'moved back');
+        eq(bg.created[1].type, 'normal', 'through a normal window');
+        eq(JSON.stringify(moved[0]), JSON.stringify([5, { windowId: 1, index: 3 }]), 'into the window it came from');
+        type = 'app';
+        eq(await ask({ id: 6, windowId: 9, index: 0 }), null, 'an app window is left alone');
+        eq(await new Promise((r) => r(bg.onMessage({ type: 'exm-options' }, {}, () => {}))), false, 'no reply kept open for other messages');
+      },
+    },
+    {
+      name: 'edit: leaving with an unsaved draft asks first',
+      async run() {
+        await editDraft(`${HEAD}|x`);
+        const e = new Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(e);
+        ok(e.defaultPrevented, 'asks');
       },
     },
 

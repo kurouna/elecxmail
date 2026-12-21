@@ -773,6 +773,8 @@
   new Function('chrome', scripts.join('\n'))(fake);
   // テストで使うキーの一覧 (help-keys.js の EXM_HELP)
   const keyData = new Function(`${await get('help-keys.js')}\nreturn { EXM_HELP, EXM_KEYMAP, exmHelpKeys };`)();
+  // 下書きの編集の部品 (edit-keys.js) の純粋な関数を、テストから直接呼べるようにする
+  fx.exmEdit = new Function(`${await get('edit-keys.js')}\nreturn exmEdit;`)();
   window.EXM_KEYMAP = keyData.EXM_KEYMAP;
   window.EXM_HELP_CMDS = keyData.EXM_HELP;
   window.EXM_HELP_ROWS = keyData.EXM_HELP.map(([k, cmds]) => (cmds ? [k, keyData.exmHelpKeys(cmds)] : [k]));
