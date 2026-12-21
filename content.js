@@ -295,7 +295,7 @@
     });
     // スレッドのラベル (件名の横の .hN)。隠れた別のスレッドの画面のものは見ない。Gmail のフォルダ (受信トレイ、カテゴリ) は除く (F と揃える)
     const ha = h2.closest('.ha') || h2.parentElement;
-    const labels = [...ha.querySelectorAll('.hN[role="button"]')].filter(shown).map((e) => e.textContent.trim()).filter((n) => n && !systemName(n));
+    const labels = [...(ha?.querySelectorAll('.hN[role="button"]') || [])].filter(shown).map((e) => e.textContent.trim()).filter((n) => n && !systemName(n));
     return { subject: h2.textContent.trim(), tid: h2.getAttribute('data-legacy-thread-id') || '', messages, labels };
   }
 
@@ -1447,11 +1447,12 @@
   const checkedIds = () => visibleRowEls().filter(isChecked).map((el) => rowIds(el).id);
   // Gmail のメニューの項目から、名前 name の項目を選ぶ。title (なければ文字) がちょうど同じものか、
   // なければ大文字・小文字だけが違うものがひとつだけのとき、それ (フォルダ欄に出ていないラベルを違う大きさで打ったとき)
-  function pickItem(items, name) {
-    const nameOf = (i) => i.getAttribute('title') || i.textContent.trim();
-    const exact = items.find((i) => nameOf(i) === name);
+  const pickItem = (items, name) => pickBy(items, name, (i) => i.getAttribute('title') || i.textContent.trim());
+  // list から、名前 (nameOf) が name のものを選ぶ。ちょうど同じものか、なければ大文字・小文字だけが違うものがひとつだけのとき、それ
+  function pickBy(list, name, nameOf = (x) => x) {
+    const exact = list.find((x) => nameOf(x) === name);
     if (exact) return exact;
-    const ci = items.filter((i) => nameOf(i).toLowerCase() === name.toLowerCase());
+    const ci = list.filter((x) => nameOf(x).toLowerCase() === name.toLowerCase());
     return ci.length === 1 ? ci[0] : null;
   }
 
@@ -1539,6 +1540,8 @@
       }
       ui.root.focus({ preventScroll: true });
       const done = !acted ? new Set() : stay ? new Set(reason === '' ? ids : []) : gone();
+      // 一覧から消えた行は、メッセージ欄に出しているものでなくなる (actOnRow と同じ)
+      if (!stay && done.has(state.shownId)) state.shownId = '';
       return { done, reason: reason || '', cancelled: reason === null };
     };
     const els = ids.map(findRowEl);
@@ -1801,12 +1804,14 @@
     refresh();
     renderSummary();
     // C-g で止めたときは、残りの印を残したまま失敗として返す (印を聞いてからフォルダを移るときも、移らない)
+    // まとめて Gmail で 2 つ以上操作したときは、途中で止めたり失敗したりしても、C-/ で戻せるのは最後だけと伝える
+    const undo = batched && gmailOps - ops0 > 1 ? `  ${t('undoLastOnly')}` : '';
     if (cancelled) {
-      echo(t('quit'));
+      echo(t('quit') + undo);
       return false;
     }
-    if (failed) echo(t('execFailed', String(failed)) + (reason ? ` (${reason})` : ''), 'exm-warn');
-    else echo(label + t('done') + (batched && gmailOps - ops0 > 1 ? `  ${t('undoLastOnly')}` : ''));
+    if (failed) echo(t('execFailed', String(failed)) + (reason ? ` (${reason})` : '') + undo, 'exm-warn');
+    else echo(label + t('done') + undo);
     return !failed;
   }
 
@@ -1826,6 +1831,8 @@
     if (hash && location.hash !== hash) location.hash = hash;
   }
   const signed = (s) => `${s.want ? '+' : '-'}%${s.n}`;
+  // o / O と同じく、先頭の % をひとつ外して読む (%%foo は %foo というラベル)
+  const bare = (n) => (n.startsWith('%') ? n.slice(1) : n);
 
   async function labelEdit() {
     if (state.busy) return echo(t('marksBusy'), 'exm-warn');
@@ -1859,7 +1866,7 @@
       complete(v) {
         const i = v.lastIndexOf(',');
         const head = i < 0 ? '' : `${v.slice(0, i).trimEnd()}, `;
-        const part = v.slice(i + 1).trimStart();
+        const part = bare(v.slice(i + 1).trimStart());
         const c = got.names.filter((n) => n.toLowerCase().startsWith(part.toLowerCase()));
         if (!c.length) return { value: v, hint: '' };
         const p = commonPrefix(c);
@@ -1868,9 +1875,9 @@
       onDone(v) {
         const want = [];
         for (const raw of v.split(',')) {
-          const n = raw.trim();
+          const n = bare(raw.trim());
           if (!n) continue;
-          const hit = !systemName(n) && pickName(got.names, n);
+          const hit = !systemName(n) && pickBy(got.names, n);
           if (!hit) {
             backTo(back);
             return echo(t('noSuchLabel', `%${n}`), 'exm-warn');
@@ -1891,13 +1898,6 @@
       onCancel: () => backTo(back),
     });
     if (got.kept.length) showHint(t('commaLabelKept', got.kept.join(', ')));
-  }
-
-  // 名前の一覧 names から、name の名前を探す (ちょうど同じか、大文字・小文字だけが違うものが 1 つ)
-  function pickName(names, name) {
-    if (names.includes(name)) return name;
-    const ci = names.filter((n) => n.toLowerCase() === name.toLowerCase());
-    return ci.length === 1 ? ci[0] : '';
   }
 
   // 足すもの add を先に、外すもの del を後に、1 つずつ反映する。今見ているラベルを外すのは最後に、e と同じボタンで (行が一覧から消える)
@@ -1929,9 +1929,11 @@
           async () => {
             for (const s of steps) {
               if (state.cancel) return null;
+              const ops = gmailOps;
               const r = await setLabel(s.n, s.want, 1);
-              // 行が一覧から消えたら (検索の一覧で、検索の条件のラベルを外したときなど)、その操作はできたことにして止める
-              if (r === true || !rowShown()) done.push(s);
+              // 押した後に行が一覧から消えたら (検索の一覧で、検索の条件のラベルを外したときなど)、その操作はできたことにして止める。
+              // 押す前に消えていたら、その操作はしていない
+              if (r === true || (!rowShown() && gmailOps > ops)) done.push(s);
               if (!rowShown()) {
                 gone = true;
                 return true;
@@ -1965,7 +1967,8 @@
       state.busy = false;
       state.cancel = false;
     }
-    backTo(back);
+    // 行が一覧から消えたら、開いていたスレッドには戻らない (e や d で消したときと同じく、一覧のまま)
+    if (!gone && !done.includes(viewStep)) backTo(back);
     refresh();
     const all = [...steps, ...(viewStep ? [viewStep] : [])];
     const rest = all.filter((s) => !done.includes(s) && s !== failed);
@@ -1975,7 +1978,7 @@
     else if (reason) parts.push(reason);
     if (cancelled && !done.length) parts.unshift(t('quit'));
     if (rest.length) parts.push(t('labelsRest', rest.map(signed).join(' ')));
-    else if (gmailOps - ops0 > 1) parts.push(t('undoLastOnly'));
+    if (gmailOps - ops0 > 1) parts.push(t('undoLastOnly'));
     echo(parts.join('  '), failed || reason ? 'exm-warn' : '');
   }
 
@@ -3139,6 +3142,8 @@
       if (mine) setTimeout(() => state.mini === mine && finish(null), 0);
     });
     input.focus();
+    // 初期値があれば、カーソルは末尾に (そのまま書き足せるように)
+    if (initial) input.setSelectionRange(initial.length, initial.length);
   }
 
   function gotoFolder() {

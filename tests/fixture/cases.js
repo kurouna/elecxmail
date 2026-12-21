@@ -75,7 +75,7 @@
   const tmarks = () => $$('.exm-summary-buf .exm-tmark').map((e) => e.textContent);
 
   // ラベル: Gmail もどきのラベルの名前 (仕事、仕事/報告、旅行)
-  const LB = () => (window.FX.lang === 'ja' ? { work: '仕事', reports: '仕事/報告', travel: '旅行' } : { work: 'Work', reports: 'Work/Reports', travel: 'Travel' });
+  const LB = () => (window.FX.lang === 'ja' ? { work: '仕事', reports: '仕事/報告', travel: '旅行', tr: '旅', family: '家族' } : { work: 'Work', reports: 'Work/Reports', travel: 'Travel', tr: 'Tr', family: 'Family' });
   // o で refile 先を答える (空なら既定の行き先)
   async function refile(v, k = 'o') {
     keys(k);
@@ -1588,6 +1588,20 @@
       },
     },
     {
+      name: 'label: C-g after two Gmail operations in x still says only the last can be undone',
+      query: 'filterdelay=600',
+      async run() {
+        await refile(`%${LB().work}`, 'O');
+        await refile(`%${LB().travel}`, 'O');
+        await refile(`%${LB().family}`, 'O');
+        keys('x');
+        await until(() => window.FX.labelOps.length === 2, 12000, 'two');
+        key('g', { ctrlKey: true });
+        await until(() => echo().startsWith(t('quit')), 8000, 'stopped');
+        ok(echo().includes(t('undoLastOnly')), echo());
+      },
+    },
+    {
       name: 'label: empty answer uses the last destination, but never %trash',
       async run() {
         await refile(`%${LB().work}`);
@@ -2055,6 +2069,7 @@
         keys('j j'); // t03 (仕事)
         const input = await labelsPrompt();
         eq(input.value, LB().work, 'initial value');
+        eq(input.selectionStart, input.value.length, 'caret at the end');
         ok(!anyMenu() && checks() === 0, 'menus closed and check removed while asking');
         key('Enter', {}, input);
         eq(echo(), t('labelsUnchanged'), 'unchanged');
@@ -2084,6 +2099,24 @@
         await editLabels('work, TRAVEL');
         await until(() => window.FX.labelOps.length === 2 && !$('.exm-echo input'), 8000, 'changed');
         eq(window.FX.labelOps.join(' '), 'Work:+:t01 Travel:+:t01', 'ops');
+      },
+    },
+    {
+      name: 'labels: F reads %name like o and O',
+      async run() {
+        let input = await labelsPrompt();
+        input.value = `%${LB().tr}`;
+        key('Tab', {}, input);
+        eq(input.value, LB().travel, 'Tab completes after %');
+        input.value = `%${LB().travel}, %%${LB().work}`;
+        key('Enter', {}, input);
+        eq(echo(), t('noSuchLabel', `%%${LB().work}`), '%% is a literal %');
+        eq(window.FX.labelOps.length, 0, 'nothing done');
+        input = await labelsPrompt();
+        input.value = `%${LB().travel}`;
+        key('Enter', {}, input);
+        await until(() => window.FX.labelOps.length === 1, 6000, 'added');
+        eq(window.FX.labelOps[0], `${LB().travel}:+:t01`, 'op');
       },
     },
     {
@@ -2186,6 +2219,31 @@
         eq(window.FX.labelOps.length, 1, 'second not done');
         ok(echo().includes(t('labelsChanged', `+%${LB().work}`)), echo());
         ok(!anyMenu() && checks() === 0, 'clean');
+      },
+    },
+    {
+      name: 'labels: C-g after two changes still says only the last can be undone',
+      query: 'filterdelay=600',
+      async run() {
+        await editLabels(`${LB().work}, ${LB().travel}, ${LB().family}`);
+        await until(() => window.FX.labelOps.length === 2, 12000, 'two');
+        key('g', { ctrlKey: true });
+        await until(() => !$('.exm-echo input') && echo().includes(t('labelsRest', `+%${LB().family}`)), 8000, 'stopped');
+        ok(echo().includes(t('undoLastOnly')), echo());
+      },
+    },
+    {
+      name: 'labels: removing the viewed label in non-split Gmail stays on the list',
+      query: 'nosplit=1',
+      async run() {
+        await labelView(LB().work);
+        keys('j j SPC'); // t03
+        await until(() => location.hash.includes('/t03'), 3000, 'thread hash');
+        await editLabels(LB().travel);
+        await until(() => window.FX.unlabeled.length === 1 && !$('.exm-echo input'), 8000, 'removed');
+        await sleep(300);
+        ok(!location.hash.includes('/t03'), `stays on the list: ${location.hash}`);
+        ok(!$('.exm-summary-buf .exm-shown'), 'no line is shown as open');
       },
     },
     {
