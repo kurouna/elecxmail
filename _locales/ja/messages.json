@@ -582,7 +582,7 @@
     "message": "合うキーはありません"
   },
   "labelRefileInboxOnly": {
-    "message": "ラベルへの refile は %inbox でだけ使えます"
+    "message": "ラベルへの refile は %inbox とラベルの一覧でだけ使えます"
   },
   "labelNotListed": {
     "message": "$FOLDER$ はフォルダ欄にありません。x の時に Gmail で確かめます (x で実行)",
@@ -690,5 +690,90 @@
   },
   "copyNoLabel": {
     "message": "付けるラベルを入力してください"
+  },
+  "refileSameLabel": {
+    "message": "$FOLDER$ は今見ているラベルです",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "promptLabels": {
+    "message": "Labels: "
+  },
+  "readingLabels": {
+    "message": "ラベルを読んでいます..."
+  },
+  "changingLabels": {
+    "message": "ラベルを変えています..."
+  },
+  "labelsUnchanged": {
+    "message": "ラベルは変わりません"
+  },
+  "noSuchLabel": {
+    "message": "$FOLDER$ というラベルはありません",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "labelsChanged": {
+    "message": "ラベルを変えました ($LABELS$)",
+    "placeholders": {
+      "labels": {
+        "content": "$1"
+      }
+    }
+  },
+  "labelFailed": {
+    "message": "$LABEL$ はできませんでした ($REASON$)",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      },
+      "reason": {
+        "content": "$2"
+      }
+    }
+  },
+  "labelsRest": {
+    "message": "残り ($LABELS$) はしていません",
+    "placeholders": {
+      "labels": {
+        "content": "$1"
+      }
+    }
+  },
+  "confirmRemoveAll": {
+    "message": "ラベルをすべて外しますか? ($LABELS$)",
+    "placeholders": {
+      "labels": {
+        "content": "$1"
+      }
+    }
+  },
+  "commaLabelKept": {
+    "message": "カンマを含むラベル ($LABELS$) は F では扱えないので、そのまま残します",
+    "placeholders": {
+      "labels": {
+        "content": "$1"
+      }
+    }
+  },
+  "unlabelNotApplied": {
+    "message": "$FOLDER$ が外れたことを確かめられませんでした",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "labelsUnreadable": {
+    "message": "ラベルの状態を読めませんでした"
+  },
+  "help_labels": {
+    "message": "カーソルの行のラベルを、カンマ区切りで編集してすぐ反映する"
   }
 }

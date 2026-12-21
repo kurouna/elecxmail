@@ -21,6 +21,10 @@
 //   menuorder=reverse  「移動」のメニューで、ラベルを逆の順に並べる (仕事/報告 が 仕事 より前になる)
 //   menudelay=ms     「移動」を押してから、メニューが出るまでの時間
 //   menustay=1       「移動」で Enter を押しても、メニューが画面に残る (実際の Gmail。ボタンを押すと同じ要素が開き直る)
+//   category=1       どの行にもカテゴリ「新着」(Updates) を付けておく (「ラベルを付ける」で true になる)
+//   commalabel=1     「a, b」というラベルを足し、t01 に付けておく
+//   stickyfilter=1   「ラベルを付ける」を開き直しても、前の絞り込みの文字が残る
+//   nosplit=1        分割表示でない Gmail: 行を開くと一覧が隠れ、# にスレッドが付く。一覧の # に戻ると一覧が出る
 //   checkdelay=N     行のチェックは押すとすぐ変わるが、aria-checked に出るのは N ms 後
 //   moredeaf=1       「その他」のメニューが Escape で閉じない (「ラベルを付ける」のサブメニューは閉じる)
 //   mixedtrue=1      ラベルの付いた行と付いていない行が混ざっていても、aria-checked を true にする
@@ -103,7 +107,14 @@
         else tr.remove();
       });
     }
-    tr.addEventListener('click', () => openThread(r, tr));
+    tr.addEventListener('click', () => {
+      openThread(r, tr);
+      if (q.get('nosplit')) {
+        table.style.display = 'none';
+        history.pushState(null, '', `${(location.hash || '#inbox').split('/').slice(0, location.hash.startsWith('#label/') || location.hash.startsWith('#search/') ? 2 : 1).join('/')}/${r.id}`);
+        dispatchEvent(new HashChangeEvent('hashchange'));
+      }
+    });
     tbody.append(tr);
   });
   // 行のチェックボックス (チェックした行には x7 の class が付く)。描き直した (複製した) 行でも効くように、一覧でまとめて受ける
@@ -123,6 +134,7 @@
     true,
   );
   const threadPane = el('div', { class: 'thread' });
+  const table = el('table', {}, tbody);
   const total = q.get('total') || '1,284';
   const pager = el('div', { class: 'Dj' }, el('span', { class: 'ts', text: '1' }), '–', el('span', { class: 'ts', text: String(rows.length) }), ' / ', el('span', { class: 'ts', text: total }));
 
@@ -164,7 +176,15 @@
   //  押すとすぐ反映されて (すべてに付いていれば外し、そうでなければ付ける)、メニューが閉じる
   fx.labels = new Map(rows.map((r) => [r.id, new Set()]));
   fx.labels.get('t03')?.add(labelNames[0]);
+  if (q.get('category')) for (const s of fx.labels.values()) s.add(M.fixed[1]);
+  if (q.get('commalabel')) {
+    labelNames.push('a, b');
+    fx.labels.get('t01').add('a, b');
+  }
   fx.labelOps = [];
+  fx.applied = 0;
+  let lastFilter = '';
+  let labelAsArmed = true; // 「ラベルを付ける」に mouseover でサブメニューが開くか (開いた後は、ほかの項目に乗せるまで開かない)
   const closeMenus = () => document.querySelectorAll('.mock-more, .mock-label').forEach((m) => m.remove());
   const labelState = (n) => {
     const rs = checkedRows();
@@ -172,7 +192,8 @@
     return c === 0 ? 'false' : c === rs.length || q.get('mixedtrue') ? 'true' : 'mixed';
   };
   function openLabelMenu() {
-    if (document.querySelector('.mock-label')) return;
+    if (document.querySelector('.mock-label') || !labelAsArmed) return;
+    labelAsArmed = false;
     const sub = el('div', { class: 'J-M mock-label', role: 'menu' });
     const input = el('input', { class: 'bqf', 'aria-label': M.labelMenu });
     const list = el('div');
@@ -189,19 +210,30 @@
           const on = labelState(n) !== 'true';
           for (const tr of rs) fx.labels.get(tr.dataset.id)[on ? 'add' : 'delete'](n);
           fx.labelOps.push(`${n}:${on ? '+' : '-'}:${rs.map((tr) => tr.dataset.id).join(',')}`);
-          toast(M.added(n));
+          toast(on ? M.added(n) : M.removed(n));
+          renderChips();
+          // ラベルの一覧で、そのラベルを外した行は一覧から消える
+          if (!on && n === viewLabel()) removeRows(rs, 200);
         });
         return it;
       });
-      if (!items.length) {
+      // 隠れた「適用」(実際の Gmail にある。押されたら数える)
+      const apply = el('div', { role: 'menuitem', class: 'J-N J-JK', style: 'display:none', text: lang === 'ja' ? '適用' : 'Apply' });
+      apply.addEventListener('click', () => fx.applied++);
+      items.push(apply);
+      if (items.length === 1) {
         const create = el('div', { role: 'menuitem', class: 'J-N', text: M.create(input.value) });
         create.addEventListener('click', () => fx.created.push(input.value));
         items.push(create, el('div', { role: 'menuitem', class: 'J-N J-JK', text: M.manage }));
       }
       list.replaceChildren(...items);
     };
-    input.addEventListener('input', () => setTimeout(render, Number(q.get('filterdelay') || 30)));
+    input.addEventListener('input', () => {
+      lastFilter = input.value;
+      setTimeout(render, Number(q.get('filterdelay') || 30));
+    });
     input.addEventListener('keydown', (e) => e.key === 'Escape' && sub.remove());
+    if (q.get('stickyfilter')) input.value = lastFilter;
     render();
     document.body.append(sub);
     input.focus();
@@ -209,11 +241,14 @@
   // 「その他」のメニューは 1 つの要素を使い回し、ボタンを押すたびに開け閉めする (実際の Gmail と同じと考えられる形)
   const labelAs = q.get('nolabelas') ? null : el('div', { role: 'menuitem', class: 'J-N J-Ph', 'aria-haspopup': 'true', text: M.labelAs });
   labelAs?.addEventListener('mouseover', openLabelMenu);
-  const moreMenu = el('div', { class: 'J-M mock-more', role: 'menu', tabindex: '-1' }, el('div', { role: 'menuitem', class: 'J-N', text: M.markRead }), labelAs);
+  const markReadItem = el('div', { role: 'menuitem', class: 'J-N', text: M.markRead });
+  markReadItem.addEventListener('mouseover', () => (labelAsArmed = true));
+  const moreMenu = el('div', { class: 'J-M mock-more', role: 'menu', tabindex: '-1' }, markReadItem, labelAs);
   moreMenu.addEventListener('keydown', (e) => e.key === 'Escape' && !q.get('moredeaf') && closeMenus());
   moreBtn.addEventListener('click', () => {
     if (moreMenu.isConnected) return closeMenus();
     if (!checkedRows().length) return;
+    labelAsArmed = true;
     document.body.append(moreMenu);
   });
   const syncNv = () => {
@@ -226,6 +261,8 @@
     const rows = checkedRows();
     if (!rows.length) return;
     fx.unlabeled.push(`${viewLabel()}:${rows.map((tr) => tr.dataset.id).join(',')}`);
+    for (const tr of rows) fx.labels.get(tr.dataset.id)?.delete(viewLabel());
+    renderChips();
     toast(M.removed(viewLabel()));
     removeRows(rows, 200);
   });
@@ -292,7 +329,25 @@
     else show();
   });
 
-  main.append(toolbar, pager, el('table', {}, tbody), threadPane);
+  main.append(toolbar, pager, table, threadPane);
+  // 分割表示でないとき: 一覧の # に戻ると、一覧が出てスレッドの画面が消える。スレッドの # に戻ると、その行を開く
+  if (q.get('nosplit'))
+    addEventListener('hashchange', () => {
+      const parts = location.hash.split('/');
+      const n = location.hash.startsWith('#label/') || location.hash.startsWith('#search/') ? 2 : 1;
+      const id = parts[n];
+      if (!id) {
+        table.style.display = '';
+        threadPane.replaceChildren();
+        openRow = null;
+        return;
+      }
+      const tr = tbody.querySelector(`tr.zA[data-id="${CSS.escape(id)}"]`);
+      if (tr && table.style.display !== 'none') {
+        openThread(rows.find((x) => x.id === id), tr);
+        table.style.display = 'none';
+      }
+    });
 
   // ---- スヌーズ (行のボタン → メニュー → 「日付と時間を選択」の画面)。実際の Gmail で調べた形 ----
   const S = lang === 'ja'
@@ -457,7 +512,18 @@
         return b;
       }),
     );
-    threadPane.replaceChildren(buttons, el('h2', { class: 'hP', 'data-legacy-thread-id': r.tid || r.id, text: th.subject }), el('div', { class: 'hx' }, ...items));
+    // 件名と、その横のラベル (div.ha の .hN と .hO)。受信トレイも出る。ほかに、隠れた古いスレッドの画面 (.ha) も置く
+    const chips = el('span', { class: 'mock-chips' });
+    openRow = { r, chips };
+    renderChips();
+    const stale = el('div', { class: 'ha', style: 'display:none' }, el('h2', { class: 'hP', text: 'stale' }), el('div', { class: 'hN', role: 'button', text: 'stale-label' }));
+    threadPane.replaceChildren(buttons, el('div', { class: 'ha' }, el('h2', { class: 'hP', 'data-legacy-thread-id': r.tid || r.id, text: th.subject }), chips), el('div', { class: 'hx' }, ...items), stale);
+  }
+  let openRow = null;
+  function renderChips() {
+    if (!openRow) return;
+    const names = [lang === 'ja' ? '受信トレイ' : 'Inbox', ...(fx.labels.get(openRow.r.id) || [])];
+    openRow.chips.replaceChildren(...names.flatMap((n) => [el('div', { class: 'hN', role: 'button', text: n }), el('div', { class: 'hO', role: 'button' })]));
   }
 
   function newsletter(n) {

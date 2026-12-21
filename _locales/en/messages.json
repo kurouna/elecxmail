@@ -582,7 +582,7 @@
     "message": "No matching keys"
   },
   "labelRefileInboxOnly": {
-    "message": "Refiling to a label works only in %inbox"
+    "message": "Refiling to a label works only in %inbox and label views"
   },
   "labelNotListed": {
     "message": "$FOLDER$ is not in the folder pane. x checks it in Gmail (x executes)",
@@ -690,5 +690,90 @@
   },
   "copyNoLabel": {
     "message": "Type a label to add"
+  },
+  "refileSameLabel": {
+    "message": "$FOLDER$ is the label you are viewing",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "promptLabels": {
+    "message": "Labels: "
+  },
+  "readingLabels": {
+    "message": "Reading labels..."
+  },
+  "changingLabels": {
+    "message": "Changing labels..."
+  },
+  "labelsUnchanged": {
+    "message": "Labels unchanged"
+  },
+  "noSuchLabel": {
+    "message": "No label named $FOLDER$",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "labelsChanged": {
+    "message": "Labels changed ($LABELS$)",
+    "placeholders": {
+      "labels": {
+        "content": "$1"
+      }
+    }
+  },
+  "labelFailed": {
+    "message": "$LABEL$ failed ($REASON$)",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      },
+      "reason": {
+        "content": "$2"
+      }
+    }
+  },
+  "labelsRest": {
+    "message": "The rest ($LABELS$) was not done",
+    "placeholders": {
+      "labels": {
+        "content": "$1"
+      }
+    }
+  },
+  "confirmRemoveAll": {
+    "message": "Remove all labels? ($LABELS$)",
+    "placeholders": {
+      "labels": {
+        "content": "$1"
+      }
+    }
+  },
+  "commaLabelKept": {
+    "message": "Labels with a comma ($LABELS$) cannot be edited with F and are kept",
+    "placeholders": {
+      "labels": {
+        "content": "$1"
+      }
+    }
+  },
+  "unlabelNotApplied": {
+    "message": "Could not confirm that $FOLDER$ was removed",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "labelsUnreadable": {
+    "message": "Could not read the labels"
+  },
+  "help_labels": {
+    "message": "Edit the cursor line's labels, comma-separated, and apply them at once"
   }
 }

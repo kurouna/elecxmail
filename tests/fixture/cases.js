@@ -24,7 +24,7 @@
     for (;;) {
       const v = fn();
       if (v) return v;
-      if (Date.now() > end) throw new Error(`timed out waiting for ${label}`);
+      if (Date.now() > end) throw new Error(`timed out waiting for ${typeof label === "function" ? label() : label}`);
       await sleep(20);
     }
   }
@@ -84,6 +84,24 @@
   const checks = () => $$('[role=main] [role=checkbox][aria-checked=true]').length;
   const rowGone = (id) => !$(`[role=main] tr.zA[data-id="${id}"]`);
   const moveMenu = () => $('.mock-move');
+  // F のプロンプトを待つ (ラベルを読み終えると出る)
+  async function labelsPrompt() {
+    keys('F');
+    return until(() => $('.exm-echo input') && $('.exm-echo .exm-prompt')?.textContent === t('promptLabels') && $('.exm-echo input'), 4000, 'labels prompt');
+  }
+  async function editLabels(v) {
+    const input = await labelsPrompt();
+    input.value = v;
+    key('Enter', {}, input);
+  }
+  const changedEcho = () => echo().startsWith(t('labelsChanged', '').split('(')[0]);
+  const labelsOf = (id) => [...window.FX.labels.get(id)].sort().join(',');
+  const anyMenu = () => !!$('.mock-more, .mock-label');
+  const hdr = (k) => $$('.exm-message-buf .exm-hdr').map((e) => e.textContent).find((s) => s.startsWith(`${k}: `));
+  const labelView = async (name) => {
+    location.hash = `#label/${encodeURIComponent(name)}`;
+    await until(() => $('.exm-summary .exm-mode').textContent.includes(`%${name}`), 2000, 'label view');
+  };
 
   const cases = [
     // ---------- 指摘 1: C-g のあとに state.cancel が残り、送信が失敗と表示される ----------
@@ -1598,13 +1616,44 @@
       },
     },
     {
-      name: 'label: o to a label works only in the inbox',
+      name: 'label: o to a label works in the inbox and label views, not in searches',
       async run() {
-        location.hash = `#label/${encodeURIComponent(LB().work)}`;
-        await until(() => $('.exm-summary .exm-mode').textContent.includes(`%${LB().work}`), 2000, 'label view');
+        location.hash = '#search/foo';
+        await until(() => $('.exm-summary .exm-mode').textContent.includes('?foo'), 2000, 'search view');
         await refile(`%${LB().travel}`);
-        eq(echo(), t('labelRefileInboxOnly'), 'refused');
+        eq(echo(), t('labelRefileInboxOnly'), 'refused in a search');
         ok(!tmarks().includes('o'), 'no mark');
+        await labelView(LB().work);
+        await refile(`%${LB().work}`);
+        eq(echo(), t('refileSameLabel', `%${LB().work}`), 'same label refused');
+        await refile(`%${LB().travel}`);
+        eq(echo(), t('refileTo', `%${LB().travel}`), 'other label');
+        keys('x');
+        await until(() => echo().includes(t('done')), 4000, 'exec done');
+        eq(window.FX.moved.join(' '), `${LB().travel}:t01`, 'moved');
+      },
+    },
+    {
+      name: 'label: same-label checks ignore case in label views',
+      query: 'lang=en',
+      async run() {
+        await labelView('Work');
+        await refile('%work');
+        eq(echo(), t('refileSameLabel', '%Work'), 'o');
+        await refile('%WORK', 'O');
+        eq(echo(), t('copySameLabel', '%Work'), 'O');
+      },
+    },
+    {
+      name: 'label: an empty o answer in a label view uses the last label',
+      async run() {
+        await refile(`%${LB().travel}`);
+        keys('u');
+        await labelView(LB().work);
+        keys('o');
+        await until(() => $('.exm-echo input'), 2000, 'prompt');
+        eq($('.exm-echo .exm-prompt').textContent, t('promptRefile', `%${LB().travel}`), 'default is the last label');
+        key('g', { ctrlKey: true }, $('.exm-echo input'));
       },
     },
     {
@@ -1989,14 +2038,211 @@
       async run() {
         keys('Z');
         await snoozeAnswer('0900');
+        ok(tmarks()[0] === 'z', `z mark: ${echo()}`);
         keys('x');
-        await until(() => window.FX.snoozed.length === 1, 6000, 'saved');
+        await until(() => window.FX.snoozed.length === 1, 6000, () => `saved: ${echo()} ${!!$('.mock-snooze, [role=dialog]')}`);
         key('g', { ctrlKey: true });
         await until(() => echo() === t('quit') || echo().includes(t('done')), 6000, 'end');
         eq(window.FX.snoozeCancelled, 0, 'Cancel not pressed after Save');
         await until(() => !tmarks()[0].trim(), 3000, 'mark cleared');
       },
     },
+
+    // ---------- ラベル 段階 3 (F と X-Gmail-Labels) ----------
+    {
+      name: 'labels: F shows the current labels and Enter without a change does nothing',
+      async run() {
+        keys('j j'); // t03 (仕事)
+        const input = await labelsPrompt();
+        eq(input.value, LB().work, 'initial value');
+        ok(!anyMenu() && checks() === 0, 'menus closed and check removed while asking');
+        key('Enter', {}, input);
+        eq(echo(), t('labelsUnchanged'), 'unchanged');
+        eq(window.FX.labelOps.length, 0, 'no op');
+        eq(window.FX.applied, 0, 'Apply never pressed');
+      },
+    },
+    {
+      name: 'labels: F adds and removes, adding first',
+      async run() {
+        keys('j j');
+        await editLabels(`${LB().travel}, ${LB().reports}`);
+        await until(changedEcho, 8000, 'changed');
+        eq(window.FX.labelOps.join(' '), `${LB().travel}:+:t03 ${LB().reports}:+:t03 ${LB().work}:-:t03`, 'ops');
+        eq(labelsOf('t03'), [LB().travel, LB().reports].sort().join(','), 'labels');
+        eq(echo(), t('labelsChanged', `+%${LB().travel} +%${LB().reports} -%${LB().work}`) + `  ${t('undoLastOnly')}`, 'echo');
+        ok(!anyMenu() && checks() === 0, 'clean');
+      },
+    },
+    {
+      name: 'labels: F with names in another case, and an unknown name changes nothing',
+      query: 'lang=en',
+      async run() {
+        await editLabels('nolabel, work');
+        eq(echo(), t('noSuchLabel', '%nolabel'), 'unknown');
+        eq(window.FX.labelOps.length, 0, 'nothing done');
+        await editLabels('work, TRAVEL');
+        await until(() => window.FX.labelOps.length === 2 && !$('.exm-echo input'), 8000, 'changed');
+        eq(window.FX.labelOps.join(' '), 'Work:+:t01 Travel:+:t01', 'ops');
+      },
+    },
+    {
+      name: 'labels: removing every label asks first',
+      async run() {
+        keys('j j');
+        await editLabels('');
+        await until(() => $('.exm-echo .exm-prompt')?.textContent.startsWith(t('confirmRemoveAll', `-%${LB().work}`)), 2000, 'confirm');
+        key('n', {}, $('.exm-echo input'));
+        eq(window.FX.labelOps.length, 0, 'n keeps them');
+        await editLabels('');
+        await until(() => $('.exm-echo .exm-prompt')?.textContent.startsWith(t('confirmRemoveAll', `-%${LB().work}`)), 2000, 'confirm again');
+        key('y', {}, $('.exm-echo input'));
+        await until(() => window.FX.labelOps.length === 1, 6000, 'removed');
+        eq(window.FX.labelOps[0], `${LB().work}:-:t03`, 'op');
+      },
+    },
+    {
+      name: 'labels: categories are never shown or changed by F',
+      query: 'category=1',
+      async run() {
+        const input = await labelsPrompt();
+        eq(input.value, '', 'category not in the initial value');
+        input.value = LB().work;
+        key('Enter', {}, input);
+        await until(() => window.FX.labelOps.length === 1, 6000, 'added');
+        eq(window.FX.labelOps[0], `${LB().work}:+:t01`, 'only the label');
+        ok(window.FX.labels.get('t01').size === 2, 'category kept');
+      },
+    },
+    {
+      name: 'labels: a label with a comma is kept and not shown',
+      query: 'commalabel=1',
+      async run() {
+        const input = await labelsPrompt();
+        eq(input.value, '', 'not in the initial value');
+        input.value = LB().work;
+        key('Enter', {}, input);
+        await until(() => window.FX.labelOps.length === 1, 6000, 'added');
+        ok(window.FX.labels.get('t01').has('a, b'), 'comma label kept');
+      },
+    },
+    {
+      name: 'labels: a filter left in the Label as menu does not hide labels',
+      query: 'stickyfilter=1',
+      async run() {
+        await refile(`%${LB().travel}`, 'O');
+        keys('x');
+        await until(() => echo().includes(t('done')), 8000, 'O done');
+        keys('k'); // O の印でカーソルが次の行へ進んでいる
+        const input = await labelsPrompt();
+        eq(input.value, LB().travel, 'all labels read');
+        key('g', { ctrlKey: true }, input);
+      },
+    },
+    {
+      name: 'labels: removing the viewed label goes last and the row leaves the list',
+      async run() {
+        await labelView(LB().work);
+        keys('j j');
+        await editLabels(LB().travel);
+        await until(() => rowGone('t03'), 8000, 'row gone');
+        await until(changedEcho, 4000, 'echo');
+        eq(window.FX.labelOps.join(' '), `${LB().travel}:+:t03`, 'added by the menu');
+        eq(window.FX.unlabeled.join(' '), `${LB().work}:t03`, 'viewed label removed by its button');
+      },
+    },
+    {
+      name: 'labels: a failure stops F and names what was done',
+      query: 'labeldead=1',
+      async run() {
+        await editLabels(`${LB().work}, ${LB().travel}`);
+        await until(() => !$('.exm-echo input') && echo().includes(`%${LB().work}`), 8000, 'failed');
+        ok(echo().includes(t('labelFailed', `+%${LB().work}`, t('copyNotApplied', `%${LB().work}`))), echo());
+        ok(echo().includes(t('labelsRest', `+%${LB().travel}`)), 'rest named');
+        ok(!anyMenu() && checks() === 0, 'clean');
+      },
+    },
+    {
+      name: 'labels: C-g while reading cleans up',
+      query: 'filterdelay=2000',
+      async run() {
+        keys('F');
+        await until(() => $('.mock-label'), 3000, 'menu');
+        key('g', { ctrlKey: true });
+        await until(() => echo() === t('quit'), 4000, 'quit');
+        ok(!anyMenu(), 'menus closed');
+        eq(checks(), 0, 'check removed');
+        ok(!$('.exm-echo input'), 'no prompt');
+      },
+    },
+    {
+      name: 'labels: C-g between changes keeps what was done',
+      query: 'filterdelay=600',
+      async run() {
+        await editLabels(`${LB().work}, ${LB().travel}`);
+        await until(() => window.FX.labelOps.length === 1, 8000, 'first');
+        key('g', { ctrlKey: true });
+        await until(() => !$('.exm-echo input') && echo().includes(t('labelsRest', `+%${LB().travel}`)), 8000, 'stopped');
+        eq(window.FX.labelOps.length, 1, 'second not done');
+        ok(echo().includes(t('labelsChanged', `+%${LB().work}`)), echo());
+        ok(!anyMenu() && checks() === 0, 'clean');
+      },
+    },
+    {
+      name: 'labels: F and x refuse each other while busy',
+      query: 'filterdelay=800',
+      async run() {
+        keys('F');
+        await until(() => $('.mock-label'), 3000, 'reading');
+        keys('x');
+        await until(() => $('.exm-echo input'), 5000, 'prompt');
+        eq(window.FX.moved.length + window.FX.labelOps.length, 0, 'x did nothing');
+        key('g', { ctrlKey: true }, $('.exm-echo input'));
+        await refile(`%${LB().work}`, 'O');
+        keys('x');
+        await until(() => $('.mock-label'), 3000, 'x running');
+        keys('F');
+        ok(!$('.exm-echo input') || $('.exm-echo .exm-prompt')?.textContent !== t('promptLabels'), 'F refused');
+        await until(() => echo().includes(t('done')), 8000, 'x done');
+      },
+    },
+    {
+      name: 'labels: the row ID changing while the prompt is open still finds the thread',
+      async run() {
+        const input = await labelsPrompt();
+        const tr = $('[role=main] tr.zA[data-id="t01"]');
+        tr.querySelector('[data-legacy-last-message-id]').setAttribute('data-legacy-last-message-id', 't01m2');
+        input.value = LB().work;
+        key('Enter', {}, input);
+        await until(() => window.FX.labelOps.length === 1, 6000, 'added');
+        eq(window.FX.labelOps[0], `${LB().work}:+:t01`, 'same thread');
+      },
+    },
+    {
+      name: 'labels: F with a thread open in non-split Gmail goes back to the thread',
+      query: 'nosplit=1',
+      async run() {
+        keys('SPC');
+        await until(() => hdr('From'), 3000, () => `message: ${location.hash} ${echo()} ${$('[role=main] table').style.display} ${!!$('h2.hP')}`);
+        await until(() => location.hash.includes('/t01'), 2000, 'thread hash');
+        await editLabels(LB().work);
+        await until(() => window.FX.labelOps.length === 1 && !$('.exm-echo input'), 8000, 'added');
+        await until(() => location.hash.includes('/t01'), 3000, 'back to the thread');
+        await until(() => hdr('X-Gmail-Labels') === `X-Gmail-Labels: ${LB().work}`, 3000, 'header redrawn');
+      },
+    },
+    ...['', 'lang=en'].map((query) => ({
+      name: `labels: X-Gmail-Labels shows user labels only ${query}`,
+      query,
+      async run() {
+        keys('SPC');
+        await until(() => hdr('From'), 3000, 'message');
+        eq(hdr('X-Gmail-Labels'), undefined, 'no labels, no header');
+        keys('j j SPC'); // t03
+        await until(() => hdr('X-Gmail-Labels'), 3000, 'header');
+        eq(hdr('X-Gmail-Labels'), `X-Gmail-Labels: ${LB().work}`, 'Inbox and stale views left out');
+      },
+    })),
 
     // ---------- これまでの機能 (デグレの確認) ----------
     {
