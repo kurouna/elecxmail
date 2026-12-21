@@ -382,7 +382,7 @@
     }
   },
   "promptUnmark": {
-    "message": "外す印 (d o z * を並べて入力): "
+    "message": "外す印 (d o O z * を並べて入力): "
   },
   "unmarking": {
     "message": "印を外しています..."
@@ -428,10 +428,10 @@
     "message": "スヌーズ: すぐ / 印を付ける (日時は 9:00 や 12/24 0900)"
   },
   "help_target": {
-    "message": "* の行に d / o / z の印を付ける / すべての行に *"
+    "message": "* の行に d / o / O / z の印を付ける / すべての行に *"
   },
   "cannotMarkHere": {
-    "message": "$FOLDER$ では d や o の印を付けられません (完全に削除になることがあるため)",
+    "message": "$FOLDER$ では d、o、O の印を付けられません (完全に削除になることがあるため)",
     "placeholders": {
       "folder": {
         "content": "$1"
@@ -627,5 +627,68 @@
   },
   "undoLastOnly": {
     "message": "(C-/ で戻せるのは最後の操作だけです)"
+  },
+  "copyTo": {
+    "message": "$FOLDER$ のラベルを付けます (x で実行)",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "cannotCopy": {
+    "message": "$FOLDER$ は付けられません。O で付けられるのはラベルです",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "copySameLabel": {
+    "message": "$FOLDER$ はもう付いています (今見ているラベルです)",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "promptCopy": {
+    "message": "付けるラベル (空なら $FOLDER$): ",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "promptCopyNoDefault": {
+    "message": "付けるラベル: "
+  },
+  "copying": {
+    "message": "ラベルを付けています..."
+  },
+  "noLabelMenu": {
+    "message": "Gmail の「その他」に「ラベルを付ける」が見つかりません (詳細なツールバーにはまだ対応していません)"
+  },
+  "copyNotApplied": {
+    "message": "$FOLDER$ が付いたことを確かめられませんでした",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "help_copy": {
+    "message": "ラベルを付ける印 O を付ける (copy。今の一覧からは外さない)"
+  },
+  "copyMissing": {
+    "message": "Gmail の「ラベルを付ける」に $FOLDER$ がありません",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "copyNoLabel": {
+    "message": "付けるラベルを入力してください"
   }
 }

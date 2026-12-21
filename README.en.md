@@ -51,13 +51,14 @@ Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), 
 | `a` `A` `C-u a` `f` | Reply / reply with citation / reply to all / forward |
 | `d` | Put the dispose mark `d` (trash) |
 | `o` | Put the refile mark `o` (to `%all` = archive, `%trash` or a label; Enter on an empty answer uses the last destination) |
+| `O` | Put the label mark `O` (copy; the mail stays in this list. Enter on an empty answer uses the last label) |
 | `e` | Put the archive mark (an `o` to `%all`; in a label view it removes that label) |
 | `*` | Put the target mark `*` |
 | `z` | Snooze (asks until when, and snoozes at once) |
 | `Z` | Put the snooze mark `z` (asks until when; `x` executes) |
 | `x` | Execute the marks |
 | `u` / `U` | Unmark this line / unmark lines by mark |
-| `m d` `m o` `m z` | Turn `*` lines into `d` / `o` / `z` |
+| `m d` `m o` `m O` `m z` | Turn `*` lines into `d` / `o` / `O` / `z` |
 | `m a` / `m u` | Mark all lines with `*` / remove all marks |
 | `!` | Toggle read / unread |
 | `$` | Toggle star |
@@ -77,17 +78,19 @@ Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), 
 
 ### Marks
 
-As in Wanderlust, trash and archive do not run at once: you put a mark at the left of the line and execute all marks with `x`. Putting a mark moves the cursor to the next line, and `n` / `p` skip lines marked `d`. A line marked `d`, `o` or `z` refuses other marks until you remove it with `u`. If you leave the folder or page with marks, you are asked `Execute marks in %inbox?` (`n` discards them).
+As in Wanderlust, trash and archive do not run at once: you put a mark at the left of the line and execute all marks with `x`. Putting a mark moves the cursor to the next line, and `n` / `p` skip lines marked `d`. A line marked `d`, `o`, `O` or `z` refuses other marks until you remove it with `u`. If you leave the folder or page with marks, you are asked `Execute marks in %inbox?` (`n` discards them).
 
-`o` refiles to `%all` (archive), `%trash` or a Gmail label (written as `%Work` or `%Work/Reports`; `Tab` completes the labels in the folder pane). Enter on an empty answer uses the last destination (never `%trash`). Refiling to a label works like Gmail's Move to: it removes the mail from the inbox and adds the label. It works only in `%inbox` and its category tabs. You can mark a label that is not in the folder pane (a collapsed one, for example); `x` checks it in Gmail's Move to menu. A label that is not in the menu is not created, and the mark stays.
+`o` refiles to `%all` (archive), `%trash` or a Gmail label (written as `%Work` or `%Work/Reports`; `Tab` completes the labels in the folder pane). Enter on an empty answer uses the last destination (never `%trash`). Refiling to a label works like Gmail's Move to: it removes the mail from the inbox and adds the label. It works only in `%inbox` and its category tabs. You can mark a label that is not in the folder pane (a collapsed one, for example); `x` checks it in Gmail's Move to menu. A label that is not in the menu is not created, and the mark stays. Names of Gmail folders and categories (Inbox, Spam, Trash, Social, Updates and so on) cannot be destinations even as label names, so they are never confused with the folders.
 
-Refiling to a label, and `e` in a label view, check the rows in Gmail and use the toolbar. Rows you had checked in Gmail before `x` are unchecked.
+`O` adds a label without removing the mail from the list, like copy in Wanderlust. It takes labels only and works in any list except the trash, spam and drafts. It uses Gmail's More, then Label as, so the detailed toolbar (where More has no Label as) is not supported yet. Rows that already have the label are left alone (pressing it would remove the label), and after adding, the menu is opened again to confirm the label is on.
+
+Refiling to a label, `e` in a label view and `O` check the rows in Gmail and use the toolbar. Rows you had checked in Gmail before `x` are unchecked.
 
 Archiving (`e` and `o %all`) works in `%inbox` and its category tabs. In a label view (`%Work` and so on) it removes that label, like refiling from `%Work` to `%all` in Wanderlust. It does not work in other lists, because archived rows stay there and success cannot be checked. In `%trash`, `%spam`, `%drafts` and searches with `in:trash`, `in:anywhere` and the like, the row's delete button may delete forever, so `d` and `o` marks are refused there. `x` also checks that the button it presses says Delete or Archive. `C-g` stops the rest of `x`.
 
 ### Snooze
 
-`z` asks in the minibuffer until when, and snoozes the line at once. To snooze several lines together, put the mark `z` with `Z` and execute with `x` (`m z` for `*` lines). `x` runs `d`, then `o`, then `z`.
+`z` asks in the minibuffer until when, and snoozes the line at once. To snooze several lines together, put the mark `z` with `Z` and execute with `x` (`m z` for `*` lines). `x` runs `d`, then `o`, then `O`, then `z`.
 
 | Input | Until |
 | --- | --- |

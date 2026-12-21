@@ -1476,15 +1476,18 @@
       },
     })),
     {
-      name: 'label: the Move to menu left open after the move is closed',
+      name: 'label: a Move to menu that will not close does not break the next x',
       query: 'menustay=1',
       async run() {
         await refile(`%${LB().work}`);
         keys('x');
-        await until(() => echo().includes(t('done')), 4000, 'exec done');
+        await until(() => echo().includes(t('done')), 6000, 'exec done');
         eq(window.FX.moved.join(' '), `${LB().work}:t01`, 'moved');
-        ok(!moveMenu(), 'menu closed');
         ok($('#exm').contains(document.activeElement), 'focus back');
+        await refile(`%${LB().travel}`);
+        keys('x');
+        await until(() => echo().includes(t('done')), 8000, 'second exec done');
+        eq(window.FX.moved.join(' '), `${LB().work}:t01 ${LB().travel}:t02`, 'second move');
       },
     },
     {
@@ -1607,9 +1610,14 @@
     {
       name: 'label: Gmail system folders are refused as destinations',
       async run() {
-        for (const v of ['%spam', '%inbox', '%sent', '%starred', '%category/social']) {
+        const local = window.FX.lang === 'ja' ? ['%迷惑メール', '%ゴミ箱', '%受信トレイ', '%ソーシャル', '%プロモーション'] : ['%Spam', '%Trash', '%Inbox', '%Social', '%Promotions'];
+        for (const v of ['%spam', '%inbox', '%sent', '%starred', '%category/social', ...local]) {
           await refile(v);
           eq(echo(), t('cannotRefile', v), v);
+        }
+        for (const v of local) {
+          await refile(v, 'O');
+          eq(echo(), t('cannotCopy', v), `O ${v}`);
         }
         ok(!tmarks().includes('o'), 'no mark');
       },
@@ -1638,6 +1646,264 @@
         eq(window.FX.acted.join(','), 'bru:t01,bru:t02', 'trash');
         eq(window.FX.moved.join(' '), `${LB().work}:t03`, 'moved');
         ok(echo().includes(t('undoLastOnly')), `undo note: ${echo()}`);
+      },
+    },
+
+    // ---------- ラベル (段階 2: O でラベルを付ける) ----------
+    ...['', 'lang=en'].map((query) => ({
+      name: `label: O adds a label and keeps the row${query ? ' (en)' : ''}`,
+      query,
+      async run() {
+        await refile(`%${LB().travel}`, 'O');
+        eq(tmarks()[0], 'O', 'mark');
+        eq(echo(), t('copyTo', `%${LB().travel}`), 'echo');
+        keys('x');
+        await until(() => echo().includes(t('done')), 4000, 'exec done');
+        eq(window.FX.labelOps.join(' '), `${LB().travel}:+:t01`, 'added once');
+        ok(!rowGone('t01'), 'row stays');
+        eq(tmarks()[0], ' ', 'mark cleared');
+        eq(checks(), 0, 'no checks left');
+        ok(!$('.mock-more') && !$('.mock-label'), 'menus closed');
+        ok($('#exm').contains(document.activeElement), 'focus back');
+      },
+    })),
+    {
+      name: 'label: O on a row that already has the label does not remove it',
+      async run() {
+        keys('j j');
+        await refile(`%${LB().work}`, 'O');
+        keys('x');
+        await until(() => echo().includes(t('done')), 4000, 'exec done');
+        eq(window.FX.labelOps.length, 0, 'not pressed');
+        ok(window.FX.labels.get('t03').has(LB().work), 'still has it');
+      },
+    },
+    {
+      name: 'label: O on rows with and without the label adds it row by row',
+      async run() {
+        keys('* j *');
+        await refile(`%${LB().work}`, 'm O');
+        eq(tmarks().filter((m) => m === 'O').length, 2, 'two O marks');
+        keys('x');
+        await until(() => echo().includes(t('done')), 6000, 'exec done');
+        eq(window.FX.labelOps.join(' '), `${LB().work}:+:t01`, 'only the row without it');
+        ok(window.FX.labels.get('t01').has(LB().work) && window.FX.labels.get('t03').has(LB().work), 'both have it');
+      },
+    },
+    {
+      name: 'label: O to a label Gmail does not have fails without creating it',
+      async run() {
+        await refile('%nolabel', 'O');
+        keys('x');
+        await until(() => echo().includes(t('execFailed', '1')), 4000, 'failed');
+        ok(echo().includes(t('copyMissing', '%nolabel')), `reason: ${echo()}`);
+        eq(window.FX.created.length + window.FX.labelOps.length, 0, 'nothing done');
+        eq(tmarks()[0], 'O', 'mark stays');
+        eq(checks(), 0, 'check removed');
+        ok(!$('.mock-more') && !$('.mock-label'), 'menus closed');
+      },
+    },
+    {
+      name: 'label: O fails when the label is not applied',
+      query: 'labeldead=1',
+      async run() {
+        await refile(`%${LB().travel}`, 'O');
+        keys('x');
+        await until(() => echo().includes(t('execFailed', '1')), 6000, 'failed');
+        ok(echo().includes(t('copyNotApplied', `%${LB().travel}`)), `reason: ${echo()}`);
+        eq(tmarks()[0], 'O', 'mark stays');
+      },
+    },
+    {
+      name: 'label: O fails clearly without the Label as menu',
+      query: 'nolabelas=1',
+      async run() {
+        await refile(`%${LB().travel}`, 'O');
+        keys('x');
+        await until(() => echo().includes(t('execFailed', '1')), 6000, 'failed');
+        ok(echo().includes(t('noLabelMenu')), `reason: ${echo()}`);
+        ok(!$('.mock-more'), 'menu closed');
+        eq(checks(), 0, 'check removed');
+      },
+    },
+    {
+      name: 'label: O refuses non-labels and the current label',
+      async run() {
+        for (const v of ['%all', '%trash', '%inbox']) {
+          await refile(v, 'O');
+          eq(echo(), t('cannotCopy', v), v);
+        }
+        location.hash = `#label/${encodeURIComponent(LB().work)}`;
+        await until(() => $('.exm-summary .exm-mode').textContent.includes(`%${LB().work}`), 2000, 'label view');
+        await refile(`%${LB().work}`, 'O');
+        eq(echo(), t('copySameLabel', `%${LB().work}`), 'same label');
+        await refile(`%${LB().travel}`, 'O');
+        eq(tmarks()[0], 'O', 'other label works in a label view');
+        ok(!tmarks().slice(1).includes('O'), 'only one mark');
+      },
+    },
+    {
+      name: 'label: O is refused in the trash',
+      async run() {
+        location.hash = '#trash';
+        await until(() => $('.exm-summary .exm-mode').textContent.includes('%trash'), 2000, 'trash');
+        keys('O');
+        ok($('.exm-echo').classList.contains('exm-warn'), `warn: ${echo()}`);
+        ok(!$('.exm-echo input'), 'no prompt');
+      },
+    },
+    {
+      name: 'label: O defaults to the last label, and asks when there is none',
+      async run() {
+        keys('O');
+        await until(() => $('.exm-echo input'), 2000, 'prompt');
+        eq($('.exm-echo .exm-prompt').textContent, t('promptCopyNoDefault'), 'no default');
+        key('Enter', {}, $('.exm-echo input'));
+        eq(echo(), t('copyNoLabel'), 'empty refused');
+        await refile(`%${LB().travel}`);
+        keys('O');
+        await until(() => $('.exm-echo input'), 2000, 'prompt');
+        eq($('.exm-echo .exm-prompt').textContent, t('promptCopy', `%${LB().travel}`), 'last label from o');
+        key('Enter', {}, $('.exm-echo input'));
+        eq(tmarks()[1], 'O', 'empty uses it');
+      },
+    },
+    {
+      name: 'label: o, O and U work together',
+      async run() {
+        await refile(`%${LB().work}`);
+        await refile(`%${LB().travel}`, 'O');
+        keys('k');
+        keys('O');
+        eq(echo(), t('alreadyMarked', 'O'), 'one mark per row');
+        keys('x');
+        await until(() => echo().includes(t('done')), 6000, 'exec done');
+        eq(window.FX.moved.join(' '), `${LB().work}:t01`, 'moved first');
+        eq(window.FX.labelOps.join(' '), `${LB().travel}:+:t02`, 'then labeled');
+        await refile(`%${LB().travel}`, 'O');
+        keys('U');
+        const input = await until(() => $('.exm-echo input'), 2000, 'prompt');
+        input.value = 'O';
+        key('Enter', {}, input);
+        ok(!tmarks().includes('O'), 'U removes O');
+      },
+    },
+
+    // ---------- ラベル (Fable と Opus のレビュー) ----------
+    {
+      name: 'label: rows hidden at x fail and keep their marks',
+      async run() {
+        await refile(`%${LB().work}`);
+        $('[role=main] table').style.display = 'none';
+        keys('x');
+        await until(() => echo().includes(t('execFailed', '1')), 4000, 'failed');
+        eq(window.FX.moved.length, 0, 'nothing moved');
+        $('[role=main] table').style.display = '';
+        keys('s'); // 読み直す (表示を戻しただけでは Gmail の画面の変化として届かない)
+        await until(() => tmarks()[0] === 'o', 2000, 'mark kept');
+      },
+    },
+    {
+      name: 'label: a row redrawn during x is not counted as done and is unchecked',
+      query: 'filterdelay=400',
+      async run() {
+        await refile('%nolabel');
+        keys('x');
+        await until(() => moveMenu(), 3000, 'menu');
+        const tr = $('[role=main] tr.zA[data-id="t01"]');
+        tr.replaceWith(tr.cloneNode(true));
+        await until(() => echo().includes(t('execFailed', '1')), 4000, 'failed');
+        eq(checks(), 0, 'redrawn row unchecked');
+        await until(() => tmarks()[0] === 'o', 2000, 'mark kept');
+      },
+    },
+    {
+      name: 'label: C-g right after the move still clears the moved marks',
+      query: 'slow=600',
+      async run() {
+        await refile(`%${LB().work}`);
+        keys('x');
+        await until(() => window.FX.moved.length === 1, 4000, 'enter sent');
+        key('g', { ctrlKey: true });
+        await until(() => echo() === t('quit') || echo().includes(t('done')), 4000, 'end');
+        await until(() => rowGone('t01'), 2000, 'row gone');
+        keys('x');
+        eq(echo(), t('noMarks'), 'no marks left');
+      },
+    },
+    {
+      name: 'label: O closes the submenu even when the More menu ignores Escape',
+      query: 'moredeaf=1',
+      async run() {
+        await refile('%nolabel', 'O');
+        keys('x');
+        await until(() => echo().includes(t('execFailed', '1')), 8000, 'failed');
+        ok(!$('.mock-label'), 'submenu closed');
+        eq(checks(), 0, 'check removed');
+        await refile(`%${LB().travel}`, 'O');
+        keys('x'); // 残った %nolabel の印はまた失敗し、t02 には付く
+        await until(() => window.FX.labelOps.length === 1 && echo().includes(t('execFailed', '1')), 10000, 'second exec');
+        eq(window.FX.labelOps.join(' '), `${LB().travel}:+:t02`, 'labeled');
+      },
+    },
+    {
+      name: 'label: O on several rows does not trust aria-checked true',
+      query: 'mixedtrue=1',
+      async run() {
+        keys('* j *');
+        await refile(`%${LB().work}`, 'm O');
+        keys('x');
+        await until(() => echo().includes(t('done')), 8000, 'exec done');
+        eq(window.FX.labelOps.join(' '), `${LB().work}:+:t01`, 'row without it gets it');
+      },
+    },
+    {
+      name: 'label: two O destinations and a row checked in Gmail',
+      async run() {
+        $$('[role=main] tr.zA')[4].querySelector('[role=checkbox]').click();
+        await refile(`%${LB().work}`, 'O');
+        await refile(`%${LB().travel}`, 'O');
+        keys('x');
+        await until(() => echo().includes(t('done')), 8000, 'exec done');
+        eq(window.FX.labelOps.join(' '), `${LB().work}:+:t01 ${LB().travel}:+:t02`, 'both');
+        eq(checks(), 0, 'no checks left');
+        ok(!window.FX.labels.get('t05').size, 'row checked in Gmail untouched');
+      },
+    },
+    {
+      name: 'label: C-g while the Label as submenu is open cleans up',
+      query: 'filterdelay=2000',
+      async run() {
+        await refile(`%${LB().travel}`, 'O');
+        keys('x');
+        const input = await until(() => $('.mock-label input.bqf'), 3000, 'submenu');
+        key('g', { ctrlKey: true }, input);
+        await until(() => echo() === t('quit'), 3000, 'quit');
+        ok(!$('.mock-label') && !$('.mock-more'), 'menus closed');
+        eq(checks(), 0, 'check removed');
+        eq(tmarks()[0], 'O', 'mark kept');
+        ok($('#exm').contains(document.activeElement), 'focus back');
+      },
+    },
+    {
+      name: 'label: a typed prefix is not expanded to a label',
+      async run() {
+        const p = LB().travel.slice(0, 1);
+        await refile(`%${p}`);
+        eq(echo(), t('labelNotListed', `%${p}`), 'kept as typed');
+        await refile('%tr');
+        eq(echo(), t('refileTo', '%trash'), '%trash still expands');
+        await refile('%t');
+        eq(echo(), t('labelNotListed', '%t'), 'one letter is not expanded');
+      },
+    },
+    {
+      name: 'label: C-c o works while text is selected in the hidden Gmail page',
+      async run() {
+        getSelection().selectAllChildren($('.aeN'));
+        key('c', { ctrlKey: true });
+        keys('o');
+        ok(window.FX.messages.some((m) => m.type === 'exm-options'), 'options');
       },
     },
 

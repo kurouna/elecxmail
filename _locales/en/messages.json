@@ -382,7 +382,7 @@
     }
   },
   "promptUnmark": {
-    "message": "Unmark (type marks such as d o z *): "
+    "message": "Unmark (type marks such as d o O z *): "
   },
   "unmarking": {
     "message": "Unmarking..."
@@ -428,10 +428,10 @@
     "message": "Snooze: now / mark (time like 9:00 or 12/24 0900)"
   },
   "help_target": {
-    "message": "Turn * lines into d / o / z / mark all lines with *"
+    "message": "Turn * lines into d / o / O / z / mark all lines with *"
   },
   "cannotMarkHere": {
-    "message": "Cannot put d or o marks in $FOLDER$ (it may delete forever)",
+    "message": "Cannot put d, o or O marks in $FOLDER$ (it may delete forever)",
     "placeholders": {
       "folder": {
         "content": "$1"
@@ -627,5 +627,68 @@
   },
   "undoLastOnly": {
     "message": "(C-/ undoes only the last operation)"
+  },
+  "copyTo": {
+    "message": "Add the label $FOLDER$ (x executes)",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "cannotCopy": {
+    "message": "Cannot add $FOLDER$. O adds labels only",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "copySameLabel": {
+    "message": "$FOLDER$ is already there (it is the label you are viewing)",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "promptCopy": {
+    "message": "Label to add (empty for $FOLDER$): ",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "promptCopyNoDefault": {
+    "message": "Label to add: "
+  },
+  "copying": {
+    "message": "Adding labels..."
+  },
+  "noLabelMenu": {
+    "message": "Gmail's More menu has no Label as (the detailed toolbar is not supported yet)"
+  },
+  "copyNotApplied": {
+    "message": "Could not confirm that $FOLDER$ was added",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "help_copy": {
+    "message": "Put the label mark O (copy; the mail stays in this list)"
+  },
+  "copyMissing": {
+    "message": "Gmail's Label as menu has no $FOLDER$",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "copyNoLabel": {
+    "message": "Type a label to add"
   }
 }

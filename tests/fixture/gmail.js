@@ -19,7 +19,11 @@
 //   clipdelay=ms     「メッセージ全体を表示」のページを、ms だけ遅らせて返す (clip=1 と一緒に)
 //   menuorder=reverse  「移動」のメニューで、ラベルを逆の順に並べる (仕事/報告 が 仕事 より前になる)
 //   menudelay=ms     「移動」を押してから、メニューが出るまでの時間
-//   menustay=1       「移動」で Enter を押しても、メニューが閉じない (実際の Gmail で、一覧が空になったとき)
+//   menustay=1       「移動」で Enter を押しても、メニューが画面に残る (実際の Gmail。ボタンを押すと同じ要素が開き直る)
+//   moredeaf=1       「その他」のメニューが Escape で閉じない (「ラベルを付ける」のサブメニューは閉じる)
+//   mixedtrue=1      ラベルの付いた行と付いていない行が混ざっていても、aria-checked を true にする
+//   nolabelas=1      「その他」に「ラベルを付ける」がない (詳細なツールバー)
+//   labeldead=1      「ラベルを付ける」の項目を押しても、ラベルが付かない
 //   filterdelay=ms   「移動」のメニューの絞り込み欄に入れてから、絞り込むまでの時間 (既定 30)
 (async () => {
   const q = new URLSearchParams(location.search);
@@ -97,17 +101,22 @@
         else tr.remove();
       });
     }
-    // 行のチェックボックス (チェックした行には x7 の class が付く)
-    const box = tr.querySelector('td.oZ-x3 [role="checkbox"]');
-    box.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      const on = box.getAttribute('aria-checked') !== 'true';
-      box.setAttribute('aria-checked', String(on));
-      tr.classList.toggle('x7', on);
-    });
     tr.addEventListener('click', () => openThread(r, tr));
     tbody.append(tr);
   });
+  // 行のチェックボックス (チェックした行には x7 の class が付く)。描き直した (複製した) 行でも効くように、一覧でまとめて受ける
+  tbody.addEventListener(
+    'click',
+    (ev) => {
+      const box = ev.target.closest?.('td.oZ-x3 [role="checkbox"]');
+      if (!box) return;
+      ev.stopPropagation();
+      const on = box.getAttribute('aria-checked') !== 'true';
+      box.setAttribute('aria-checked', String(on));
+      box.closest('tr').classList.toggle('x7', on);
+    },
+    true,
+  );
   const threadPane = el('div', { class: 'thread' });
   const total = q.get('total') || '1,284';
   const pager = el('div', { class: 'Dj' }, el('span', { class: 'ts', text: '1' }), '–', el('span', { class: 'ts', text: String(rows.length) }), ' / ', el('span', { class: 'ts', text: total }));
@@ -116,8 +125,8 @@
   //  「移動」のメニューは、絞り込み欄 (input.bqf) の input で絞り込み、選ばれている項目 (J-N-JT) を Enter で決める。
   //  項目のクリックは効かない (実際の Gmail でも効かないことがあった)。合う項目がないと「"…" (新規作成)」が選ばれる
   const M = lang === 'ja'
-    ? { move: '移動', menu: '[移動] メニューが開いています', create: (v) => `"${v}" (新規作成)`, manage: 'ラベルの管理', remove: (n) => `ラベル「${n}」を削除`, moved: (n) => `スレッドを [${n}] に移動しました。`, removed: (n) => `[${n}] からスレッドを削除しました。`, fixed: ['ソーシャル', '新着', 'フォーラム', 'プロモーション', '迷惑メール', 'ゴミ箱'] }
-    : { move: 'Move to', menu: 'Move to menu open', create: (v) => `"${v}" (create new)`, manage: 'Manage labels', remove: (n) => `Remove label "${n}"`, moved: (n) => `Conversation moved to ${n}.`, removed: (n) => `Conversation removed from ${n}.`, fixed: ['Social', 'Updates', 'Forums', 'Promotions', 'Spam', 'Trash'] };
+    ? { more: 'その他', labelAs: 'ラベルを付ける', labelMenu: '[ラベル] メニューが開いています', markRead: '既読にする', added: (n) => `スレッドを [${n}] に追加しました。`, move: '移動', menu: '[移動] メニューが開いています', create: (v) => `"${v}" (新規作成)`, manage: 'ラベルの管理', remove: (n) => `ラベル「${n}」を削除`, moved: (n) => `スレッドを [${n}] に移動しました。`, removed: (n) => `[${n}] からスレッドを削除しました。`, fixed: ['ソーシャル', '新着', 'フォーラム', 'プロモーション', '迷惑メール', 'ゴミ箱'] }
+    : { more: 'More', labelAs: 'Label as', labelMenu: 'Label as menu open', markRead: 'Mark as read', added: (n) => `Conversation added to ${n}.`, move: 'Move to', menu: 'Move to menu open', create: (v) => `"${v}" (create new)`, manage: 'Manage labels', remove: (n) => `Remove label "${n}"`, moved: (n) => `Conversation moved to ${n}.`, removed: (n) => `Conversation removed from ${n}.`, fixed: ['Social', 'Updates', 'Forums', 'Promotions', 'Spam', 'Trash'] };
   fx.moved = [];
   fx.created = [];
   fx.unlabeled = [];
@@ -138,7 +147,66 @@
   };
   const moveBtn = el('div', { role: 'button', class: 'T-I ns', 'aria-label': M.move, 'data-tooltip': M.move });
   const nvBtn = el('div', { role: 'button', class: 'T-I nv' });
-  const toolbar = el('div', { class: 'G-atb' }, moveBtn, nvBtn);
+  const moreBtn = el('div', { role: 'button', class: 'T-I nf', 'aria-label': M.more, 'data-tooltip': M.more });
+  const toolbar = el('div', { class: 'G-atb' }, moveBtn, nvBtn, moreBtn);
+
+  // ---- 「その他」→「ラベルを付ける」(mouseover で開くサブメニュー) ----
+  //  項目は menuitemcheckbox。aria-checked はチェックした行のラベル (すべて付いていれば true、どれにもなければ false、混ざれば mixed)。
+  //  押すとすぐ反映されて (すべてに付いていれば外し、そうでなければ付ける)、メニューが閉じる
+  fx.labels = new Map(rows.map((r) => [r.id, new Set()]));
+  fx.labels.get('t03')?.add(labelNames[0]);
+  fx.labelOps = [];
+  const closeMenus = () => document.querySelectorAll('.mock-more, .mock-label').forEach((m) => m.remove());
+  const labelState = (n) => {
+    const rs = checkedRows();
+    const c = rs.filter((tr) => fx.labels.get(tr.dataset.id)?.has(n)).length;
+    return c === 0 ? 'false' : c === rs.length || q.get('mixedtrue') ? 'true' : 'mixed';
+  };
+  function openLabelMenu() {
+    if (document.querySelector('.mock-label')) return;
+    const sub = el('div', { class: 'J-M mock-label', role: 'menu' });
+    const input = el('input', { class: 'bqf', 'aria-label': M.labelMenu });
+    const list = el('div');
+    sub.append(input, list);
+    const all = [...M.fixed.slice(0, 4), ...labelNames];
+    const render = () => {
+      const v = input.value.toLowerCase();
+      const items = all.filter((n) => n.toLowerCase().includes(v)).map((n) => {
+        const it = el('div', { role: 'menuitemcheckbox', class: 'J-N', title: n, 'aria-checked': labelState(n), text: n });
+        it.addEventListener('click', () => {
+          closeMenus();
+          if (q.get('labeldead')) return;
+          const rs = checkedRows();
+          const on = labelState(n) !== 'true';
+          for (const tr of rs) fx.labels.get(tr.dataset.id)[on ? 'add' : 'delete'](n);
+          fx.labelOps.push(`${n}:${on ? '+' : '-'}:${rs.map((tr) => tr.dataset.id).join(',')}`);
+          toast(M.added(n));
+        });
+        return it;
+      });
+      if (!items.length) {
+        const create = el('div', { role: 'menuitem', class: 'J-N', text: M.create(input.value) });
+        create.addEventListener('click', () => fx.created.push(input.value));
+        items.push(create, el('div', { role: 'menuitem', class: 'J-N J-JK', text: M.manage }));
+      }
+      list.replaceChildren(...items);
+    };
+    input.addEventListener('input', () => setTimeout(render, Number(q.get('filterdelay') || 30)));
+    input.addEventListener('keydown', (e) => e.key === 'Escape' && sub.remove());
+    render();
+    document.body.append(sub);
+    input.focus();
+  }
+  // 「その他」のメニューは 1 つの要素を使い回し、ボタンを押すたびに開け閉めする (実際の Gmail と同じと考えられる形)
+  const labelAs = q.get('nolabelas') ? null : el('div', { role: 'menuitem', class: 'J-N J-Ph', 'aria-haspopup': 'true', text: M.labelAs });
+  labelAs?.addEventListener('mouseover', openLabelMenu);
+  const moreMenu = el('div', { class: 'J-M mock-more', role: 'menu', tabindex: '-1' }, el('div', { role: 'menuitem', class: 'J-N', text: M.markRead }), labelAs);
+  moreMenu.addEventListener('keydown', (e) => e.key === 'Escape' && !q.get('moredeaf') && closeMenus());
+  moreBtn.addEventListener('click', () => {
+    if (moreMenu.isConnected) return closeMenus();
+    if (!checkedRows().length) return;
+    document.body.append(moreMenu);
+  });
   const syncNv = () => {
     nvBtn.style.display = viewLabel() ? '' : 'none';
     nvBtn.setAttribute('aria-label', M.remove(viewLabel()));
@@ -152,46 +220,63 @@
     toast(M.removed(viewLabel()));
     removeRows(rows, 200);
   });
-  moveBtn.addEventListener('click', () => {
-    if (!checkedRows().length) return;
-    const menu = el('div', { class: 'J-M mock-move', role: 'menu' });
-    const input = el('input', { class: 'bqf', 'aria-label': M.menu });
-    const list = el('div');
-    menu.append(input, list);
+  // 「移動」のメニュー。実際の Gmail と同じく 1 つの要素を使い回す。menustay のときは、Enter で決めた後も画面に残り
+  // (ボタンの aria-expanded は false、絞り込み欄には打った文字が残る)、Escape では閉じない。もう一度ボタンを押すと、
+  // 同じ要素が開き直る (絞り込み欄は空になる)
+  const moveMenu = el('div', { class: 'J-M mock-move', role: 'menu' });
+  const moveInput = el('input', { class: 'bqf', 'aria-label': M.menu });
+  const moveList = el('div');
+  moveMenu.append(moveInput, moveList);
+  let moveOpen = false;
+  let sel = null;
+  const setMoveOpen = (on) => {
+    moveOpen = on;
+    moveBtn.setAttribute('aria-expanded', String(on));
+  };
+  const closeMove = () => {
+    setMoveOpen(false);
+    if (!q.get('menustay')) moveMenu.remove();
+  };
+  const select = (it) => {
+    for (const i of moveList.children) i.classList.remove('J-N-JT');
+    it?.classList.add('J-N-JT');
+    sel = it || null;
+  };
+  const render = () => {
     const names = q.get('menuorder') === 'reverse' ? [...labelNames].reverse() : labelNames;
     const all = [...M.fixed.slice(0, 4), ...names, ...M.fixed.slice(4)];
-    let sel = null;
-    const select = (it) => {
-      for (const i of list.children) i.classList.remove('J-N-JT');
-      it?.classList.add('J-N-JT');
-      sel = it || null;
-    };
-    const render = () => {
-      const v = input.value.toLowerCase();
-      const items = all.filter((n) => n.toLowerCase().includes(v)).map((n) => el('div', { role: 'menuitem', class: 'J-N', title: n, text: n }));
-      if (!items.length) items.push(el('div', { role: 'menuitem', class: 'J-N', 'data-create': input.value, text: M.create(input.value) }), el('div', { role: 'menuitem', class: 'J-N J-JK', text: M.manage }));
-      list.replaceChildren(...items);
-      select(items[0]);
-    };
-    input.addEventListener('input', () => setTimeout(render, Number(q.get('filterdelay') || 30)));
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') menu.remove();
-      else if (e.key === 'ArrowDown') {
-        const items = [...list.children].filter((i) => !i.classList.contains('J-JK'));
-        select(items[Math.min(items.indexOf(sel) + 1, items.length - 1)]);
-      } else if (e.key === 'Enter' && sel) {
-        if (!q.get('menustay')) menu.remove();
-        if (sel.dataset.create != null) return fx.created.push(sel.dataset.create);
-        const rows = checkedRows();
-        fx.moved.push(`${sel.title}:${rows.map((tr) => tr.dataset.id).join(',')}`);
-        toast(M.moved(sel.title));
-        removeRows(rows, slow);
-      }
-    });
-    render();
+    const v = moveInput.value.toLowerCase();
+    const items = all.filter((n) => n.toLowerCase().includes(v)).map((n) => el('div', { role: 'menuitem', class: 'J-N', title: n, text: n }));
+    if (!items.length) items.push(el('div', { role: 'menuitem', class: 'J-N', 'data-create': moveInput.value, text: M.create(moveInput.value) }), el('div', { role: 'menuitem', class: 'J-N J-JK', text: M.manage }));
+    moveList.replaceChildren(...items);
+    select(items[0]);
+  };
+  moveInput.addEventListener('input', () => setTimeout(render, Number(q.get('filterdelay') || 30)));
+  moveInput.addEventListener('keydown', (e) => {
+    if (!moveOpen) return; // 閉じた後に残ったメニューは、キーに応えない
+    if (e.key === 'Escape') {
+      if (!q.get('menustay')) closeMove();
+    } else if (e.key === 'ArrowDown') {
+      const items = [...moveList.children].filter((i) => !i.classList.contains('J-JK'));
+      select(items[Math.min(items.indexOf(sel) + 1, items.length - 1)]);
+    } else if (e.key === 'Enter' && sel) {
+      closeMove();
+      if (sel.dataset.create != null) return fx.created.push(sel.dataset.create);
+      const rows = checkedRows();
+      fx.moved.push(`${sel.title}:${rows.map((tr) => tr.dataset.id).join(',')}`);
+      toast(M.moved(sel.title));
+      removeRows(rows, slow);
+    }
+  });
+  moveBtn.addEventListener('click', () => {
+    if (moveOpen) return closeMove();
+    if (!checkedRows().length) return;
     const show = () => {
-      document.body.append(menu);
-      input.focus();
+      setMoveOpen(true);
+      moveInput.value = '';
+      render();
+      if (!moveMenu.isConnected) document.body.append(moveMenu);
+      moveInput.focus();
     };
     const ms = Number(q.get('menudelay') || 0);
     if (ms) setTimeout(show, ms);
