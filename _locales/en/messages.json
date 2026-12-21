@@ -496,6 +496,12 @@
   "help_complete": {
     "message": "Complete an address or header name (on To: and similar lines)"
   },
+  "help_arg": {
+    "message": "Give the next command an argument (C-u a replies to all, C-u 3 j moves down 3 lines)"
+  },
+  "help_help": {
+    "message": "Show the key list in the message pane"
+  },
   "help_window": {
     "message": "Keep the key list open in a separate window (again to close)"
   },

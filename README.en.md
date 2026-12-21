@@ -66,6 +66,7 @@ Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), 
 | `M` | Switch between HTML and plain text |
 | `.` | Show the whole of a long message that Gmail clipped |
 | `s` | Refresh |
+| `C-u` | Give the next command an argument (`C-u a` replies to all, `C-u 3 j` moves down 3 lines; `C-u` alone is 4) |
 | `?` | Show the keys |
 | `C-?` | Keep the keys open in a separate window (press again to close) |
 | `` ` `` / `Q` | Hide the terminal screen (`` ` `` shows it again) |
@@ -190,7 +191,7 @@ Click the toolbar button on a non-Gmail tab, or press `O` on the terminal screen
 | `elecxmail.css` | Styles of the terminal screen |
 | `background.js` | Toolbar button, and opening the options and the key list window |
 | `defaults.js` | Default settings and the ranges of numeric settings |
-| `help-keys.js` | Key list (shared by the `?` screen and the `C-?` window) |
+| `help-keys.js` | Keymaps (key sequences kept as a tree, like Emacs) and the key list built from them (shared by the `?` screen and the `C-?` window) |
 | `help.html` / `help.js` | Key list window (when Picture-in-Picture cannot be used) |
 | `tests/` | Tests (see below) |
 | `demo/` | Demo for an introduction video (see below) |

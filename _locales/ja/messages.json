@@ -496,6 +496,12 @@
   "help_complete": {
     "message": "宛先や項目名を補完する (To: などの行で)"
   },
+  "help_arg": {
+    "message": "次のコマンドに引数を付ける (C-u a は全員に返信、C-u 3 j は 3 行下へ)"
+  },
+  "help_help": {
+    "message": "キーの一覧をメッセージ欄に出す"
+  },
   "help_window": {
     "message": "キーの一覧を別ウィンドウに出したままにする (もう一度で閉じる)"
   },

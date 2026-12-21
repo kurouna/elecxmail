@@ -1,46 +1,145 @@
-// キーの一覧。? の画面 (content.js)、C-? の別ウィンドウ (content.js)、別ウィンドウを開けないときのページ (help.html) で共有する。
-// 各行は [説明の文言のキー, [キー, ...]]。見出しは [見出しの文言のキー]。
-// キーは 1 つずつ枠で囲んで並べる (m d は 2 つ続けて押すキー、j と k は別々のキー。/ などの区切りの文字はキーと紛れるので使わない)
+// キーマップとキーの一覧。? の画面 (content.js)、C-? の別ウィンドウ (content.js)、別ウィンドウを開けないときのページ (help.html) で共有する。
+//
+// EXM_KEYMAP は Emacs のキーマップと同じ木。キーの名前 → コマンドの名前 (content.js の COMMANDS)、または続きのキーマップ (C-x や m のように、
+// 次のキーを待つもの)。何段でも重ねられる。キーの名前は exmKeyName の形 (j、C-x、C-O、Space、S-Space、↓ など)。
+// 一覧 (EXM_HELP) にはキーを書かず、コマンドの名前からキーマップを引いて作る (割り当てを変えると一覧も変わる)
+const EXM_KEYMAP = {
+  // フォルダ欄とサマリ (メッセージ欄を見ているときも)
+  summary: {
+    j: 'down',
+    k: 'up',
+    n: 'next',
+    p: 'prev',
+    '↑': 'up',
+    '↓': 'down',
+    N: 'next-unread',
+    P: 'prev-unread',
+    Space: 'space',
+    Enter: 'enter',
+    'C-v': 'scroll',
+    Backspace: 'scroll-back',
+    'S-Space': 'scroll-back',
+    '<': 'top',
+    '>': 'bottom',
+    E: 'expand',
+    M: 'format',
+    '.': 'full',
+    q: 'folders',
+    Tab: 'other-pane',
+    g: 'goto-folder',
+    '[': 'prev-page',
+    ']': 'next-page',
+    '/': 'search',
+    s: 'sync',
+    d: 'mark-delete',
+    o: 'mark-refile',
+    e: 'mark-archive',
+    '*': 'mark-target',
+    x: 'exec',
+    u: 'unmark',
+    U: 'unmark-all',
+    z: 'snooze',
+    Z: 'mark-snooze',
+    m: { d: 'target-delete', o: 'target-refile', z: 'target-snooze', u: 'target-clear', a: 'target-all' },
+    '!': 'toggle-unread',
+    $: 'star',
+    'C-/': 'undo',
+    'C-_': 'undo',
+    w: 'write',
+    a: 'reply',
+    A: 'reply-cite',
+    f: 'forward',
+    'C-u': 'universal-argument',
+    '?': 'help',
+    'C-?': 'help-window',
+    '`': 'hide',
+    Q: 'hide',
+    O: 'options',
+    'C-O': 'gmail-settings',
+    'C-x': { '}': 'widen', '{': 'narrow', '^': 'taller' },
+    'C-g': 'quit',
+  },
+  // 下書きバッファ。ここにないキーは、ふつうに文字を打つのに使う
+  draft: {
+    Tab: 'complete',
+    'S-Tab': 'ignore',
+    'C-?': 'help-window',
+    'C-c': { 'C-c': 'send', 'C-k': 'kill', 'C-z': 'save-exit', '`': 'back-to-gmail' },
+    'C-x': { 'C-s': 'save', '}': 'widen', '{': 'narrow', '^': 'taller' },
+    'C-g': 'quit',
+  },
+};
+
+// 押したキーをキーマップの名前にする。Ctrl は C-、Alt / Command は M- を付ける。
+// Ctrl と一緒の文字は、Shift を押したときだけ大文字 (CapsLock がオンでも C-u のように効く)。C-? は配列によって e.key が ? にならないので位置でも見る
+function exmKeyName(e) {
+  if (exmHelpWindowKey(e)) return 'C-?';
+  let k = { ' ': 'Space', ArrowUp: '↑', ArrowDown: '↓' }[e.key] ?? e.key;
+  if (/^[a-z]$/i.test(k) && (e.ctrlKey || e.altKey || e.metaKey)) k = e.shiftKey ? k.toUpperCase() : k.toLowerCase();
+  else if (e.shiftKey && (k === 'Space' || k === 'Tab')) k = `S-${k}`;
+  return `${e.altKey || e.metaKey ? 'M-' : ''}${e.ctrlKey ? 'C-' : ''}${k}`;
+}
+
+// 一覧の行。[説明の文言のキー, [コマンドの名前, ...]]。{ keys } はキーマップにない書き方 (C-u a のような引数付き)。見出しは [見出しの文言のキー]
 const EXM_HELP = [
   ['helpSec_view'],
-  ['help_move', ['j', 'k', 'n', 'p', '↑', '↓']],
-  ['help_unread', ['N', 'P']],
-  ['help_show', ['Space', 'Enter']],
-  ['help_scroll', ['Space', 'C-v', 'Backspace', '<', '>']],
-  ['help_expand', ['E']],
-  ['help_format', ['M']],
-  ['help_full', ['.']],
+  ['help_move', ['down', 'up', 'next', 'prev']],
+  ['help_unread', ['next-unread', 'prev-unread']],
+  ['help_show', ['space', 'enter']],
+  ['help_scroll', ['space', 'scroll', 'scroll-back', 'top', 'bottom']],
+  ['help_expand', ['expand']],
+  ['help_format', ['format']],
+  ['help_full', ['full']],
   ['helpSec_folder'],
-  ['help_folder', ['q', 'Tab', 'g']],
-  ['help_page', ['[', ']']],
-  ['help_search', ['/']],
-  ['help_sync', ['s']],
+  ['help_folder', ['folders', 'other-pane', 'goto-folder']],
+  ['help_page', ['prev-page', 'next-page']],
+  ['help_search', ['search']],
+  ['help_sync', ['sync']],
   ['helpSec_mark'],
-  ['help_mark', ['d', 'o', 'e', '*']],
-  ['help_exec', ['x']],
-  ['help_unmark', ['u', 'U', 'm u']],
-  ['help_snooze', ['z', 'Z']],
-  ['help_target', ['m d', 'm o', 'm z', 'm a']],
-  ['help_toggleUnread', ['!']],
-  ['help_star', ['$']],
-  ['help_undo', ['C-/']],
+  ['help_mark', ['mark-delete', 'mark-refile', 'mark-archive', 'mark-target']],
+  ['help_exec', ['exec']],
+  ['help_unmark', ['unmark', 'unmark-all', 'target-clear']],
+  ['help_snooze', ['snooze', 'mark-snooze']],
+  ['help_target', ['target-delete', 'target-refile', 'target-snooze', 'target-all']],
+  ['help_toggleUnread', ['toggle-unread']],
+  ['help_star', ['star']],
+  ['help_undo', ['undo']],
   ['helpSec_write'],
-  ['help_write', ['w']],
-  ['help_reply', ['a', 'A', 'C-u a', 'f']],
+  ['help_write', ['write']],
+  ['help_reply', ['reply', 'reply-cite', { keys: 'C-u a' }, 'forward']],
   ['helpSec_draft'],
-  ['help_send', ['C-c C-c']],
-  ['help_kill', ['C-c C-k']],
-  ['help_saveExit', ['C-c C-z']],
-  ['help_save', ['C-x C-s']],
-  ['help_back', ['C-c `']],
-  ['help_complete', ['TAB']],
+  ['help_send', ['send']],
+  ['help_kill', ['kill']],
+  ['help_saveExit', ['save-exit']],
+  ['help_save', ['save']],
+  ['help_back', ['back-to-gmail']],
+  ['help_complete', ['complete']],
   ['helpSec_other'],
-  ['help_window', ['C-?']],
-  ['help_hide', ['`', 'Q']],
-  ['help_options', ['O']],
-  ['help_gmailSettings', ['C-O']],
-  ['help_resize', ['C-x }', 'C-x {', 'C-x ^']],
+  ['help_arg', ['universal-argument']],
+  ['help_help', ['help']],
+  ['help_window', ['help-window']],
+  ['help_hide', ['hide']],
+  ['help_options', ['options']],
+  ['help_gmailSettings', ['gmail-settings']],
+  ['help_resize', ['widen', 'narrow', 'taller']],
 ];
+
+// 一覧の 1 行のキー。コマンドごとに、キーマップ (サマリ、下書きの順) でそのコマンドになるキーの並びを集める
+function exmHelpKeys(items) {
+  const keys = [];
+  const walk = (map, cmd, pre) => {
+    for (const [k, v] of Object.entries(map)) {
+      const seq = pre ? `${pre} ${k}` : k;
+      if (typeof v === 'object') walk(v, cmd, seq);
+      else if (v === cmd && !keys.includes(seq)) keys.push(seq);
+    }
+  };
+  for (const item of items) {
+    if (typeof item === 'object') keys.push(item.keys);
+    else for (const map of Object.values(EXM_KEYMAP)) walk(map, item, '');
+  }
+  return keys;
+}
 
 // 別ウィンドウの見た目 (端末風の画面と同じ色)。ページの CSP に止められないように、文字列から CSSStyleSheet を作って使う
 const EXM_HELP_CSS = `
@@ -96,8 +195,9 @@ function exmHelpDoc(doc, t) {
   };
   const table = el('table');
   const sections = []; // [見出しの行, [キーの行と、絞り込みに使う文字]]
-  for (const [key, keys] of EXM_HELP) {
+  for (const [key, cmds] of EXM_HELP) {
     const tr = el('tr');
+    const keys = cmds && exmHelpKeys(cmds);
     if (keys == null) {
       const th = el('th', '', t(key));
       th.colSpan = 2;

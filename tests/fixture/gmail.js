@@ -438,7 +438,10 @@
   fx.chrome = fake;
   new Function('chrome', scripts.join('\n'))(fake);
   // テストで使うキーの一覧 (help-keys.js の EXM_HELP)
-  window.EXM_HELP_ROWS = new Function(`${await get('help-keys.js')}\nreturn EXM_HELP;`)();
+  const keyData = new Function(`${await get('help-keys.js')}\nreturn { EXM_HELP, EXM_KEYMAP, exmHelpKeys };`)();
+  window.EXM_KEYMAP = keyData.EXM_KEYMAP;
+  window.EXM_HELP_CMDS = keyData.EXM_HELP;
+  window.EXM_HELP_ROWS = keyData.EXM_HELP.map(([k, cmds]) => (cmds ? [k, keyData.exmHelpKeys(cmds)] : [k]));
   await new Promise((r) => setTimeout(r, 500));
   window.__ready = true;
 })();

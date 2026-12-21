@@ -301,7 +301,6 @@
     thread: null, // メッセージ欄に出しているスレッド (readThread の結果)
     full: new Map(), // 途中で切られたメールの全体 (「メッセージ全体を表示」のリンク → { el, text })
     opening: false, // 作成ウィンドウを開いている途中
-    ctlx: false, // C-x を押した直後
     resizeRepeat: false, // 欄の大きさを変えた直後 ({ } ^ を続けて押せる)
     total: '*', // 一覧の全数 (Gmail の表示から)
     listPage: 1, // サマリに出している一覧のページ
@@ -311,8 +310,8 @@
     busy: false, // 印を実行している途中
     marks: new Map(), // 一時的な印 (行の ID → { mark: d | o | *, dest })。Wanderlust と同じく x でまとめて実行する
     marksFolder: '', // 印を付けた一覧 (フォルダとページ。markScope() の形)
-    mprefix: false, // m を押した直後 (印を付けた行への操作)
-    universal: false, // C-u を押した直後
+    seq: [], // 続きを待っているキー (C-x や m を押した直後。runKeymap)
+    uarg: null, // C-u で付けた引数 (runKeymap)
   };
 
   let ui = null;
@@ -495,7 +494,9 @@
 
   // 2 つ以上のキーで 1 つの操作になるもの (m d、C-u a、C-x } など) の途中の状態を消す
   function resetPrefixes() {
-    state.mprefix = state.universal = state.ctlx = state.resizeRepeat = false;
+    state.seq = [];
+    state.uarg = null;
+    state.resizeRepeat = false;
   }
 
   // C-O: 端末風の画面を閉じて、Gmail の設定を開く (書きかけの下書きを書き写せず、閉じなかったときは開かない)。
@@ -927,7 +928,7 @@
       ...EXM_HELP.map(([k, keys]) =>
         keys == null
           ? h('div', { class: 'exm-hdr exm-help-sec' }, span('exm-hk', t(k)))
-          : h('div', { class: 'exm-text' }, h('span', { class: 'exm-key exm-help-key' }, ...exmKeyChips(document, keys)), t(k)),
+          : h('div', { class: 'exm-text' }, h('span', { class: 'exm-key exm-help-key' }, ...exmKeyChips(document, exmHelpKeys(keys))), t(k)),
       ),
       h('div', { class: 'exm-blank' }, ' '),
       h('div', { class: 'exm-dim' }, t('helpNote')),
@@ -2012,7 +2013,7 @@
     const root = composeRoot(editor);
     const ta = h('textarea', { class: 'exm-draft', spellcheck: 'false', autocomplete: 'off' });
     ta.value = readCompose(root, editor);
-    const d = { root, editor, ta, dirty: false, prefix: '', busy: false, sending: false };
+    const d = { root, editor, ta, dirty: false, seq: [], uarg: null, busy: false, sending: false };
     d.synced = ta.value;
     d.syncedBody = editorText(editor);
     state.draft = d;
@@ -2229,49 +2230,10 @@
     }
     if (d.comp && completionKey(e)) return;
     if (repeatResize(e, 'message', d)) return e.preventDefault();
-    if (exmHelpWindowKey(e) && !d.prefix) {
-      e.preventDefault();
-      return helpWindow();
-    }
-    if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey && !d.prefix) {
-      e.preventDefault();
-      if (!e.shiftKey) draftTab();
-      return;
-    }
-    // C-u (ソースの表示) などでブラウザが別の画面を開かないように
-    if (browserCtrl(e) && !d.prefix) {
-      e.preventDefault();
-      return echo(t('undefinedKey', `C-${k}`), 'exm-warn');
-    }
-    if (d.prefix) {
-      if (MODIFIERS.includes(e.key)) return;
-      e.preventDefault();
-      const chord = `${d.prefix} ${e.ctrlKey ? 'C-' : ''}${k}`;
-      d.prefix = '';
-      clearEcho();
-      if (['C-x }', 'C-x {', 'C-x ^'].includes(chord)) {
-        d.resizeRepeat = true;
-        return resizePane(e.key, 'message');
-      }
-      if (chord === 'C-c C-c') draftSend();
-      else if (chord === 'C-c `') setOn(false); // 下書きを書き写して Gmail の画面に戻る
-      else if (chord === 'C-c C-k') draftKill();
-      else if (chord === 'C-c C-z') draftSaveExit();
-      else if (chord === 'C-x C-s') draftSave();
-      else if (chord.endsWith(' C-g')) echo(t('quit'));
-      else echo(t('undefinedKey', chord), 'exm-warn');
-      return;
-    }
     // テキストを選んでいるときの Ctrl+C / Ctrl+X は、ふつうのコピー・切り取りにする
-    const selected = d.ta.selectionStart !== d.ta.selectionEnd;
-    if (e.ctrlKey && !e.altKey && !e.metaKey && (k === 'c' || k === 'x') && !selected) {
-      e.preventDefault();
-      d.prefix = `C-${k}`;
-      echo(`C-${k}-`);
-    } else if (e.ctrlKey && k === 'g') {
-      e.preventDefault();
-      echo(t('quit'));
-    }
+    const name = exmKeyName(e);
+    if (!d.seq.length && (name === 'C-c' || name === 'C-x') && d.ta.selectionStart !== d.ta.selectionEnd) return;
+    runKeymap(e, EXM_KEYMAP.draft, d, { where: 'message' });
   }
 
   // 区切り行 (--text follows this line--) は Emacs の読み取り専用の文字のように、変えたり消したりできなくする。
@@ -2623,70 +2585,165 @@
   }
 
   // ---------- キー操作 ----------
+  //  キーとコマンドの対応は help-keys.js の EXM_KEYMAP (Emacs のキーマップと同じ木)。ここはコマンドの中身。
+  //  コマンドは { arg (C-u の引数。なければ null), where (いまいる欄), holder (キーの状態を覚えているところ) } を受け取る
 
-  const ACTIONS = {
-    j: () => moveCursor(1),
-    ArrowDown: () => moveCursor(1),
-    k: () => moveCursor(-1),
-    ArrowUp: () => moveCursor(-1),
-    n: () => (state.focus === 'folder' ? moveCursor(1) : nextMessage(1, false)),
-    p: () => (state.focus === 'folder' ? moveCursor(-1) : nextMessage(-1, false)),
-    N: () => (state.focus === 'folder' ? moveCursor(1) : nextMessage(1, true)),
-    P: () => (state.focus === 'folder' ? moveCursor(-1) : nextMessage(-1, true)),
-    ' ': () => (state.focus === 'folder' ? openFolder() : space()),
-    Enter: () => (state.focus === 'folder' ? openFolder() : isShown() ? ui.message.buf.scrollBy({ top: lineHeight() }) : displayCurrent()),
-    Backspace: () => scrollMessage(-1),
-    '<': () => (ui.message.buf.scrollTop = 0),
-    '>': () => (ui.message.buf.scrollTop = ui.message.buf.scrollHeight),
-    Tab: () => {
+  // 欄の大きさを変えて、続けて { } ^ だけで変えられるようにする (C-x } } } のように)
+  const resizeCommand =
+    (key) =>
+    ({ where, holder }) => {
+      holder.resizeRepeat = true;
+      resizePane(key, where);
+    };
+
+  const COMMANDS = {
+    down: ({ arg }) => moveCursor(arg ?? 1),
+    up: ({ arg }) => moveCursor(-(arg ?? 1)),
+    next: () => (state.focus === 'folder' ? moveCursor(1) : nextMessage(1, false)),
+    prev: () => (state.focus === 'folder' ? moveCursor(-1) : nextMessage(-1, false)),
+    'next-unread': () => (state.focus === 'folder' ? moveCursor(1) : nextMessage(1, true)),
+    'prev-unread': () => (state.focus === 'folder' ? moveCursor(-1) : nextMessage(-1, true)),
+    space: () => (state.focus === 'folder' ? openFolder() : space()),
+    enter: () => (state.focus === 'folder' ? openFolder() : isShown() ? ui.message.buf.scrollBy({ top: lineHeight() }) : displayCurrent()),
+    scroll: () => scrollMessage(1),
+    'scroll-back': () => scrollMessage(-1),
+    top: () => (ui.message.buf.scrollTop = 0),
+    bottom: () => (ui.message.buf.scrollTop = ui.message.buf.scrollHeight),
+    'other-pane': () => {
       state.focus = state.focus === 'folder' ? 'summary' : 'folder';
       refresh(true);
     },
-    q: () => {
+    folders: () => {
       state.focus = 'folder';
       if (parseHash().thread) location.hash = listHash(); // 分割表示でない Gmail ではスレッドを閉じて一覧に戻る (同じページへ)
       refresh(true);
     },
-    g: gotoFolder,
-    '/': search,
-    '[': () => page(-1),
-    ']': () => page(1),
-    w: compose,
-    a: () => replyAction('reply'),
-    A: () => replyAction('reply', true),
-    f: () => replyAction('forward'),
-    d: () => setMark('d'),
-    e: () => setMark('o', '#all'),
-    o: () => askRefile((dest) => setMark('o', dest)),
-    '*': () => setMark('*'),
-    z: snoozeNow,
-    Z: markSnooze,
-    x: execMarks,
-    u: unmark,
-    U: unmarkAll,
-    m: () => {
-      state.mprefix = true;
-      echo('m-');
+    'goto-folder': gotoFolder,
+    search,
+    'prev-page': () => page(-1),
+    'next-page': () => page(1),
+    sync,
+    write: compose,
+    // C-u a は全員に返信 (Wanderlust と同じ)
+    reply: ({ arg }) => replyAction(arg == null ? 'reply' : 'replyAll'),
+    'reply-cite': () => replyAction('reply', true),
+    forward: () => replyAction('forward'),
+    'mark-delete': () => setMark('d'),
+    'mark-archive': () => setMark('o', '#all'),
+    'mark-refile': () => askRefile((dest) => setMark('o', dest)),
+    'mark-target': () => setMark('*'),
+    snooze: snoozeNow,
+    'mark-snooze': markSnooze,
+    exec: execMarks,
+    unmark,
+    'unmark-all': unmarkAll,
+    'target-delete': () => markTargets('d'),
+    'target-refile': () => askRefile((dest) => markTargets('o', dest), { here: false }),
+    'target-snooze': () => {
+      const refused = markRefused('z');
+      if (refused) return echo(refused, 'exm-warn');
+      askSnooze((when) => markTargets('z', when), { here: false });
     },
-    '!': () => rowAction('toggleUnread'),
-    $: () => rowAction('star'),
-    E: expandAll,
-    M: toggleFormat,
-    '.': showFull,
-    s: sync,
-    '?': renderHelp,
-    O: () => alive() && chrome.runtime.sendMessage({ type: 'exm-options' }).catch(() => {}),
-    Q: () => setOn(false),
-    '`': () => setOn(false),
+    'target-clear': clearMarks,
+    'target-all': targetAll,
+    'toggle-unread': () => rowAction('toggleUnread'),
+    star: () => rowAction('star'),
+    expand: expandAll,
+    format: toggleFormat,
+    full: showFull,
+    undo,
+    help: renderHelp,
+    'help-window': helpWindow,
+    options: () => alive() && chrome.runtime.sendMessage({ type: 'exm-options' }).catch(() => {}),
+    'gmail-settings': gmailSettings,
+    hide: () => setOn(false),
+    widen: resizeCommand('}'),
+    narrow: resizeCommand('{'),
+    taller: resizeCommand('^'),
+    quit: () => echo(t('quit')),
+    // 下書きバッファ
+    send: () => draftSend(),
+    kill: () => draftKill(),
+    'save-exit': () => draftSaveExit(),
+    save: () => draftSave(),
+    'back-to-gmail': () => setOn(false), // 下書きを書き写して Gmail の画面に戻る
+    complete: () => draftTab(),
+    ignore: () => {},
   };
 
-  // サマリの行 (カーソルのメールや印) に使うキー。フォルダ欄では使わない
-  const SUMMARY_KEYS = new Set(['a', 'A', 'f', 'x', 'U', 'm', '!', '$', 'd', 'e', 'o', 'z', 'Z', '*', 'u']);
+  // サマリの行 (カーソルのメールや印) に使うコマンド。フォルダ欄では使わない (m の続きも)
+  const SUMMARY_ONLY = new Set([
+    ...['reply', 'reply-cite', 'forward', 'exec', 'unmark', 'unmark-all', 'toggle-unread', 'star', 'snooze'],
+    ...['mark-delete', 'mark-refile', 'mark-archive', 'mark-target', 'mark-snooze'],
+  ]);
+  const summaryOnly = (entry) =>
+    state.focus === 'folder' && (entry === EXM_KEYMAP.summary.m || SUMMARY_ONLY.has(entry)) ? t('summaryOnly') : '';
 
   // Emacs の癖で押しがちな Ctrl キーのうち、ブラウザが別の画面を開くもの (C-u ソースの表示、C-s 保存、C-p 印刷、
   // C-o ファイルを開く、C-d ブックマーク、C-h 履歴、C-j ダウンロード)。割り当てがなくてもブラウザには渡さない
   const BROWSER_CTRL = new Set(['u', 's', 'p', 'o', 'd', 'h', 'j']);
   const browserCtrl = (e) => e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && BROWSER_CTRL.has(e.key.toLowerCase());
+
+  // キーマップ map を、押したキーでたどる (Emacs と同じ)。続きのキーマップに来たら次のキーを待ち (エコー欄に C-x- のように出す)、
+  // コマンドに来たら実行する。途中の C-g はやめる。holder は待っているキー (seq) と C-u の引数 (uarg) を覚えておくところ。
+  // C-u は引数 4 (続けて押すと 16、64…)、C-u のあとの数字はその数 (C-u 3 j)。refuse(entry) が文言を返したら、そのキーは使わない。
+  // キーを使ったら true (ブラウザや Gmail には渡さない)
+  function runKeymap(e, map, holder, { where, refuse } = {}) {
+    if (MODIFIERS.includes(e.key)) return false;
+    const name = exmKeyName(e);
+    const pending = holder.seq.length > 0 || holder.uarg != null;
+    const typed = () => [holder.uarg?.text, ...holder.seq].filter(Boolean).join(' ');
+    const reset = () => {
+      holder.seq = [];
+      holder.uarg = null;
+    };
+    const node = holder.seq.reduce((m, k) => m[k], map);
+    const entry = Object.hasOwn(node, name) ? node[name] : undefined;
+    if (!entry && !pending) {
+      if (!browserCtrl(e)) return false;
+      e.preventDefault();
+      echo(t('undefinedKey', name), 'exm-warn');
+      return true;
+    }
+    e.preventDefault();
+    const u = holder.uarg;
+    if (entry === 'universal-argument') {
+      holder.uarg = u ? { ...u, text: `${u.text} C-u`, n: u.digits ? u.n : u.n * 4 } : { text: 'C-u', n: 4, digits: false };
+      echo(`${typed()}-`);
+      return true;
+    }
+    if (u && !holder.seq.length && /^[0-9]$/.test(name)) {
+      holder.uarg = { text: `${u.text} ${name}`, n: Number(`${u.digits ? u.n : ''}${name}`), digits: true };
+      echo(`${typed()}-`);
+      return true;
+    }
+    if (name === 'C-g' && pending) {
+      reset();
+      echo(t('quit'));
+      return true;
+    }
+    if (!entry) {
+      const keys = `${typed()} ${name}`;
+      reset();
+      echo(t('undefinedKey', keys), 'exm-warn');
+      return true;
+    }
+    const refused = refuse?.(entry);
+    if (refused) {
+      reset();
+      echo(refused, 'exm-warn');
+      return true;
+    }
+    if (typeof entry === 'object') {
+      holder.seq.push(name);
+      echo(`${typed()}-`);
+      return true;
+    }
+    reset();
+    clearEcho();
+    COMMANDS[entry]({ arg: u ? u.n : null, where, holder });
+    return true;
+  }
 
   // 要素か。キーの一覧の別ウィンドウの要素は別のウィンドウの Element なので、instanceof Element では見分けられない
   const isElement = (el) => el?.nodeType === Node.ELEMENT_NODE;
@@ -2749,30 +2806,9 @@
       state.draft.ta.focus({ preventScroll: true });
       return;
     }
-    // C-x の続き (C-x } / C-x { / C-x ^)
-    if (state.ctlx) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      state.ctlx = false;
-      clearEcho();
-      if (['{', '}', '^'].includes(e.key) && !e.ctrlKey) {
-        state.resizeRepeat = true;
-        resizePane(e.key, state.focus);
-      } else if (e.ctrlKey && e.key.toLowerCase() === 'g') echo(t('quit'));
-      else echo(t('undefinedKey', `C-x ${e.ctrlKey ? 'C-' : ''}${e.key}`), 'exm-warn');
-      return;
-    }
     if (repeatResize(e, state.focus)) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      return;
-    }
-    if (e.ctrlKey && e.key.toLowerCase() === 'x') {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      state.ctlx = true;
-      state.mprefix = state.universal = false;
-      echo('C-x-');
       return;
     }
     // 印を実行している途中は、ほかの操作をしない (C-g で残りをやめる)
@@ -2782,77 +2818,14 @@
       if (e.ctrlKey && e.key.toLowerCase() === 'g') state.cancel = true;
       return;
     }
-    // m の続き (m d / m o / m z / m u / m a)
-    if (state.mprefix) {
-      e.preventDefault();
+    if (runKeymap(e, EXM_KEYMAP.summary, state, { where: state.focus, refuse: summaryOnly })) {
       e.stopImmediatePropagation();
-      state.mprefix = false;
-      clearEcho();
-      const sub = {
-        d: () => markTargets('d'),
-        o: () => askRefile((dest) => markTargets('o', dest), { here: false }),
-        z: () => {
-          const refused = markRefused('z');
-          if (refused) return echo(refused, 'exm-warn');
-          askSnooze((when) => markTargets('z', when), { here: false });
-        },
-        u: clearMarks,
-        a: targetAll,
-      }[e.ctrlKey ? '' : e.key];
-      if (sub) sub();
-      else if (e.ctrlKey && e.key.toLowerCase() === 'g') echo(t('quit'));
-      else echo(t('undefinedKey', `m ${e.ctrlKey ? 'C-' : ''}${e.key}`), 'exm-warn');
       return;
     }
-    // C-u の続き。C-u a は全員に返信 (Wanderlust と同じ)
-    const universal = state.universal;
-    state.universal = false;
-    let key = e.key;
-    if (e.ctrlKey) {
-      // Emacs 風の Ctrl キー。ブラウザが使うもの (Ctrl+N など) は取れないので、取れるものだけ。
-      // Ctrl と一緒の文字は大文字・小文字を区別しない (CapsLock がオンでも効くように)
-      const map = { v: 'PageDown', g: 'Quit', u: 'Universal', '/': 'Undo', _: 'Undo' };
-      // C-O (Ctrl+Shift+O): Gmail の設定。Shift なしの Ctrl+O (CapsLock がオンのときを含む) は使わない
-      key = exmHelpWindowKey(e) ? 'HelpWindow' : e.shiftKey && e.key.toLowerCase() === 'o' ? 'GmailSettings' : map[e.key.toLowerCase()];
-      if (!key && browserCtrl(e)) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        return echo(t('undefinedKey', `C-${e.key.toLowerCase()}`), 'exm-warn');
-      }
-      if (!key) return;
-    }
-    if (!e.ctrlKey && state.focus === 'folder' && SUMMARY_KEYS.has(key)) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      return echo(t('summaryOnly'), 'exm-warn');
-    }
-    if (universal && key === 'a') {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      clearEcho();
-      return replyAction('replyAll');
-    }
-    if (e.shiftKey && key === ' ') key = 'Backspace';
-    const CTRL = {
-      PageDown: () => scrollMessage(1),
-      Quit: () => echo(t('quit')),
-      Undo: undo,
-      HelpWindow: helpWindow,
-      GmailSettings: gmailSettings,
-      Universal: () => {
-        state.universal = true;
-        echo('C-u-');
-      },
-    };
-    const fn = CTRL[key] || ACTIONS[key];
     // 割り当てのない文字キーも Gmail のショートカットに渡さない (誤操作を防ぐ)
-    if (fn || key.length === 1 || ['Enter', 'Tab', 'Backspace', 'Delete', 'Escape'].includes(key)) {
+    if (!e.ctrlKey && (e.key.length === 1 || ['Enter', 'Tab', 'Backspace', 'Delete', 'Escape'].includes(e.key))) {
       e.preventDefault();
       e.stopImmediatePropagation();
-    }
-    if (fn) {
-      clearEcho();
-      fn();
     }
   }
   addEventListener('keydown', onKeydown, true);

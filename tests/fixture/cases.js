@@ -1291,6 +1291,58 @@
       },
     })),
 
+    // ---------- キーマップ (Emacs と同じ木) ----------
+    {
+      name: 'keymap: every bound command is in the key list, and every listed command is bound',
+      async run() {
+        const bound = new Set();
+        const walk = (map) => Object.values(map).forEach((v) => (typeof v === 'object' ? walk(v) : bound.add(v)));
+        Object.values(window.EXM_KEYMAP).forEach(walk);
+        const listed = new Set(window.EXM_HELP_CMDS.flatMap(([, cmds]) => (cmds || []).filter((c) => typeof c === 'string')));
+        for (const c of bound) if (!['quit', 'ignore'].includes(c)) ok(listed.has(c), `${c} is not in the key list`);
+        for (const c of listed) ok(bound.has(c), `${c} has no key`);
+      },
+    },
+    {
+      name: 'keymap: C-u gives a count (C-u 3 j, C-u j is 4)',
+      async run() {
+        const row = () => Number($('.exm-summary-buf .exm-cur').dataset.i);
+        const start = row();
+        key('u', { ctrlKey: true });
+        keys('3');
+        eq(echo(), 'C-u 3-', 'echo');
+        keys('j');
+        eq(row(), start + 3, 'C-u 3 j');
+        key('u', { ctrlKey: true });
+        keys('k');
+        eq(row(), Math.max(0, start - 1), 'C-u k moves up 4');
+        key('u', { ctrlKey: true });
+        key('u', { ctrlKey: true });
+        eq(echo(), 'C-u C-u-', 'C-u C-u');
+        key('g', { ctrlKey: true });
+        eq(echo(), t('quit'), 'C-g cancels the argument');
+        keys('j');
+        eq(row(), Math.max(0, start - 1) + 1, 'plain j after C-g moves 1');
+      },
+    },
+    {
+      name: 'keymap: undefined keys after a prefix, and C-g in the middle',
+      async run() {
+        keys('m');
+        eq(echo(), 'm-', 'm-');
+        keys('q');
+        eq(echo(), t('undefinedKey', 'm q'), 'm q');
+        key('x', { ctrlKey: true });
+        key('g', { ctrlKey: true });
+        eq(echo(), t('quit'), 'C-x C-g');
+        key('x', { ctrlKey: true });
+        key('k', { ctrlKey: true });
+        eq(echo(), t('undefinedKey', 'C-x C-k'), 'C-x C-k');
+        keys('j'); // 続きを待っていないので、ふつうに動く
+        eq(echo(), '', 'j after the undefined key');
+      },
+    },
+
     // ---------- 表示中の行の色と、ブラウザの Ctrl キー ----------
     {
       name: 'summary: the shown line is not highlighted while drafting',
