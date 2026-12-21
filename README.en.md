@@ -50,8 +50,8 @@ Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), 
 | `w` | Write a new message |
 | `a` `A` `C-u a` `f` | Reply / reply with citation / reply to all / forward |
 | `d` | Put the dispose mark `d` (trash) |
-| `o` | Put the refile mark `o` (to `%all` = archive, or `%trash`) |
-| `e` | Put the archive mark (an `o` to `%all`) |
+| `o` | Put the refile mark `o` (to `%all` = archive, `%trash` or a label; Enter on an empty answer uses the last destination) |
+| `e` | Put the archive mark (an `o` to `%all`; in a label view it removes that label) |
 | `*` | Put the target mark `*` |
 | `z` | Snooze (asks until when, and snoozes at once) |
 | `Z` | Put the snooze mark `z` (asks until when; `x` executes) |
@@ -70,7 +70,7 @@ Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), 
 | `?` | Show the keys |
 | `C-?` | Keep the keys open in a separate window (press again to close) |
 | `` ` `` / `Q` | Hide the terminal screen (`` ` `` shows it again) |
-| `O` | Open the options |
+| `C-c o` | Open the options (`C-c` copies when text is selected) |
 | `C-O` | Hide the terminal screen and open the Gmail settings (Ctrl+Shift+O; leaving the settings, with Cancel for example, brings the terminal screen back. Chrome also uses this key for the Bookmark Manager; while the terminal screen is shown, `C-O` wins) |
 | `C-x }` `C-x {` | Make the current pane wider / narrower |
 | `C-x ^` | Make the current pane taller |
@@ -79,7 +79,11 @@ Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), 
 
 As in Wanderlust, trash and archive do not run at once: you put a mark at the left of the line and execute all marks with `x`. Putting a mark moves the cursor to the next line, and `n` / `p` skip lines marked `d`. A line marked `d`, `o` or `z` refuses other marks until you remove it with `u`. If you leave the folder or page with marks, you are asked `Execute marks in %inbox?` (`n` discards them).
 
-Gmail has no folders to move mail into, so `o` can only refile to `%all` (archive) and `%trash`. Move mail to labels in Gmail itself. Archiving (`e` and `o %all`) works only in `%inbox` and its category tabs (elsewhere archived rows stay in the list, so success cannot be checked). In `%trash`, `%spam`, `%drafts` and searches with `in:trash`, `in:anywhere` and the like, the row's delete button may delete forever, so `d` and `o` marks are refused there. `x` also checks that the button it presses says Delete or Archive. `C-g` stops the rest of `x`.
+`o` refiles to `%all` (archive), `%trash` or a Gmail label (written as `%Work` or `%Work/Reports`; `Tab` completes the labels in the folder pane). Enter on an empty answer uses the last destination (never `%trash`). Refiling to a label works like Gmail's Move to: it removes the mail from the inbox and adds the label. It works only in `%inbox` and its category tabs. You can mark a label that is not in the folder pane (a collapsed one, for example); `x` checks it in Gmail's Move to menu. A label that is not in the menu is not created, and the mark stays.
+
+Refiling to a label, and `e` in a label view, check the rows in Gmail and use the toolbar. Rows you had checked in Gmail before `x` are unchecked.
+
+Archiving (`e` and `o %all`) works in `%inbox` and its category tabs. In a label view (`%Work` and so on) it removes that label, like refiling from `%Work` to `%all` in Wanderlust. It does not work in other lists, because archived rows stay there and success cannot be checked. In `%trash`, `%spam`, `%drafts` and searches with `in:trash`, `in:anywhere` and the like, the row's delete button may delete forever, so `d` and `o` marks are refused there. `x` also checks that the button it presses says Delete or Archive. `C-g` stops the rest of `x`.
 
 ### Snooze
 
@@ -169,7 +173,7 @@ Sounds good. See you on Tuesday!
 
 ## Options
 
-Click the toolbar button on a non-Gmail tab, or press `O` on the terminal screen, to open the options.
+Click the toolbar button on a non-Gmail tab, or press `C-c o` on the terminal screen, to open the options.
 
 | Option | Default | Description |
 |---|---|---|

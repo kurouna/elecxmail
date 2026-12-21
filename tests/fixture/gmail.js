@@ -17,6 +17,10 @@
 //   nocancel=1       「日付と時間を選択」に「キャンセル」がない
 //   snoozeclose=ms   「日付と時間を選択」の「キャンセル」で、ms だけ遅れて閉じる
 //   clipdelay=ms     「メッセージ全体を表示」のページを、ms だけ遅らせて返す (clip=1 と一緒に)
+//   menuorder=reverse  「移動」のメニューで、ラベルを逆の順に並べる (仕事/報告 が 仕事 より前になる)
+//   menudelay=ms     「移動」を押してから、メニューが出るまでの時間
+//   menustay=1       「移動」で Enter を押しても、メニューが閉じない (実際の Gmail で、一覧が空になったとき)
+//   filterdelay=ms   「移動」のメニューの絞り込み欄に入れてから、絞り込むまでの時間 (既定 30)
 (async () => {
   const q = new URLSearchParams(location.search);
   const lang = q.get('lang') || 'ja';
@@ -69,7 +73,8 @@
     const noDate = String(i) === q.get('nodate');
     const tr = el(
       'tr',
-      { class: `zA${r.unread ? ' zE' : ''}` },
+      { class: `zA${r.unread ? ' zE' : ''}`, 'data-id': r.id },
+      el('td', { class: 'oZ-x3' }, el('div', { role: 'checkbox', 'aria-checked': 'false' })),
       el('td', { class: 'apU' }, el('span', { role: 'button', class: `aXw T-KT${r.starred ? ' T-KT-Jp' : ''}`, 'aria-label': r.starred ? (lang === 'ja' ? 'スター付き' : 'Starred') : lang === 'ja' ? 'スターなし' : 'Not starred' })),
       el('td', { class: 'yX' }, el('span', { class: 'yW' }, el('span', { text: r.from })), r.count ? el('span', { class: 'bx0', text: String(r.count) }) : null),
       el(
@@ -92,13 +97,108 @@
         else tr.remove();
       });
     }
+    // 行のチェックボックス (チェックした行には x7 の class が付く)
+    const box = tr.querySelector('td.oZ-x3 [role="checkbox"]');
+    box.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const on = box.getAttribute('aria-checked') !== 'true';
+      box.setAttribute('aria-checked', String(on));
+      tr.classList.toggle('x7', on);
+    });
     tr.addEventListener('click', () => openThread(r, tr));
     tbody.append(tr);
   });
   const threadPane = el('div', { class: 'thread' });
   const total = q.get('total') || '1,284';
   const pager = el('div', { class: 'Dj' }, el('span', { class: 'ts', text: '1' }), '–', el('span', { class: 'ts', text: String(rows.length) }), ' / ', el('span', { class: 'ts', text: total }));
-  main.append(pager, el('table', {}, tbody), threadPane);
+
+  // ---- ツールバー: チェックした行の「移動」と、ラベルの一覧の「ラベル「…」を削除」。実際の Gmail で調べた形 ----
+  //  「移動」のメニューは、絞り込み欄 (input.bqf) の input で絞り込み、選ばれている項目 (J-N-JT) を Enter で決める。
+  //  項目のクリックは効かない (実際の Gmail でも効かないことがあった)。合う項目がないと「"…" (新規作成)」が選ばれる
+  const M = lang === 'ja'
+    ? { move: '移動', menu: '[移動] メニューが開いています', create: (v) => `"${v}" (新規作成)`, manage: 'ラベルの管理', remove: (n) => `ラベル「${n}」を削除`, moved: (n) => `スレッドを [${n}] に移動しました。`, removed: (n) => `[${n}] からスレッドを削除しました。`, fixed: ['ソーシャル', '新着', 'フォーラム', 'プロモーション', '迷惑メール', 'ゴミ箱'] }
+    : { move: 'Move to', menu: 'Move to menu open', create: (v) => `"${v}" (create new)`, manage: 'Manage labels', remove: (n) => `Remove label "${n}"`, moved: (n) => `Conversation moved to ${n}.`, removed: (n) => `Conversation removed from ${n}.`, fixed: ['Social', 'Updates', 'Forums', 'Promotions', 'Spam', 'Trash'] };
+  fx.moved = [];
+  fx.created = [];
+  fx.unlabeled = [];
+  const labelNames = D.folders.map(([hash]) => hash).filter((hash) => hash.startsWith('#label/')).map((hash) => decodeURIComponent(hash.slice(7)));
+  const checkedRows = () => [...tbody.querySelectorAll('tr.zA')].filter((tr) => tr.querySelector('[role="checkbox"]').getAttribute('aria-checked') === 'true');
+  const viewLabel = () => (location.hash.startsWith('#label/') ? decodeURIComponent(location.hash.slice(7).split('/')[0]) : '');
+  const removeRows = (rows, ms) => {
+    for (const tr of rows) {
+      if (ms) setTimeout(() => tr.remove(), ms);
+      else tr.remove();
+    }
+  };
+  const toast = (text) => {
+    document.querySelector('.mock-toast')?.remove();
+    const a = el('div', { class: 'mock-toast', role: 'alert' }, el('span', { class: 'bAq', text }));
+    document.body.append(a);
+    setTimeout(() => a.remove(), 10000);
+  };
+  const moveBtn = el('div', { role: 'button', class: 'T-I ns', 'aria-label': M.move, 'data-tooltip': M.move });
+  const nvBtn = el('div', { role: 'button', class: 'T-I nv' });
+  const toolbar = el('div', { class: 'G-atb' }, moveBtn, nvBtn);
+  const syncNv = () => {
+    nvBtn.style.display = viewLabel() ? '' : 'none';
+    nvBtn.setAttribute('aria-label', M.remove(viewLabel()));
+  };
+  syncNv();
+  addEventListener('hashchange', syncNv);
+  nvBtn.addEventListener('click', () => {
+    const rows = checkedRows();
+    if (!rows.length) return;
+    fx.unlabeled.push(`${viewLabel()}:${rows.map((tr) => tr.dataset.id).join(',')}`);
+    toast(M.removed(viewLabel()));
+    removeRows(rows, 200);
+  });
+  moveBtn.addEventListener('click', () => {
+    if (!checkedRows().length) return;
+    const menu = el('div', { class: 'J-M mock-move', role: 'menu' });
+    const input = el('input', { class: 'bqf', 'aria-label': M.menu });
+    const list = el('div');
+    menu.append(input, list);
+    const names = q.get('menuorder') === 'reverse' ? [...labelNames].reverse() : labelNames;
+    const all = [...M.fixed.slice(0, 4), ...names, ...M.fixed.slice(4)];
+    let sel = null;
+    const select = (it) => {
+      for (const i of list.children) i.classList.remove('J-N-JT');
+      it?.classList.add('J-N-JT');
+      sel = it || null;
+    };
+    const render = () => {
+      const v = input.value.toLowerCase();
+      const items = all.filter((n) => n.toLowerCase().includes(v)).map((n) => el('div', { role: 'menuitem', class: 'J-N', title: n, text: n }));
+      if (!items.length) items.push(el('div', { role: 'menuitem', class: 'J-N', 'data-create': input.value, text: M.create(input.value) }), el('div', { role: 'menuitem', class: 'J-N J-JK', text: M.manage }));
+      list.replaceChildren(...items);
+      select(items[0]);
+    };
+    input.addEventListener('input', () => setTimeout(render, Number(q.get('filterdelay') || 30)));
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') menu.remove();
+      else if (e.key === 'ArrowDown') {
+        const items = [...list.children].filter((i) => !i.classList.contains('J-JK'));
+        select(items[Math.min(items.indexOf(sel) + 1, items.length - 1)]);
+      } else if (e.key === 'Enter' && sel) {
+        if (!q.get('menustay')) menu.remove();
+        if (sel.dataset.create != null) return fx.created.push(sel.dataset.create);
+        const rows = checkedRows();
+        fx.moved.push(`${sel.title}:${rows.map((tr) => tr.dataset.id).join(',')}`);
+        toast(M.moved(sel.title));
+        removeRows(rows, slow);
+      }
+    });
+    render();
+    const show = () => {
+      document.body.append(menu);
+      input.focus();
+    };
+    const ms = Number(q.get('menudelay') || 0);
+    if (ms) setTimeout(show, ms);
+    else show();
+  });
+
+  main.append(toolbar, pager, el('table', {}, tbody), threadPane);
 
   // ---- スヌーズ (行のボタン → メニュー → 「日付と時間を選択」の画面)。実際の Gmail で調べた形 ----
   const S = lang === 'ja'

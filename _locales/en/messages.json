@@ -366,10 +366,15 @@
     }
   },
   "promptRefile": {
-    "message": "Refile to (%all or %trash, empty for %all): "
+    "message": "Refile to (%all, %trash or a label, empty for $FOLDER$): ",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
   },
   "cannotRefile": {
-    "message": "Cannot refile to $FOLDER$. Gmail can only refile to %all (archive) and %trash",
+    "message": "Cannot refile to $FOLDER$. You can refile to %all (archive), %trash and labels",
     "placeholders": {
       "folder": {
         "content": "$1"
@@ -411,7 +416,7 @@
     }
   },
   "help_mark": {
-    "message": "Mark: trash / refile / archive (refile to %all) / target"
+    "message": "Mark: trash / refile (labels too) / archive (refile to %all; removes the label in a label view) / target"
   },
   "help_exec": {
     "message": "Execute the marks"
@@ -434,7 +439,7 @@
     }
   },
   "archiveInboxOnly": {
-    "message": "Archiving (refile to %all) works only in %inbox"
+    "message": "Archiving (refile to %all) works only in %inbox and label views"
   },
   "marksBusy": {
     "message": "Executing marks. Please wait"
@@ -575,5 +580,52 @@
   },
   "helpNoMatch": {
     "message": "No matching keys"
+  },
+  "labelRefileInboxOnly": {
+    "message": "Refiling to a label works only in %inbox"
+  },
+  "labelNotListed": {
+    "message": "$FOLDER$ is not in the folder pane. x checks it in Gmail (x executes)",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "unlabelTo": {
+    "message": "Refile to %all: removes the label $FOLDER$ (x executes)",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "labelMissing": {
+    "message": "Gmail's Move to menu has no $FOLDER$",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "labelNotSelected": {
+    "message": "Could not select $FOLDER$ in Gmail's Move to menu",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "checkMismatch": {
+    "message": "Could not check the rows in Gmail"
+  },
+  "notGone": {
+    "message": "The rows did not leave the list"
+  },
+  "noMenu": {
+    "message": "Gmail's menu did not open"
+  },
+  "undoLastOnly": {
+    "message": "(C-/ undoes only the last operation)"
   }
 }

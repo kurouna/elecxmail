@@ -74,6 +74,17 @@
   }
   const tmarks = () => $$('.exm-summary-buf .exm-tmark').map((e) => e.textContent);
 
+  // ラベル: Gmail もどきのラベルの名前 (仕事、仕事/報告、旅行)
+  const LB = () => (window.FX.lang === 'ja' ? { work: '仕事', reports: '仕事/報告', travel: '旅行' } : { work: 'Work', reports: 'Work/Reports', travel: 'Travel' });
+  // o で refile 先を答える (空なら既定の行き先)
+  async function refile(v, k = 'o') {
+    keys(k);
+    await snoozeAnswer(v);
+  }
+  const checks = () => $$('[role=main] [role=checkbox][aria-checked=true]').length;
+  const rowGone = (id) => !$(`[role=main] tr.zA[data-id="${id}"]`);
+  const moveMenu = () => $('.mock-move');
+
   const cases = [
     // ---------- 指摘 1: C-g のあとに state.cancel が残り、送信が失敗と表示される ----------
     {
@@ -1439,6 +1450,194 @@
       async run() {
         const area = await newDraft();
         for (const k of ['a', 'v', 'z']) ok(!key(k, { ctrlKey: true }, area).defaultPrevented, `C-${k}`);
+      },
+    },
+
+    // ---------- ラベル (段階 1: o でラベルへ移動、ラベルの一覧の e でラベルを外す) ----------
+    ...['', 'lang=en'].map((query) => ({
+      name: `label: o to a label moves the row with Move to${query ? ' (en)' : ''}`,
+      query,
+      async run() {
+        keys('o');
+        await until(() => $('.exm-echo input'), 2000, 'prompt');
+        eq($('.exm-echo .exm-prompt').textContent, t('promptRefile', '%all'), 'prompt shows the default');
+        $('.exm-echo input').value = `%${LB().work}`;
+        key('Enter', {}, $('.exm-echo input'));
+        eq(tmarks()[0], 'o', 'mark');
+        eq(echo(), t('refileTo', `%${LB().work}`), 'echo');
+        keys('x');
+        await until(() => echo().includes(t('done')), 4000, 'exec done');
+        eq(window.FX.moved.join(' '), `${LB().work}:t01`, 'moved');
+        ok(rowGone('t01'), 'row gone');
+        eq(checks(), 0, 'no checks left');
+        ok(!moveMenu(), 'menu closed');
+        ok($('#exm').contains(document.activeElement), 'focus back on elecxmail');
+        eq(window.FX.created.length, 0, 'nothing created');
+      },
+    })),
+    {
+      name: 'label: the Move to menu left open after the move is closed',
+      query: 'menustay=1',
+      async run() {
+        await refile(`%${LB().work}`);
+        keys('x');
+        await until(() => echo().includes(t('done')), 4000, 'exec done');
+        eq(window.FX.moved.join(' '), `${LB().work}:t01`, 'moved');
+        ok(!moveMenu(), 'menu closed');
+        ok($('#exm').contains(document.activeElement), 'focus back');
+      },
+    },
+    {
+      name: 'label: Tab completes label names from the folder pane',
+      async run() {
+        keys('o');
+        const input = await until(() => $('.exm-echo input'), 2000, 'prompt');
+        input.value = `%${LB().work.slice(0, 1)}`;
+        key('Tab', {}, input);
+        eq(input.value, `%${LB().work}`, 'common prefix');
+        ok($('.exm-echo .exm-hint').textContent.includes(`%${LB().reports}`), 'hint lists the nested label');
+      },
+    },
+    {
+      name: 'label: picks the exact name when a longer name comes first in the menu',
+      query: 'menuorder=reverse',
+      async run() {
+        await refile(`%${LB().work}`);
+        keys('x');
+        await until(() => echo().includes(t('done')), 4000, 'exec done');
+        eq(window.FX.moved.join(' '), `${LB().work}:t01`, 'moved to the exact label');
+      },
+    },
+    {
+      name: 'label: a label Gmail does not have fails at x without creating it',
+      async run() {
+        await refile('%nolabel');
+        eq(tmarks()[0], 'o', 'marked anyway');
+        eq(echo(), t('labelNotListed', '%nolabel'), 'warned at mark time');
+        keys('x');
+        await until(() => echo().includes(t('execFailed', '1')), 4000, 'failed');
+        ok(echo().includes(t('labelMissing', '%nolabel')), `reason: ${echo()}`);
+        eq(window.FX.created.length, 0, 'nothing created');
+        eq(window.FX.moved.length, 0, 'nothing moved');
+        eq(tmarks()[0], 'o', 'mark stays');
+        eq(checks(), 0, 'own check removed');
+        ok(!moveMenu(), 'menu closed');
+        ok($('#exm').contains(document.activeElement), 'focus back');
+      },
+    },
+    {
+      name: 'label: rows checked in Gmail are unchecked and not moved',
+      async run() {
+        $$('[role=main] tr.zA')[4].querySelector('[role=checkbox]').click();
+        eq(checks(), 1, 'checked in Gmail');
+        await refile(`%${LB().work}`);
+        keys('x');
+        await until(() => echo().includes(t('done')), 4000, 'exec done');
+        eq(window.FX.moved.join(' '), `${LB().work}:t01`, 'only the marked row');
+        ok(!rowGone('t05'), 'other row stays');
+        eq(checks(), 0, 'other check removed');
+      },
+    },
+    {
+      name: 'label: m a then m o moves every row in one operation',
+      async run() {
+        const ids = $$('[role=main] tr.zA').map((tr) => tr.dataset.id);
+        keys('m a');
+        await refile(`%${LB().travel}`, 'm o');
+        keys('x');
+        await until(() => echo().includes(t('done')), 4000, 'exec done');
+        eq(window.FX.moved.join(' '), `${LB().travel}:${ids.join(',')}`, 'one move');
+      },
+    },
+    {
+      name: 'label: keys typed while executing do not reach Gmail, and C-g cleans up',
+      query: 'filterdelay=2000',
+      async run() {
+        await refile(`%${LB().work}`);
+        keys('x');
+        const input = await until(() => moveMenu()?.querySelector('input.bqf'), 3000, 'menu');
+        ok(key('j', {}, input).defaultPrevented, 'j is not typed into the filter');
+        key('g', { ctrlKey: true }, input);
+        await until(() => echo() === t('quit'), 3000, 'quit');
+        ok(!moveMenu(), 'menu closed');
+        eq(checks(), 0, 'check removed');
+        eq(tmarks()[0], 'o', 'mark stays');
+        await sleep(2100);
+        eq(window.FX.moved.length + window.FX.created.length, 0, 'nothing done');
+      },
+    },
+    {
+      name: 'label: empty answer uses the last destination, but never %trash',
+      async run() {
+        await refile(`%${LB().work}`);
+        keys('o');
+        await until(() => $('.exm-echo input'), 2000, 'prompt');
+        eq($('.exm-echo .exm-prompt').textContent, t('promptRefile', `%${LB().work}`), 'last destination');
+        key('Enter', {}, $('.exm-echo input'));
+        eq(echo(), t('refileTo', `%${LB().work}`), 'empty uses it');
+        await refile('%trash');
+        keys('o');
+        await until(() => $('.exm-echo input'), 2000, 'prompt');
+        eq($('.exm-echo .exm-prompt').textContent, t('promptRefile', `%${LB().work}`), 'not %trash');
+      },
+    },
+    {
+      name: 'label: e in a label view removes that label',
+      async run() {
+        location.hash = `#label/${encodeURIComponent(LB().work)}`;
+        await until(() => $('.exm-summary .exm-mode').textContent.includes(`%${LB().work}`), 2000, 'label view');
+        keys('e');
+        eq(echo(), t('unlabelTo', `%${LB().work}`), 'echo');
+        keys('x');
+        await until(() => echo().includes(t('done')), 4000, 'exec done');
+        eq(window.FX.unlabeled.join(' '), `${LB().work}:t01`, 'label removed');
+        eq(window.FX.moved.length, 0, 'not moved');
+      },
+    },
+    {
+      name: 'label: o to a label works only in the inbox',
+      async run() {
+        location.hash = `#label/${encodeURIComponent(LB().work)}`;
+        await until(() => $('.exm-summary .exm-mode').textContent.includes(`%${LB().work}`), 2000, 'label view');
+        await refile(`%${LB().travel}`);
+        eq(echo(), t('labelRefileInboxOnly'), 'refused');
+        ok(!tmarks().includes('o'), 'no mark');
+      },
+    },
+    {
+      name: 'label: Gmail system folders are refused as destinations',
+      async run() {
+        for (const v of ['%spam', '%inbox', '%sent', '%starred', '%category/social']) {
+          await refile(v);
+          eq(echo(), t('cannotRefile', v), v);
+        }
+        ok(!tmarks().includes('o'), 'no mark');
+      },
+    },
+    {
+      name: 'label: C-c o opens the options, and C-c with selected text is left for copying',
+      async run() {
+        key('c', { ctrlKey: true });
+        keys('o');
+        ok(window.FX.messages.some((m) => m.type === 'exm-options'), 'options');
+        getSelection().selectAllChildren($('.exm-summary-buf'));
+        ok(!key('c', { ctrlKey: true }).defaultPrevented, 'copy is not blocked');
+        getSelection().removeAllRanges();
+        keys('o');
+        ok($('.exm-echo input'), 'o after the copy is a refile again');
+      },
+    },
+    {
+      name: 'label: d, o %trash and o to a label run together in one x',
+      async run() {
+        keys('d');
+        await refile('%trash');
+        await refile(`%${LB().work}`);
+        keys('x');
+        await until(() => echo().includes(t('done')), 4000, 'exec done');
+        eq(window.FX.acted.join(','), 'bru:t01,bru:t02', 'trash');
+        eq(window.FX.moved.join(' '), `${LB().work}:t03`, 'moved');
+        ok(echo().includes(t('undoLastOnly')), `undo note: ${echo()}`);
       },
     },
 

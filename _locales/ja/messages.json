@@ -366,10 +366,15 @@
     }
   },
   "promptRefile": {
-    "message": "Refile 先 (%all か %trash、空なら %all): "
+    "message": "Refile 先 (%all、%trash、ラベル。空なら $FOLDER$): ",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
   },
   "cannotRefile": {
-    "message": "$FOLDER$ へは refile できません。Gmail で行き先にできるのは %all (アーカイブ) と %trash です",
+    "message": "$FOLDER$ へは refile できません。行き先にできるのは %all (アーカイブ)、%trash とラベルです",
     "placeholders": {
       "folder": {
         "content": "$1"
@@ -411,7 +416,7 @@
     }
   },
   "help_mark": {
-    "message": "印を付ける: ゴミ箱 / refile / アーカイブ (refile 先 %all) / target"
+    "message": "印を付ける: ゴミ箱 / refile (ラベルへも) / アーカイブ (refile 先 %all。ラベルの一覧ではラベルを外す) / target"
   },
   "help_exec": {
     "message": "印をまとめて実行"
@@ -434,7 +439,7 @@
     }
   },
   "archiveInboxOnly": {
-    "message": "アーカイブ (%all への refile) は %inbox でだけ使えます"
+    "message": "アーカイブ (%all への refile) は %inbox とラベルの一覧でだけ使えます"
   },
   "marksBusy": {
     "message": "印を実行しています。少し待ってください"
@@ -575,5 +580,52 @@
   },
   "helpNoMatch": {
     "message": "合うキーはありません"
+  },
+  "labelRefileInboxOnly": {
+    "message": "ラベルへの refile は %inbox でだけ使えます"
+  },
+  "labelNotListed": {
+    "message": "$FOLDER$ はフォルダ欄にありません。x の時に Gmail で確かめます (x で実行)",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "unlabelTo": {
+    "message": "%all へ refile します。$FOLDER$ のラベルを外します (x で実行)",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "labelMissing": {
+    "message": "Gmail の「移動」に $FOLDER$ がありません",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "labelNotSelected": {
+    "message": "Gmail の「移動」で $FOLDER$ を選べませんでした",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "checkMismatch": {
+    "message": "Gmail で行にチェックを入れられませんでした"
+  },
+  "notGone": {
+    "message": "一覧から消えませんでした"
+  },
+  "noMenu": {
+    "message": "Gmail のメニューが開きませんでした"
+  },
+  "undoLastOnly": {
+    "message": "(C-/ で戻せるのは最後の操作だけです)"
   }
 }
