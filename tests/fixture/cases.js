@@ -2513,6 +2513,72 @@
       },
     },
     {
+      name: 'M- keys: refused in the folder pane, and they go back to an open draft',
+      async run() {
+        await refile(`%${LB().travel}`);
+        keys('Tab');
+        key('o', { altKey: true, code: 'KeyO' });
+        eq(echo(), t('summaryOnly'), 'folder pane');
+        keys('Tab');
+        await newDraft();
+        $('#exm').focus();
+        const e = key('o', { altKey: true, code: 'KeyO' });
+        ok(e.defaultPrevented, 'taken');
+        eq(tmarks().join('').trim(), 'o', 'no new mark');
+        eq(document.activeElement, ta(), 'focus back in the draft');
+      },
+    },
+    {
+      name: 'M- keys: an Alt key after a prefix clears the prefix from the echo area',
+      async run() {
+        keys('C-x');
+        ok(echo().includes('C-x'), `prefix shown: ${echo()}`);
+        key('d', { altKey: true, code: 'KeyD' });
+        eq(echo(), '', 'cleared');
+        keys('n');
+        ok(!echo().includes(t('undefinedKey', 'C-x n')), 'prefix gone');
+      },
+    },
+    {
+      name: 'M-o with a label marked without creating never creates it',
+      async run() {
+        await refileNo('%新規');
+        key('o', { altKey: true, code: 'KeyO' });
+        ok(!$('.exm-echo input'), 'no question');
+        eq(tmarks().slice(0, 2).join(''), 'oo', 'marked');
+        keys('x');
+        await until(() => echo().includes(t('labelMissing', '%新規')), 8000, () => `missing: ${echo()}`);
+        eq(window.FX.created.length + window.FX.dialogs, 0, 'nothing created');
+      },
+    },
+    {
+      name: 'create: a label just created by o is not asked about again',
+      async run() {
+        await refile('%新規');
+        await until(() => $('.exm-echo input'), 2000, 'ask');
+        key('y', {}, $('.exm-echo input'));
+        keys('x');
+        await until(() => echo().includes(t('done')), 6000, () => `done: ${echo()}`);
+        await refile('%新規');
+        ok(!$('.exm-echo input'), 'not asked');
+        eq(echo(), t('refileTo', '%新規'), 'known');
+      },
+    },
+    {
+      name: 'create: names with a comma or category/ are never created',
+      async run() {
+        await refile('%a,b');
+        ok(!$('.exm-echo input'), 'o: not asked');
+        eq(echo(), t('labelNotListed', '%a,b'), 'marked as before');
+        keys('x');
+        await until(() => echo().includes(t('labelMissing', '%a,b')), 6000, () => `missing: ${echo()}`);
+        eq(window.FX.created.length + window.FX.dialogs, 0, 'nothing created');
+        await editLabels('category/social');
+        eq(echo(), t('noSuchLabel', '%category/social'), 'F refuses');
+        ok(!$('.exm-echo input'), 'F: not asked');
+      },
+    },
+    {
       name: 'M- keys: Command and AltGr are left to the browser',
       async run() {
         await refile(`%${LB().travel}`);

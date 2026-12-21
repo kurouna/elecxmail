@@ -1216,19 +1216,20 @@
   const viewLabel = () => (state.listFolder.startsWith('#label/') ? folderName(state.listFolder).slice(1) : '');
   // 行き先にできない Gmail のフォルダ (迷惑メールへの移動は迷惑メールの報告になる。受信トレイやカテゴリへの移動はまだ作っていない)。
   // # の ID のほか、「移動」や「ラベルを付ける」のメニューに出る日本語と英語の名前も断る (o 迷惑メール で迷惑メールの報告にならないように)
-  const NOT_DEST = [
-    ...['inbox', 'starred', 'snoozed', 'sent', 'drafts', 'spam', 'imp', 'important', 'scheduled', 'chats', 'trash', 'bin', 'all mail'],
-    ...['social', 'updates', 'forums', 'promotions', 'primary'],
-    ...['受信トレイ', 'スター付き', 'スヌーズ中', '送信済み', '下書き', '迷惑メール', '重要', '予定送信', 'チャット', 'ゴミ箱', 'すべてのメール'],
-    ...['ソーシャル', '新着', 'フォーラム', 'プロモーション', 'メイン'],
-  ];
-  const systemName = (name) => NOT_DEST.includes(name.toLowerCase());
   // カテゴリ (o で断るときに理由を出す。Gmail ではカテゴリへの移動がアーカイブにもなる)
   const CATEGORY_NAMES = ['social', 'updates', 'forums', 'promotions', 'primary', 'ソーシャル', '新着', 'フォーラム', 'プロモーション', 'メイン'];
+  const NOT_DEST = [
+    ...['inbox', 'starred', 'snoozed', 'sent', 'drafts', 'spam', 'imp', 'important', 'scheduled', 'chats', 'trash', 'bin', 'all mail'],
+    ...['受信トレイ', 'スター付き', 'スヌーズ中', '送信済み', '下書き', '迷惑メール', '重要', '予定送信', 'チャット', 'ゴミ箱', 'すべてのメール'],
+    ...CATEGORY_NAMES,
+  ];
+  const systemName = (name) => NOT_DEST.includes(name.toLowerCase());
   const categoryName = (name) => CATEGORY_NAMES.includes(name.toLowerCase()) || name.toLowerCase().startsWith('category/');
   // ラベル name があると分かっているか (フォルダ欄にあるか、Gmail のメニューで見た。大文字・小文字は区別しない)
   const knownLabel = (name) =>
     state.knownLabels.has(name.toLowerCase()) || state.folders.some((f) => f.group === 'labels' && f.name.toLowerCase() === `%${name}`.toLowerCase());
+  // 新しく作ってよい名前か (カンマを含む名前は F で扱えないので作らない。Gmail のフォルダの名前とカテゴリも作らない)
+  const creatable = (name) => !!name && !name.includes(',') && !systemName(name) && !categoryName(name);
   const learnLabels = (names) => {
     for (const n of names) if (n) state.knownLabels.add(n.toLowerCase());
   };
@@ -1359,7 +1360,7 @@
         };
         // 名前を打ったラベルが、フォルダ欄にもメニューで見た名前にもなければ、x の時になければ作るか聞く (既定は作らない)。
         // 空の Enter (前回の行き先) では聞かない (聞かずにラベルができないように)
-        if (v && isLabelDest(dest) && !knownLabel(destLabel(dest)) && !markRefused(mark, dest))
+        if (v && isLabelDest(dest) && !knownLabel(destLabel(dest)) && creatable(destLabel(dest)) && !markRefused(mark, dest))
           return ask(t('askCreate', destName(dest)), () => finish(true), { onNo: () => finish(false) });
         finish(false);
       },
@@ -1610,7 +1611,7 @@
     learnLabels(items().map(itemName));
     if (!exact()) {
       // なければ作る印なら、新規作成の項目を ↓ で選んで Enter (大文字・小文字だけが違うラベルがあれば作らない)
-      if (!create || items().some((i) => itemName(i).toLowerCase() === name.toLowerCase())) return t('labelMissing', `%${name}`);
+      if (!create || !creatable(name) || items().some((i) => itemName(i).toLowerCase() === name.toLowerCase())) return t('labelMissing', `%${name}`);
       if (!createItem(menu, name)) return t('noCreateItem', `%${name}`);
       const all = () => [...menu.querySelectorAll('[role="menuitem"]')].filter(shown);
       for (let i = all().length + 1; i > 0 && !createItem(menu, name)?.classList.contains('J-JK-JT'); i--) {
@@ -1678,7 +1679,7 @@
     if (state.cancel) return null;
     learnLabels(items().map(itemName));
     const hit = pickItem(items(), name);
-    if (hit || !create || items().some((i) => itemName(i).toLowerCase() === name.toLowerCase())) return hit || t('copyMissing', `%${name}`);
+    if (hit || !create || !creatable(name) || items().some((i) => itemName(i).toLowerCase() === name.toLowerCase())) return hit || t('copyMissing', `%${name}`);
     const item = createItem(menu, name);
     if (!item) return t('noCreateItem', `%${name}`);
     const r = await createLabel(name, () => press(item));
@@ -1694,8 +1695,10 @@
   // Gmail のダイアログ (端末風の画面は除く)
   const shownDialogs = () => [...document.querySelectorAll('[role="alertdialog"], [role="dialog"]')].filter((d) => shown(d) && !ui.root.contains(d));
   // ダイアログを「キャンセル」で閉じ、閉じたのを待つ (なければ Escape)。閉じたら true
-  async function cancelDialog(d) {
-    const btn = [...d.querySelectorAll('button, [role="button"]')].find((b) => shown(b) && isLabel(b, 'cancel'));
+  const cancelDialog = (d) => closeDialog(d, (b) => isLabel(b, 'cancel'));
+  // ダイアログを、pick で選んだボタンで閉じ、閉じたのを待つ (閉じなければ Escape)。閉じたら true
+  async function closeDialog(d, pick) {
+    const btn = [...d.querySelectorAll('button, [role="button"]')].find((b) => shown(b) && pick(b));
     if (btn) press(btn);
     for (let i = 0; i < 40 && d.isConnected && shown(d); i++) await sleep(50);
     if (d.isConnected && shown(d)) {
@@ -1727,16 +1730,17 @@
         gmailOps++;
         // 閉じればできた。新しいダイアログ (エラー) が出たら、その文字を出して閉じる。時間切れは、できたか分からない
         const r = await waitFor(() => (!dlg.isConnected || !shown(dlg) ? 'closed' : shownDialogs().find((d) => !before2.has(d) && d !== dlg) || null), 15000);
-        if (r === 'closed') return (made = true);
+        if (r === 'closed') {
+          learnLabels([name]); // フォルダ欄にすぐ出なくても、次の o で「作りますか」と聞かないように
+          return (made = true);
+        }
         if (!r) return t('createUnknown', `%${name}`);
         const msg = [...r.querySelectorAll('*')]
           .filter((e) => !e.children.length && shown(e) && !e.closest('button, [role="button"]'))
           .map((e) => e.textContent.trim())
           .filter(Boolean)
           .join(' ');
-        const close = [...r.querySelectorAll('button, [role="button"]')].find(shown);
-        if (close) press(close);
-        for (let i = 0; i < 40 && r.isConnected && shown(r); i++) await sleep(50);
+        await closeDialog(r, (b) => shown(b));
         return t('createFailed', msg || name);
       } finally {
         if (!made && dlg.isConnected && shown(dlg)) await cancelDialog(dlg);
@@ -1751,14 +1755,18 @@
   async function setLabel(name, want, rows, create = false) {
     if (!want && rows !== 1) return t('checkMismatch');
     const item = await labelItem(name, want && create);
-    // 作って付けたら、メニューを開き直して付いたことを確かめる (C-g は確かめ終えてから)
-    if (item === CREATED)
-      return holdingCancel(async () => {
+    const fail = t(want ? 'copyNotApplied' : 'unlabelNotApplied', `%${name}`);
+    // 押した (作った) 後は、メニューを開き直して変わったことを確かめる。C-g は確かめ終えてから効かせる
+    // (moveTo の Enter の後と同じく、済んだ行の印を残さないように)
+    const verify = (wait) =>
+      holdingCancel(async () => {
+        await wait?.();
         await closeMenu();
         const again = await labelItem(name);
-        if (typeof again !== 'object' || !again) return again || t('copyNotApplied', `%${name}`);
-        return again.getAttribute('aria-checked') === 'true' ? true : t('copyNotApplied', `%${name}`);
+        if (typeof again !== 'object' || !again) return again || fail;
+        return again.getAttribute('aria-checked') === String(want) ? true : fail;
       });
+    if (item === CREATED) return verify();
     if (typeof item !== 'object' || !item) return item;
     const st = item.getAttribute('aria-checked');
     if (st === String(want) && rows === 1) return true;
@@ -1766,15 +1774,7 @@
     if (!want && st !== 'true') return t('labelsUnreadable');
     press(item);
     gmailOps++;
-    const fail = t(want ? 'copyNotApplied' : 'unlabelNotApplied', `%${name}`);
-    // 押した後は、C-g でも変わったことを確かめ終えてからやめる (済んだ行の印を残さないように。moveTo の Enter の後と同じ)
-    return holdingCancel(async () => {
-      await waitFor(() => !item.isConnected || !shown(item), 2000);
-      await closeMenu();
-      const again = await labelItem(name);
-      if (typeof again !== 'object' || !again) return again || fail;
-      return again.getAttribute('aria-checked') === String(want) ? true : fail;
-    });
+    return verify(() => waitFor(() => !item.isConnected || !shown(item), 2000));
   }
   const copyTo = (name, rows, create) => setLabel(name, true, rows, create);
 
@@ -1871,8 +1871,10 @@
         for (const [id, m] of list) {
           if (!viaToolbar(mark, m)) continue;
           if (parseHash().folder !== state.listFolder || markRefused(mark, m.dest)) failed++;
-          else groups.set(m.dest, [...(groups.get(m.dest) || []), id]);
-          if (m.create) creates.add(m.dest);
+          else {
+            groups.set(m.dest, [...(groups.get(m.dest) || []), id]);
+            if (m.create) creates.add(m.dest);
+          }
         }
         for (const [dest, ids] of groups) {
           if ((cancelled = state.cancel)) break;
@@ -2000,8 +2002,8 @@
           const n = bare(raw.trim());
           if (!n) continue;
           const lc = n.toLowerCase();
-          const hit = !systemName(n) && pickBy(got.names, n);
-          if (!hit && !systemName(n) && !got.names.some((x) => x.toLowerCase() === lc)) {
+          const hit = !systemName(n) && !categoryName(n) && pickBy(got.names, n);
+          if (!hit && creatable(n) && !got.names.some((x) => x.toLowerCase() === lc)) {
             if (!creates.some((x) => x.toLowerCase() === lc)) creates.push(n);
             continue;
           }
@@ -3529,7 +3531,7 @@
     }
     // m や C-u や C-x の続きは、次のキーが入力欄などへ行ったら取り消す。
     // 下書きバッファの続き (C-c など) は下書きの分なので、ここでは捨てない (下書きに打つキーもここを通る)
-    if (state.mini || e.isComposing || editing(e.target)) resetKeys(state);
+    if ((state.mini || e.isComposing || editing(e.target)) && resetKeys(state)) clearEcho();
     if (state.mini || e.isComposing) return;
     // Gmail 自身のダイアログ (「送信できません」など) は、Gmail のキー操作のまま使えるようにする
     if (gmailDialog(e.target)) return;
@@ -3557,10 +3559,16 @@
     // (Alt+D などのブラウザの操作を奪わない。m や C-u の続きの途中なら、続きを取り消して渡す)
     if (e.metaKey || (e.altKey && (e.ctrlKey || e.getModifierState?.('AltGraph')))) return;
     if (e.altKey && !MODIFIERS.includes(e.key)) {
-      if (state.seq.length || state.uarg != null) resetKeys(state);
-      else if (Object.hasOwn(EXM_KEYMAP.summary, exmKeyName(e)) && runKeymap(e, EXM_KEYMAP.summary, state, { where: state.focus, refuse: summaryOnly })) {
+      if (resetKeys(state)) return clearEcho();
+      if (!Object.hasOwn(EXM_KEYMAP.summary, exmKeyName(e))) return;
+      // 下書きを書いている間にフォーカスが下書きの外にあれば、印は付けずに下書きに戻す (下の文字のキーと同じ)
+      if (state.view === 'draft' && state.draft?.ta.isConnected) {
+        e.preventDefault();
         e.stopImmediatePropagation();
+        state.draft.ta.focus({ preventScroll: true });
+        return;
       }
+      if (runKeymap(e, EXM_KEYMAP.summary, state, { where: state.focus, refuse: summaryOnly })) e.stopImmediatePropagation();
       return;
     }
     if (MODIFIERS.includes(e.key)) return;
