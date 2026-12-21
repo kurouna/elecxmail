@@ -36,6 +36,8 @@ const EXM_KEYMAP = {
     o: 'mark-refile',
     O: 'mark-copy',
     F: 'label-edit',
+    'M-o': 'mark-refile-prev',
+    'M-O': 'mark-copy-prev',
     e: 'mark-archive',
     '*': 'mark-target',
     x: 'exec',
@@ -73,14 +75,17 @@ const EXM_KEYMAP = {
   },
 };
 
-// 押したキーをキーマップの名前にする。Ctrl は C-、Alt / Command は M- を付ける。
+// 押したキーをキーマップの名前にする。Ctrl は C-、Alt は M-、Command は s- を付ける。
 // Ctrl と一緒の文字は、Shift を押したときだけ大文字 (CapsLock がオンでも C-u のように効く)。C-? は配列によって e.key が ? にならないので位置でも見る
 function exmKeyName(e) {
   if (exmHelpWindowKey(e)) return 'C-?';
   let k = { ' ': 'Space', ArrowUp: '↑', ArrowDown: '↓' }[e.key] ?? e.key;
+  // Mac の Option+o は e.key が ø になるので、Alt のときは英字でなければ e.code (キーの場所) から文字を決める
+  if (e.altKey && !/^[a-z]$/i.test(k) && /^Key[A-Z]$/.test(e.code || '')) k = e.code.slice(3);
   if (/^[a-z]$/i.test(k) && (e.ctrlKey || e.altKey || e.metaKey)) k = e.shiftKey ? k.toUpperCase() : k.toLowerCase();
   else if (e.shiftKey && (k === 'Space' || k === 'Tab')) k = `S-${k}`;
-  return `${e.altKey || e.metaKey ? 'M-' : ''}${e.ctrlKey ? 'C-' : ''}${k}`;
+  // Command は s- (どのキーマップにもない。Cmd+O などはブラウザに任せる)
+  return `${e.metaKey ? 's-' : ''}${e.altKey ? 'M-' : ''}${e.ctrlKey ? 'C-' : ''}${k}`;
 }
 
 // 一覧の行。[説明の文言のキー, [コマンドの名前, ...]]。{ keys } はキーマップにない書き方 (C-u a のような引数付き)。見出しは [見出しの文言のキー]
@@ -102,6 +107,7 @@ const EXM_HELP = [
   ['help_mark', ['mark-delete', 'mark-refile', 'mark-archive', 'mark-target']],
   ['help_copy', ['mark-copy']],
   ['help_labels', ['label-edit']],
+  ['help_prevDest', ['mark-refile-prev', 'mark-copy-prev']],
   ['help_exec', ['exec']],
   ['help_unmark', ['unmark', 'unmark-all', 'target-clear']],
   ['help_snooze', ['snooze', 'mark-snooze']],

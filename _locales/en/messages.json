@@ -775,5 +775,78 @@
   },
   "help_labels": {
     "message": "Edit the cursor line's labels, comma-separated, and apply them at once"
+  },
+  "askCreate": {
+    "message": "$FOLDER$ is not in the folder pane. Create it at x if it does not exist? (Undo does not remove a created label)",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "createOnExec": {
+    "message": "Marked for $FOLDER$; x creates it if it does not exist",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "askCreateMany": {
+    "message": "$LABELS$ do not exist. Create them? (Undo does not remove a created label)",
+    "placeholders": {
+      "labels": {
+        "content": "$1"
+      }
+    }
+  },
+  "createMismatch": {
+    "message": "The new label's name differs from $FOLDER$, so it was not created",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "createFailed": {
+    "message": "Could not create the label ($REASON$)",
+    "placeholders": {
+      "reason": {
+        "content": "$1"
+      }
+    }
+  },
+  "createUnknown": {
+    "message": "Could not confirm that $FOLDER$ was created",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "noCreateItem": {
+    "message": "No create-new item for $FOLDER$",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "noCreateDialog": {
+    "message": "The New label dialog was not found"
+  },
+  "noPrevDest": {
+    "message": "No previous destination"
+  },
+  "cannotRefileCategory": {
+    "message": "Cannot refile to $FOLDER$ (moving to a category also archives in Gmail)",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "help_prevDest": {
+    "message": "Mark o / O with the previous destination without asking"
   }
 }

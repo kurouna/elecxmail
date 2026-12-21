@@ -125,6 +125,7 @@
     pickDate: ['日付と時間を選択', 'Pick date & time'],
     save: ['保存', 'Save'],
     cancel: ['キャンセル', 'Cancel'],
+    create: ['作成', 'Create'],
   };
   const labelOf = (el) => (el.getAttribute('data-tooltip') || el.getAttribute('aria-label') || el.textContent || '').trim();
   const isLabel = (el, key) => LABEL[key].includes(labelOf(el));
@@ -334,6 +335,7 @@
     marks: new Map(), // 一時的な印 (行の ID → { mark: d | o | *, dest })。Wanderlust と同じく x でまとめて実行する
     lastRefile: '', // 前回 o で答えた行き先 (次の o の既定。%trash は覚えない)
     lastLabel: '', // 前回 o か O で答えたラベル (次の O の既定)
+    knownLabels: new Set(), // Gmail のメニューで見たラベルの名前 (小文字)。フォルダ欄に畳まれていても、あると分かったもの
     marksFolder: '', // 印を付けた一覧 (フォルダとページ。markScope() の形)
     seq: [], // 続きを待っているキー (C-x や m を押した直後。runKeymap)
     uarg: null, // C-u で付けた引数 (runKeymap)
@@ -1221,6 +1223,15 @@
     ...['ソーシャル', '新着', 'フォーラム', 'プロモーション', 'メイン'],
   ];
   const systemName = (name) => NOT_DEST.includes(name.toLowerCase());
+  // カテゴリ (o で断るときに理由を出す。Gmail ではカテゴリへの移動がアーカイブにもなる)
+  const CATEGORY_NAMES = ['social', 'updates', 'forums', 'promotions', 'primary', 'ソーシャル', '新着', 'フォーラム', 'プロモーション', 'メイン'];
+  const categoryName = (name) => CATEGORY_NAMES.includes(name.toLowerCase()) || name.toLowerCase().startsWith('category/');
+  // ラベル name があると分かっているか (フォルダ欄にあるか、Gmail のメニューで見た。大文字・小文字は区別しない)
+  const knownLabel = (name) =>
+    state.knownLabels.has(name.toLowerCase()) || state.folders.some((f) => f.group === 'labels' && f.name.toLowerCase() === `%${name}`.toLowerCase());
+  const learnLabels = (names) => {
+    for (const n of names) if (n) state.knownLabels.add(n.toLowerCase());
+  };
   // 補完の候補 c に共通する先頭 (大文字・小文字は区別しない。綴りは最初の候補のもの)
   function commonPrefix(c) {
     let p = c[0];
@@ -1245,7 +1256,7 @@
   function refileEcho(dest, mark = 'o') {
     if (dest === '#all' && viewLabel()) return echo(t('unlabelTo', `%${viewLabel()}`));
     // フォルダ欄は畳まれたラベルなどを読めないので、ないラベルでも印は付け、x の時に Gmail のメニューで確かめる
-    if (isLabelDest(dest) && !refileNames().includes(destName(dest))) return echo(t('labelNotListed', destName(dest)), 'exm-warn');
+    if (isLabelDest(dest) && !knownLabel(destLabel(dest))) return echo(t('labelNotListed', destName(dest)), 'exm-warn');
     echo(t(mark === 'O' ? 'copyTo' : 'refileTo', destName(dest)));
   }
   // 空で答えたときの行き先: o は前回の行き先 (この一覧で使えなければ %all)、O は前回のラベル (なければ '' で、空の答えは断る)
@@ -1289,7 +1300,7 @@
     return '';
   }
 
-  function setMark(mark, dest = '') {
+  function setMark(mark, dest = '', { create = false } = {}) {
     if (!markable()) return echo(t('noTarget'), 'exm-warn');
     const refused = markRefused(mark, dest);
     if (refused) return echo(refused, 'exm-warn');
@@ -1297,8 +1308,9 @@
     ensureMarkScope();
     const cur = markOf(r);
     if (RESERVED.includes(cur)) return echo(t('alreadyMarked', cur), 'exm-warn');
-    state.marks.set(r.id, { mark, dest, tid: r.tid });
-    if (mark === 'o' || mark === 'O') refileEcho(dest, mark);
+    state.marks.set(r.id, { mark, dest, tid: r.tid, ...(create && { create: true }) });
+    if (create) echo(t('createOnExec', destName(dest)));
+    else if (mark === 'o' || mark === 'O') refileEcho(dest, mark);
     if (mark === 'z') echo(t('snoozeMark', whenText(dest)));
     state.rowCur = Math.min(state.rowCur + 1, state.rows.length - 1);
     renderSummary();
@@ -1337,14 +1349,29 @@
         if (copy && !v && !def) return echo(t('copyNoLabel'), 'exm-warn');
         const dest = !v ? def : parseDest(hits.length === 1 ? hits[0] : s);
         if (copy && !isLabelDest(dest)) return echo(t('cannotCopy', s), 'exm-warn');
-        if (!dest) return echo(t('cannotRefile', s), 'exm-warn');
-        if (!markRefused(mark, dest)) {
-          if (!copy && dest !== '#trash') state.lastRefile = dest;
-          if (isLabelDest(dest)) state.lastLabel = dest;
-        }
-        done(dest);
+        if (!dest) return echo(t(categoryName(s.slice(1)) ? 'cannotRefileCategory' : 'cannotRefile', s), 'exm-warn');
+        const finish = (create) => {
+          if (!markRefused(mark, dest)) {
+            if (!copy && dest !== '#trash') state.lastRefile = dest;
+            if (isLabelDest(dest)) state.lastLabel = dest;
+          }
+          done(dest, { create });
+        };
+        // 名前を打ったラベルが、フォルダ欄にもメニューで見た名前にもなければ、x の時になければ作るか聞く (既定は作らない)。
+        // 空の Enter (前回の行き先) では聞かない (聞かずにラベルができないように)
+        if (v && isLabelDest(dest) && !knownLabel(destLabel(dest)) && !markRefused(mark, dest))
+          return ask(t('askCreate', destName(dest)), () => finish(true), { onNo: () => finish(false) });
+        finish(false);
       },
     });
+  }
+
+  // M-o / M-O: 聞かずに、前回の行き先 (o) か前回のラベル (O) で印を付ける (Wanderlust の wl-summary-refile-prev-destination)。
+  // ラベルは作らない
+  function markPrev(mark) {
+    const dest = mark === 'O' ? state.lastLabel : state.lastRefile;
+    if (!dest) return echo(t('noPrevDest'), 'exm-warn');
+    setMark(mark, dest);
   }
 
   function unmark() {
@@ -1389,18 +1416,19 @@
   }
 
   // m d / m o / m z: target の印 (*) の付いた行に、d や o や z の印を付け直す (dest は o の行き先か、z の日時)
-  function markTargets(mark, dest = '') {
+  function markTargets(mark, dest = '', { create = false } = {}) {
     const refused = markRefused(mark, dest);
     if (refused) return echo(refused, 'exm-warn');
     ensureMarkScope();
     let n = 0;
     for (const [id, m] of state.marks) {
       if (m.mark === '*') {
-        state.marks.set(id, { mark, dest, tid: m.tid });
+        state.marks.set(id, { mark, dest, tid: m.tid, ...(create && { create: true }) });
         n++;
       }
     }
     if (!n) echo(t('noTargets'));
+    else if (create) echo(t('createOnExec', destName(dest)));
     else if (mark === 'o' || mark === 'O') refileEcho(dest, mark);
     renderSummary();
   }
@@ -1447,7 +1475,8 @@
   const checkedIds = () => visibleRowEls().filter(isChecked).map((el) => rowIds(el).id);
   // Gmail のメニューの項目から、名前 name の項目を選ぶ。title (なければ文字) がちょうど同じものか、
   // なければ大文字・小文字だけが違うものがひとつだけのとき、それ (フォルダ欄に出ていないラベルを違う大きさで打ったとき)
-  const pickItem = (items, name) => pickBy(items, name, (i) => i.getAttribute('title') || i.textContent.trim());
+  const itemName = (i) => i.getAttribute('title') || i.textContent.trim();
+  const pickItem = (items, name) => pickBy(items, name, itemName);
   // list から、名前 (nameOf) が name のものを選ぶ。ちょうど同じものか、なければ大文字・小文字だけが違うものがひとつだけのとき、それ
   function pickBy(list, name, nameOf = (x) => x) {
     const exact = list.find((x) => nameOf(x) === name);
@@ -1562,7 +1591,7 @@
 
   // 「移動」のメニューで、ラベル name へ移す。絞り込み欄に名前を入れ、title がちょうど同じ項目が選ばれているときだけ Enter を送る
   // (項目のクリックは効かないことがある。合う項目がないと「"…" (新規作成)」が選ばれるので、そのときは送らない)
-  async function moveTo(name) {
+  async function moveTo(name, create = false) {
     if (systemName(name)) return t('cannotRefile', `%${name}`);
     await closeMenu(); // 前に開いたまま残ったメニューは、先に閉じておく
     const btn = firstShown('.G-atb [role="button"].ns');
@@ -1578,7 +1607,21 @@
     const input = await filterMenu(menu, name, items);
     const exact = () => pickItem(items(), name);
     if (state.cancel) return null;
-    if (!exact()) return t('labelMissing', `%${name}`);
+    learnLabels(items().map(itemName));
+    if (!exact()) {
+      // なければ作る印なら、新規作成の項目を ↓ で選んで Enter (大文字・小文字だけが違うラベルがあれば作らない)
+      if (!create || items().some((i) => itemName(i).toLowerCase() === name.toLowerCase())) return t('labelMissing', `%${name}`);
+      if (!createItem(menu, name)) return t('noCreateItem', `%${name}`);
+      const all = () => [...menu.querySelectorAll('[role="menuitem"]')].filter(shown);
+      for (let i = all().length + 1; i > 0 && !createItem(menu, name)?.classList.contains('J-JK-JT'); i--) {
+        sendKey(input, 'ArrowDown', 40);
+        await sleep(50);
+      }
+      if (state.cancel) return null;
+      // 「ラベルの管理」(これも J-JK) が選ばれたまま Enter を送らないように、選ばれているのが新規作成の項目か確かめる
+      if (input.value !== name || !createItem(menu, name)?.classList.contains('J-JK-JT')) return t('labelNotSelected', `%${name}`);
+      return createLabel(name, () => sendKey(input, 'Enter', 13));
+    }
     // 仕事 と 仕事/報告 のように、ちょうど同じ項目が選ばれていなければ ↓ で選び直す
     for (let i = items().length; i > 0 && !exact()?.classList.contains('J-N-JT'); i--) {
       sendKey(input, 'ArrowDown', 40);
@@ -1625,23 +1668,97 @@
   const labelItems = (menu) => [...menu.querySelectorAll('[role="menuitemcheckbox"]')].filter(shown);
 
   // サブメニューを開き、絞り込み欄に名前を入れて、ラベル name の項目 (チェックの項目) を返す。見つからなければ理由の文言、C-g なら null
-  async function labelItem(name) {
+  // create なら、なければ新規作成で作り、作れたら CREATED を返す (大文字・小文字だけが違うラベルがあれば作らない)
+  async function labelItem(name, create = false) {
     if (systemName(name)) return t('cannotCopy', `%${name}`);
     const menu = await openLabelMenu();
     if (typeof menu !== 'object' || !menu) return menu;
     const items = () => labelItems(menu);
     await filterMenu(menu, name, items);
     if (state.cancel) return null;
-    return pickItem(items(), name) || t('copyMissing', `%${name}`);
+    learnLabels(items().map(itemName));
+    const hit = pickItem(items(), name);
+    if (hit || !create || items().some((i) => itemName(i).toLowerCase() === name.toLowerCase())) return hit || t('copyMissing', `%${name}`);
+    const item = createItem(menu, name);
+    if (!item) return t('noCreateItem', `%${name}`);
+    const r = await createLabel(name, () => press(item));
+    return r === true ? CREATED : r;
+  }
+  const CREATED = Symbol('created');
+
+  // メニューの「"name" (新規作成)」の項目 (「移動」でも「ラベルを付ける」でも [role=menuitem].J-JK。「ラベルの管理」も J-JK なので、
+  // 引用符で囲んだ名前で見分ける。閉じる引用符まで比べて、名前を含む別の名前の項目と取り違えない)
+  const createItem = (menu, name) =>
+    [...menu.querySelectorAll('[role="menuitem"].J-JK')].find((i) => shown(i) && [`"${name}"`, `“${name}”`, `「${name}」`].some((q) => i.textContent.trim().startsWith(q)));
+
+  // Gmail のダイアログ (端末風の画面は除く)
+  const shownDialogs = () => [...document.querySelectorAll('[role="alertdialog"], [role="dialog"]')].filter((d) => shown(d) && !ui.root.contains(d));
+  // ダイアログを「キャンセル」で閉じ、閉じたのを待つ (なければ Escape)。閉じたら true
+  async function cancelDialog(d) {
+    const btn = [...d.querySelectorAll('button, [role="button"]')].find((b) => shown(b) && isLabel(b, 'cancel'));
+    if (btn) press(btn);
+    for (let i = 0; i < 40 && d.isConnected && shown(d); i++) await sleep(50);
+    if (d.isConnected && shown(d)) {
+      sendKey(d.querySelector('input') || d, 'Escape', 27);
+      for (let i = 0; i < 20 && d.isConnected && shown(d); i++) await sleep(50);
+    }
+    return !d.isConnected || !shown(d);
+  }
+
+  // 新規作成の項目を選ぶ (open) と開く「新しいラベル」のダイアログで、名前が name のラベルを作る。作れたら true。
+  // 名前の欄が name と違ったり、ネストのチェックが入っていたりしたら、作らずに閉じる。
+  // 選んでから「作成」を押すまでの C-g では作らずに閉じ、押した後の C-g は結果を確かめ終えてから効かせる。
+  // どの道でも、自分が開いたダイアログを残さない (残ると、キーが裏のダイアログへ通ってしまう)
+  async function createLabel(name, open) {
+    const before = new Set(shownDialogs());
+    return holdingCancel(async () => {
+      open();
+      const dlg = await waitFor(() => shownDialogs().find((d) => !before.has(d) && d.querySelector('input[type="text"]')), 3000);
+      if (!dlg) return t('noCreateDialog');
+      let made = false;
+      try {
+        if (state.heldCancel) return null;
+        const input = dlg.querySelector('input[type="text"]');
+        if (input.value.trim() !== name || dlg.querySelector('input[type="checkbox"]')?.checked) return t('createMismatch', `%${name}`);
+        const ok = [...dlg.querySelectorAll('button, [role="button"]')].find((b) => shown(b) && isLabel(b, 'create'));
+        if (!ok) return t('noCreateDialog');
+        const before2 = new Set(shownDialogs());
+        press(ok);
+        gmailOps++;
+        // 閉じればできた。新しいダイアログ (エラー) が出たら、その文字を出して閉じる。時間切れは、できたか分からない
+        const r = await waitFor(() => (!dlg.isConnected || !shown(dlg) ? 'closed' : shownDialogs().find((d) => !before2.has(d) && d !== dlg) || null), 15000);
+        if (r === 'closed') return (made = true);
+        if (!r) return t('createUnknown', `%${name}`);
+        const msg = [...r.querySelectorAll('*')]
+          .filter((e) => !e.children.length && shown(e) && !e.closest('button, [role="button"]'))
+          .map((e) => e.textContent.trim())
+          .filter(Boolean)
+          .join(' ');
+        const close = [...r.querySelectorAll('button, [role="button"]')].find(shown);
+        if (close) press(close);
+        for (let i = 0; i < 40 && r.isConnected && shown(r); i++) await sleep(50);
+        return t('createFailed', msg || name);
+      } finally {
+        if (!made && dlg.isConnected && shown(dlg)) await cancelDialog(dlg);
+      }
+    });
   }
 
   // チェックした行の、ラベル name を付ける (want が true) か外す (false)。項目は押すとすぐ反映され、もう一度押すと元に戻るので、
   // aria-checked が今と逆のときだけ押す。押した後、メニューを開き直して変わったことを確かめる。
   // 付けるとき: 2 行以上なら、true でも信じずに MIXED を返して 1 行ずつやり直す (混ざっていても true になる。実際の Gmail で確かめた)。
   // 外すのは 1 行のときだけ (混ざっていても true になるので、付いていない行のラベルを付けてしまう)
-  async function setLabel(name, want, rows) {
+  async function setLabel(name, want, rows, create = false) {
     if (!want && rows !== 1) return t('checkMismatch');
-    const item = await labelItem(name);
+    const item = await labelItem(name, want && create);
+    // 作って付けたら、メニューを開き直して付いたことを確かめる (C-g は確かめ終えてから)
+    if (item === CREATED)
+      return holdingCancel(async () => {
+        await closeMenu();
+        const again = await labelItem(name);
+        if (typeof again !== 'object' || !again) return again || t('copyNotApplied', `%${name}`);
+        return again.getAttribute('aria-checked') === 'true' ? true : t('copyNotApplied', `%${name}`);
+      });
     if (typeof item !== 'object' || !item) return item;
     const st = item.getAttribute('aria-checked');
     if (st === String(want) && rows === 1) return true;
@@ -1659,7 +1776,7 @@
       return again.getAttribute('aria-checked') === String(want) ? true : fail;
     });
   }
-  const copyTo = (name, rows) => setLabel(name, true, rows);
+  const copyTo = (name, rows, create) => setLabel(name, true, rows, create);
 
   // F の初期値: サブメニューを絞り込まずに開き、ラベルの項目をすべて読む (out に入れる)。
   // Gmail のフォルダの名前 (カテゴリなど) は読まない。カンマを含む名前は扱えないので、付いていれば out.kept に入れて残す
@@ -1684,6 +1801,7 @@
     const all = labelItems(menu);
     if (input.value !== '' || !all.length) return t('labelsUnreadable');
     if (all.some((i) => !['true', 'false'].includes(i.getAttribute('aria-checked')))) return t('labelsUnreadable');
+    learnLabels(all.map(itemName));
     Object.assign(out, { names: [], current: [], kept: [] });
     for (const i of all) {
       const n = i.getAttribute('title') || i.textContent.trim();
@@ -1738,7 +1856,8 @@
     let batched = false;
     // ツールバーでまとめて行う印: ラベルへの refile、ラベルの一覧の %all への refile (ラベルを外す)、O (ラベルを付ける)
     const viaToolbar = (mark, m) => mark === 'O' || (mark === 'o' && (isLabelDest(m.dest) || (m.dest === '#all' && viewLabel())));
-    const toolbarAct = (mark, dest, rows) => () => (mark === 'O' ? copyTo(destLabel(dest), rows) : isLabelDest(dest) ? moveTo(destLabel(dest)) : removeViewLabel());
+    const toolbarAct = (mark, dest, rows, create) => () =>
+      mark === 'O' ? copyTo(destLabel(dest), rows, create) : isLabelDest(dest) ? moveTo(destLabel(dest), create) : removeViewLabel();
     try {
       await showList();
       for (const mark of ['d', 'o', 'O', 'z']) {
@@ -1748,15 +1867,17 @@
         echo(label);
         // 行き先ごとにまとめる
         const groups = new Map();
+        const creates = new Set(); // なければ作る行き先 (まとまりのどれかの印が「作る」なら作る)
         for (const [id, m] of list) {
           if (!viaToolbar(mark, m)) continue;
           if (parseHash().folder !== state.listFolder || markRefused(mark, m.dest)) failed++;
           else groups.set(m.dest, [...(groups.get(m.dest) || []), id]);
+          if (m.create) creates.add(m.dest);
         }
         for (const [dest, ids] of groups) {
           if ((cancelled = state.cancel)) break;
           const stay = mark === 'O';
-          let res = await onChecked(ids, toolbarAct(mark, dest, ids.length), { stay });
+          let res = await onChecked(ids, toolbarAct(mark, dest, ids.length, creates.has(dest)), { stay });
           batched = true;
           // ラベルの付いた行と付いていない行が混ざっていたら、1 行ずつやり直す
           if (res.reason === MIXED) {
@@ -1764,7 +1885,7 @@
             let why = '';
             for (const id of ids) {
               if ((cancelled = state.cancel)) break;
-              const one = await onChecked([id], toolbarAct(mark, dest, 1), { stay });
+              const one = await onChecked([id], toolbarAct(mark, dest, 1, creates.has(dest)), { stay });
               for (const x of one.done) done.add(x);
               if ((cancelled = one.cancelled)) break;
               if (one.reason) why = one.reason === MIXED ? t('copyNotApplied', destName(dest)) : one.reason;
@@ -1874,23 +1995,33 @@
       },
       onDone(v) {
         const want = [];
+        const creates = []; // 候補にない名前 (聞いてから作る)
         for (const raw of v.split(',')) {
           const n = bare(raw.trim());
           if (!n) continue;
+          const lc = n.toLowerCase();
           const hit = !systemName(n) && pickBy(got.names, n);
+          if (!hit && !systemName(n) && !got.names.some((x) => x.toLowerCase() === lc)) {
+            if (!creates.some((x) => x.toLowerCase() === lc)) creates.push(n);
+            continue;
+          }
           if (!hit) {
             backTo(back);
             return echo(t('noSuchLabel', `%${n}`), 'exm-warn');
           }
           if (!want.includes(hit)) want.push(hit);
         }
+        // 作るものを先に足す
+        want.unshift(...creates);
         const add = want.filter((n) => !got.current.includes(n));
         const del = got.current.filter((n) => !want.includes(n));
         if (!add.length && !del.length) {
           backTo(back);
           return echo(t('labelsUnchanged'));
         }
-        const go = () => applyLabels(target, folder, back, add, del);
+        const go = () => applyLabels(target, folder, back, add, del, creates);
+        if (creates.length)
+          return ask(t('askCreateMany', creates.map((n) => `%${n}`).join(' ')), go, { onNo: () => (backTo(back), echo(t('quit'))), onCancel: () => backTo(back) });
         // すべて外すときだけ聞く (初期値を消して Enter しただけで、すべて外れないように)
         if (!want.length) return ask(t('confirmRemoveAll', del.map((n) => `-%${n}`).join(' ')), go, { onNo: () => (backTo(back), echo(t('quit'))), onCancel: () => backTo(back) });
         go();
@@ -1901,14 +2032,14 @@
   }
 
   // 足すもの add を先に、外すもの del を後に、1 つずつ反映する。今見ているラベルを外すのは最後に、e と同じボタンで (行が一覧から消える)
-  async function applyLabels(target, folder, back, add, del) {
+  async function applyLabels(target, folder, back, add, del, creates = []) {
     if (state.busy) return echo(t('marksBusy'), 'exm-warn');
     state.busy = true;
     state.cancel = false;
     echo(t('changingLabels'));
     const ops0 = gmailOps;
     const view = viewLabel().toLowerCase();
-    const steps = [...add.map((n) => ({ n, want: true })), ...del.filter((n) => n.toLowerCase() !== view).map((n) => ({ n, want: false }))];
+    const steps = [...add.map((n) => ({ n, want: true, create: creates.includes(n) })), ...del.filter((n) => n.toLowerCase() !== view).map((n) => ({ n, want: false }))];
     const viewStep = del.filter((n) => n.toLowerCase() === view).map((n) => ({ n, want: false }))[0];
     const done = [];
     let failed = null;
@@ -1930,7 +2061,7 @@
             for (const s of steps) {
               if (state.cancel) return null;
               const ops = gmailOps;
-              const r = await setLabel(s.n, s.want, 1);
+              const r = await setLabel(s.n, s.want, 1, s.create);
               // 押した後に行が一覧から消えたら (検索の一覧で、検索の条件のラベルを外したときなど)、その操作はできたことにして止める。
               // 押す前に消えていたら、その操作はしていない
               if (r === true || (!rowShown() && gmailOps > ops)) done.push(s);
@@ -3231,8 +3362,10 @@
     forward: () => replyAction('forward'),
     'mark-delete': () => setMark('d'),
     'mark-archive': () => setMark('o', '#all'),
-    'mark-refile': () => askRefile((dest) => setMark('o', dest)),
-    'mark-copy': () => askRefile((dest) => setMark('O', dest), { mark: 'O' }),
+    'mark-refile': () => askRefile((dest, o) => setMark('o', dest, o)),
+    'mark-copy': () => askRefile((dest, o) => setMark('O', dest, o), { mark: 'O' }),
+    'mark-refile-prev': () => markPrev('o'),
+    'mark-copy-prev': () => markPrev('O'),
     'label-edit': labelEdit,
     'mark-target': () => setMark('*'),
     snooze: snoozeNow,
@@ -3241,8 +3374,8 @@
     unmark,
     'unmark-all': unmarkAll,
     'target-delete': () => markTargets('d'),
-    'target-refile': () => hasTargets() && askRefile((dest) => markTargets('o', dest), { here: false }),
-    'target-copy': () => hasTargets() && askRefile((dest) => markTargets('O', dest), { here: false, mark: 'O' }),
+    'target-refile': () => hasTargets() && askRefile((dest, o) => markTargets('o', dest, o), { here: false }),
+    'target-copy': () => hasTargets() && askRefile((dest, o) => markTargets('O', dest, o), { here: false, mark: 'O' }),
     'target-snooze': () => {
       const refused = markRefused('z');
       if (refused) return echo(refused, 'exm-warn');
@@ -3278,7 +3411,7 @@
   // サマリの行 (カーソルのメールや印) に使うコマンド。フォルダ欄では使わない (m の続きも)
   const SUMMARY_ONLY = new Set([
     ...['reply', 'reply-cite', 'forward', 'exec', 'unmark', 'unmark-all', 'toggle-unread', 'star', 'snooze'],
-    ...['mark-delete', 'mark-refile', 'mark-copy', 'mark-archive', 'mark-target', 'mark-snooze', 'label-edit'],
+    ...['mark-delete', 'mark-refile', 'mark-copy', 'mark-archive', 'mark-target', 'mark-snooze', 'label-edit', 'mark-refile-prev', 'mark-copy-prev'],
   ]);
   const summaryOnly = (entry) =>
     state.focus === 'folder' && (entry === EXM_KEYMAP.summary.m || SUMMARY_ONLY.has(entry)) ? t('summaryOnly') : '';
@@ -3420,7 +3553,16 @@
       }
       return;
     }
-    if (e.altKey || e.metaKey) return;
+    // Command と AltGr (Ctrl と Alt が同時) のキーはブラウザに渡す。Alt のキーは、キーマップにある M- のキーだけ取る
+    // (Alt+D などのブラウザの操作を奪わない。m や C-u の続きの途中なら、続きを取り消して渡す)
+    if (e.metaKey || (e.altKey && (e.ctrlKey || e.getModifierState?.('AltGraph')))) return;
+    if (e.altKey && !MODIFIERS.includes(e.key)) {
+      if (state.seq.length || state.uarg != null) resetKeys(state);
+      else if (Object.hasOwn(EXM_KEYMAP.summary, exmKeyName(e)) && runKeymap(e, EXM_KEYMAP.summary, state, { where: state.focus, refuse: summaryOnly })) {
+        e.stopImmediatePropagation();
+      }
+      return;
+    }
     if (MODIFIERS.includes(e.key)) return;
     // 下書きを書いている間に、フォーカスが下書きの外 (モード行のクリックなど) にあるとき。
     // サマリのキーでメッセージ欄を描き換えると下書きが消えるので、キーは捨てて下書きに戻す (C-? だけは使える)

@@ -775,5 +775,78 @@
   },
   "help_labels": {
     "message": "カーソルの行のラベルを、カンマ区切りで編集してすぐ反映する"
+  },
+  "askCreate": {
+    "message": "$FOLDER$ はフォルダ欄にありません。x の時になければ作りますか? (作ったラベルは取り消しても残ります)",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "createOnExec": {
+    "message": "$FOLDER$ に印を付けました。x の時になければ作ります",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "askCreateMany": {
+    "message": "$LABELS$ はありません。作りますか? (作ったラベルは取り消しても残ります)",
+    "placeholders": {
+      "labels": {
+        "content": "$1"
+      }
+    }
+  },
+  "createMismatch": {
+    "message": "新しいラベルの名前が $FOLDER$ と違うので、作りませんでした",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "createFailed": {
+    "message": "ラベルを作れませんでした ($REASON$)",
+    "placeholders": {
+      "reason": {
+        "content": "$1"
+      }
+    }
+  },
+  "createUnknown": {
+    "message": "$FOLDER$ を作れたか確かめられませんでした",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "noCreateItem": {
+    "message": "$FOLDER$ の「新規作成」の項目が見つかりません",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "noCreateDialog": {
+    "message": "「新しいラベル」の画面が見つかりません"
+  },
+  "noPrevDest": {
+    "message": "前回の行き先がありません"
+  },
+  "cannotRefileCategory": {
+    "message": "$FOLDER$ へは移せません (カテゴリへの移動は、Gmail ではアーカイブにもなるため)",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "help_prevDest": {
+    "message": "前回の行き先で、聞かずに印 o / O を付ける"
   }
 }

@@ -31,6 +31,11 @@
 //   nolabelas=1      「その他」に「ラベルを付ける」がない (詳細なツールバー)
 //   labeldead=1      「ラベルを付ける」の項目を押しても、ラベルが付かない
 //   filterdelay=ms   「移動」のメニューの絞り込み欄に入れてから、絞り込むまでの時間 (既定 30)
+//   dialogdelay=ms   新規作成を選んでから「新しいラベル」のダイアログが出るまでの時間
+//   createdelay=ms   「作成」を押してから、ラベルができてダイアログが閉じるまでの時間
+//   createfail=1     「作成」を押すと、ダイアログは閉じずにエラーのダイアログが出る
+//   hiddenlabel=1    フォルダ欄に出ていないラベル (隠れ / Hidden) を、メニューにだけ足す
+//   createname=x     ダイアログの名前の欄に、絞り込みの文字ではなく x を入れる
 (async () => {
   const q = new URLSearchParams(location.search);
   const lang = q.get('lang') || 'ja';
@@ -142,8 +147,8 @@
   //  「移動」のメニューは、絞り込み欄 (input.bqf) の input で絞り込み、選ばれている項目 (J-N-JT) を Enter で決める。
   //  項目のクリックは効かない (実際の Gmail でも効かないことがあった)。合う項目がないと「"…" (新規作成)」が選ばれる
   const M = lang === 'ja'
-    ? { more: 'その他', labelAs: 'ラベルを付ける', labelMenu: '[ラベル] メニューが開いています', markRead: '既読にする', added: (n) => `スレッドを [${n}] に追加しました。`, move: '移動', menu: '[移動] メニューが開いています', create: (v) => `"${v}" (新規作成)`, manage: 'ラベルの管理', remove: (n) => `ラベル「${n}」を削除`, moved: (n) => `スレッドを [${n}] に移動しました。`, removed: (n) => `[${n}] からスレッドを削除しました。`, fixed: ['ソーシャル', '新着', 'フォーラム', 'プロモーション', '迷惑メール', 'ゴミ箱'] }
-    : { more: 'More', labelAs: 'Label as', labelMenu: 'Label as menu open', markRead: 'Mark as read', added: (n) => `Conversation added to ${n}.`, move: 'Move to', menu: 'Move to menu open', create: (v) => `"${v}" (create new)`, manage: 'Manage labels', remove: (n) => `Remove label "${n}"`, moved: (n) => `Conversation moved to ${n}.`, removed: (n) => `Conversation removed from ${n}.`, fixed: ['Social', 'Updates', 'Forums', 'Promotions', 'Spam', 'Trash'] };
+    ? { newLabel: '新しいラベル', createBtn: '作成', cancelBtn: 'キャンセル', createErr: 'ラベル名が無効です', ok: 'OK', more: 'その他', labelAs: 'ラベルを付ける', labelMenu: '[ラベル] メニューが開いています', markRead: '既読にする', added: (n) => `スレッドを [${n}] に追加しました。`, move: '移動', menu: '[移動] メニューが開いています', create: (v) => `"${v}" (新規作成)`, manage: 'ラベルの管理', remove: (n) => `ラベル「${n}」を削除`, moved: (n) => `スレッドを [${n}] に移動しました。`, removed: (n) => `[${n}] からスレッドを削除しました。`, fixed: ['ソーシャル', '新着', 'フォーラム', 'プロモーション', '迷惑メール', 'ゴミ箱'] }
+    : { newLabel: 'New label', createBtn: 'Create', cancelBtn: 'Cancel', createErr: 'Invalid label name', ok: 'OK', more: 'More', labelAs: 'Label as', labelMenu: 'Label as menu open', markRead: 'Mark as read', added: (n) => `Conversation added to ${n}.`, move: 'Move to', menu: 'Move to menu open', create: (v) => `"${v}" (create new)`, manage: 'Manage labels', remove: (n) => `Remove label "${n}"`, moved: (n) => `Conversation moved to ${n}.`, removed: (n) => `Conversation removed from ${n}.`, fixed: ['Social', 'Updates', 'Forums', 'Promotions', 'Spam', 'Trash'] };
   fx.moved = [];
   fx.created = [];
   fx.unlabeled = [];
@@ -171,12 +176,50 @@
   const moreBtn = el('div', { role: 'button', class: 'T-I nf', 'aria-label': M.more, 'data-tooltip': M.more });
   const toolbar = el('div', { class: 'G-atb' }, moveBtn, nvBtn, moreBtn);
 
+  // ---- 「新しいラベル」のダイアログ (新規作成を選ぶと開く。実際の Gmail で調べた形) ----
+  //  名前の欄には絞り込みの文字が入っている。「作成」でラベルができ、then(name) で移動 / 付ける
+  fx.dialogs = 0;
+  function newLabelDialog(name, then) {
+    const show = () => {
+      fx.dialogs++;
+      const input = el('input', { type: 'text', class: 'mock-newlabel' });
+      input.value = q.get('createname') || name;
+      const nest = el('input', { type: 'checkbox' });
+      const cancel = el('button', { text: M.cancelBtn });
+      const create = el('button', { text: M.createBtn });
+      const dlg = el('div', { role: 'alertdialog', class: 'mock-dialog' }, el('span', { text: M.newLabel }), input, nest, cancel, create);
+      cancel.addEventListener('click', () => dlg.remove());
+      create.addEventListener('click', () => {
+        if (q.get('createfail')) {
+          const ok = el('button', { text: M.ok });
+          const err = el('div', { role: 'alertdialog', class: 'mock-error' }, el('span', { text: M.createErr }), ok);
+          ok.addEventListener('click', () => err.remove());
+          return document.body.append(err);
+        }
+        setTimeout(() => {
+          const n = input.value.trim();
+          dlg.remove();
+          labelNames.push(n);
+          fx.created.push(n);
+          then(n);
+        }, Number(q.get('createdelay') || 0));
+      });
+      document.body.append(dlg);
+      input.focus();
+    };
+    const ms = Number(q.get('dialogdelay') || 0);
+    if (ms) setTimeout(show, ms);
+    else show();
+  }
+
   // ---- 「その他」→「ラベルを付ける」(mouseover で開くサブメニュー) ----
   //  項目は menuitemcheckbox。aria-checked はチェックした行のラベル (すべて付いていれば true、どれにもなければ false、混ざれば mixed)。
   //  押すとすぐ反映されて (すべてに付いていれば外し、そうでなければ付ける)、メニューが閉じる
   fx.labels = new Map(rows.map((r) => [r.id, new Set()]));
   fx.labels.get('t03')?.add(labelNames[0]);
   if (q.get('category')) for (const s of fx.labels.values()) s.add(M.fixed[1]);
+  // フォルダ欄に出ていない (畳まれた) ラベル
+  if (q.get('hiddenlabel')) labelNames.push(lang === 'ja' ? '隠れ' : 'Hidden');
   if (q.get('commalabel')) {
     labelNames.push('a, b');
     fx.labels.get('t01').add('a, b');
@@ -221,11 +264,23 @@
       const apply = el('div', { role: 'menuitem', class: 'J-N J-JK', style: 'display:none', text: lang === 'ja' ? '適用' : 'Apply' });
       apply.addEventListener('click', () => fx.applied++);
       items.push(apply);
-      if (items.length === 1) {
-        const create = el('div', { role: 'menuitem', class: 'J-N', text: M.create(input.value) });
-        create.addEventListener('click', () => fx.created.push(input.value));
-        items.push(create, el('div', { role: 'menuitem', class: 'J-N J-JK', text: M.manage }));
+      // 絞り込みの文字があれば、合うラベルがあっても「"…" (新規作成)」を出す (実際の Gmail と同じ)
+      if (input.value) {
+        const name = input.value;
+        const create = el('div', { role: 'menuitem', class: 'J-JK', text: M.create(name) });
+        create.addEventListener('click', () => {
+          closeMenus();
+          const rs = checkedRows();
+          newLabelDialog(name, (n) => {
+            for (const tr of rs) fx.labels.get(tr.dataset.id).add(n);
+            fx.labelOps.push(`${n}:+:${rs.map((tr) => tr.dataset.id).join(',')}`);
+            toast(M.added(n));
+            renderChips();
+          });
+        });
+        items.push(create);
       }
+      items.push(el('div', { role: 'menuitem', class: 'J-JK', text: M.manage }));
       list.replaceChildren(...items);
     };
     input.addEventListener('input', () => {
@@ -284,8 +339,8 @@
     if (!q.get('menustay')) moveMenu.remove();
   };
   const select = (it) => {
-    for (const i of moveList.children) i.classList.remove('J-N-JT');
-    it?.classList.add('J-N-JT');
+    for (const i of moveList.children) i.classList.remove('J-N-JT', 'J-JK-JT');
+    it?.classList.add(it.classList.contains('J-JK') ? 'J-JK-JT' : 'J-N-JT');
     sel = it || null;
   };
   const render = () => {
@@ -293,7 +348,9 @@
     const all = [...M.fixed.slice(0, 4), ...names, ...M.fixed.slice(4)];
     const v = moveInput.value.toLowerCase();
     const items = all.filter((n) => n.toLowerCase().includes(v)).map((n) => el('div', { role: 'menuitem', class: 'J-N', title: n, text: n }));
-    if (!items.length) items.push(el('div', { role: 'menuitem', class: 'J-N', 'data-create': moveInput.value, text: M.create(moveInput.value) }), el('div', { role: 'menuitem', class: 'J-N J-JK', text: M.manage }));
+    // 絞り込みの文字があれば、合うラベルがあっても「"…" (新規作成)」を出す。その後に「ラベルの管理」(どちらも J-JK)
+    if (moveInput.value) items.push(el('div', { role: 'menuitem', class: 'J-JK', 'data-create': moveInput.value, text: M.create(moveInput.value) }));
+    items.push(el('div', { role: 'menuitem', class: 'J-JK', 'data-manage': '1', text: M.manage }));
     moveList.replaceChildren(...items);
     select(items[0]);
   };
@@ -303,11 +360,20 @@
     if (e.key === 'Escape') {
       if (!q.get('menustay')) closeMove();
     } else if (e.key === 'ArrowDown') {
-      const items = [...moveList.children].filter((i) => !i.classList.contains('J-JK'));
-      select(items[Math.min(items.indexOf(sel) + 1, items.length - 1)]);
+      // ↓ は「ラベルの管理」の後、最初に戻る (実際の Gmail と同じ)
+      const items = [...moveList.children];
+      select(items[(items.indexOf(sel) + 1) % items.length]);
     } else if (e.key === 'Enter' && sel) {
       closeMove();
-      if (sel.dataset.create != null) return fx.created.push(sel.dataset.create);
+      if (sel.dataset.manage) return (fx.manage = (fx.manage || 0) + 1);
+      if (sel.dataset.create != null) {
+        const rows = checkedRows();
+        return newLabelDialog(sel.dataset.create, (n) => {
+          fx.moved.push(`${n}:${rows.map((tr) => tr.dataset.id).join(',')}`);
+          toast(M.moved(n));
+          removeRows(rows, slow);
+        });
+      }
       const rows = checkedRows();
       fx.moved.push(`${sel.title}:${rows.map((tr) => tr.dataset.id).join(',')}`);
       toast(M.moved(sel.title));

@@ -84,6 +84,12 @@
   const checks = () => $$('[role=main] [role=checkbox][aria-checked=true]').length;
   const rowGone = (id) => !$(`[role=main] tr.zA[data-id="${id}"]`);
   const moveMenu = () => $('.mock-move');
+  // 知らないラベルへの o / O で「なければ作りますか」に n と答える (今までどおりの印)
+  async function refileNo(v, k = 'o') {
+    await refile(v, k);
+    const input = await until(() => $('.exm-echo input'), 1000, 'ask create');
+    key('n', {}, input);
+  }
   // F のプロンプトを待つ (ラベルを読み終えると出る)
   async function labelsPrompt() {
     keys('F');
@@ -1532,7 +1538,7 @@
     {
       name: 'label: a label Gmail does not have fails at x without creating it',
       async run() {
-        await refile('%nolabel');
+        await refileNo('%nolabel');
         eq(tmarks()[0], 'o', 'marked anyway');
         eq(echo(), t('labelNotListed', '%nolabel'), 'warned at mark time');
         keys('x');
@@ -1676,7 +1682,8 @@
         const local = window.FX.lang === 'ja' ? ['%迷惑メール', '%ゴミ箱', '%受信トレイ', '%ソーシャル', '%プロモーション'] : ['%Spam', '%Trash', '%Inbox', '%Social', '%Promotions'];
         for (const v of ['%spam', '%inbox', '%sent', '%starred', '%category/social', ...local]) {
           await refile(v);
-          eq(echo(), t('cannotRefile', v), v);
+          const cat = /category\/|ソーシャル|プロモーション|Social|Promotions/.test(v);
+          eq(echo(), t(cat ? 'cannotRefileCategory' : 'cannotRefile', v), v);
         }
         for (const v of local) {
           await refile(v, 'O');
@@ -1756,7 +1763,7 @@
     {
       name: 'label: O to a label Gmail does not have fails without creating it',
       async run() {
-        await refile('%nolabel', 'O');
+        await refileNo('%nolabel', 'O');
         keys('x');
         await until(() => echo().includes(t('execFailed', '1')), 4000, 'failed');
         ok(echo().includes(t('copyMissing', '%nolabel')), `reason: ${echo()}`);
@@ -1870,7 +1877,7 @@
       name: 'label: a row redrawn during x is not counted as done and is unchecked',
       query: 'filterdelay=400',
       async run() {
-        await refile('%nolabel');
+        await refileNo('%nolabel');
         keys('x');
         await until(() => moveMenu(), 3000, 'menu');
         const tr = $('[role=main] tr.zA[data-id="t01"]');
@@ -1898,7 +1905,7 @@
       name: 'label: O closes the submenu even when the More menu ignores Escape',
       query: 'moredeaf=1',
       async run() {
-        await refile('%nolabel', 'O');
+        await refileNo('%nolabel', 'O');
         keys('x');
         await until(() => echo().includes(t('execFailed', '1')), 8000, 'failed');
         ok(!$('.mock-label'), 'submenu closed');
@@ -1952,11 +1959,11 @@
       name: 'label: a typed prefix is not expanded to a label',
       async run() {
         const p = LB().travel.slice(0, 1);
-        await refile(`%${p}`);
+        await refileNo(`%${p}`);
         eq(echo(), t('labelNotListed', `%${p}`), 'kept as typed');
         await refile('%tr');
         eq(echo(), t('refileTo', '%trash'), '%trash still expands');
-        await refile('%t');
+        await refileNo('%t');
         eq(echo(), t('labelNotListed', '%t'), 'one letter is not expanded');
       },
     },
@@ -1979,7 +1986,7 @@
         await refile('%Trash');
         eq(echo(), t('refileTo', '%trash'), '%Trash');
         await refile('%Category/Social');
-        eq(echo(), t('cannotRefile', '%Category/Social'), 'category');
+        eq(echo(), t('cannotRefileCategory', '%Category/Social'), 'category');
         await refile('%Category/Social', 'O');
         eq(echo(), t('cannotCopy', '%Category/Social'), 'O category');
       },
@@ -2028,7 +2035,7 @@
     {
       name: 'label: O with a label that is not in the menu fails without waiting',
       async run() {
-        await refile('%nolabel', 'O');
+        await refileNo('%nolabel', 'O');
         const t0 = Date.now();
         keys('x');
         await until(() => echo().includes(t('execFailed', '1')), 6000, 'failed');
@@ -2094,7 +2101,8 @@
       query: 'lang=en',
       async run() {
         await editLabels('nolabel, work');
-        eq(echo(), t('noSuchLabel', '%nolabel'), 'unknown');
+        await until(() => $('.exm-echo .exm-prompt')?.textContent.startsWith(t('askCreateMany', '%nolabel')), 2000, 'ask');
+        key('n', {}, $('.exm-echo input'));
         eq(window.FX.labelOps.length, 0, 'nothing done');
         await editLabels('work, TRAVEL');
         await until(() => window.FX.labelOps.length === 2 && !$('.exm-echo input'), 8000, 'changed');
@@ -2110,7 +2118,8 @@
         eq(input.value, LB().travel, 'Tab completes after %');
         input.value = `%${LB().travel}, %%${LB().work}`;
         key('Enter', {}, input);
-        eq(echo(), t('noSuchLabel', `%%${LB().work}`), '%% is a literal %');
+        await until(() => $('.exm-echo .exm-prompt')?.textContent.startsWith(t('askCreateMany', `%%${LB().work}`)), 2000, '%% is a literal %');
+        key('n', {}, $('.exm-echo input'));
         eq(window.FX.labelOps.length, 0, 'nothing done');
         input = await labelsPrompt();
         input.value = `%${LB().travel}`;
@@ -2301,6 +2310,223 @@
         eq(hdr('X-Gmail-Labels'), `X-Gmail-Labels: ${LB().work}`, 'Inbox and stale views left out');
       },
     })),
+
+    // ---------- ラベル 段階 4 (ないラベルを作る、M-o / M-O) ----------
+    {
+      name: 'create: o to an unknown label asks, and y creates it at x',
+      async run() {
+        await refile('%新規');
+        await until(() => $('.exm-echo .exm-prompt')?.textContent.startsWith(t('askCreate', '%新規')), 2000, 'ask');
+        key('y', {}, $('.exm-echo input'));
+        eq(echo(), t('createOnExec', '%新規'), 'echo');
+        eq(tmarks()[0], 'o', 'marked');
+        keys('x');
+        await until(() => echo().includes(t('done')), 6000, () => `done: ${echo()}`);
+        eq(window.FX.created.join(' '), '新規', 'created');
+        eq(window.FX.moved.join(' '), '新規:t01', 'moved');
+        ok(!$('.mock-dialog') && checks() === 0 && !window.FX.manage, 'clean');
+      },
+    },
+    {
+      name: 'create: n marks without creating, and C-g does not mark',
+      async run() {
+        await refile('%新規');
+        await until(() => $('.exm-echo .exm-prompt')?.textContent.startsWith(t('askCreate', '%新規')), 2000, 'ask');
+        key('g', { ctrlKey: true }, $('.exm-echo input'));
+        eq(tmarks()[0].trim(), '', 'C-g: no mark');
+        await refile('%新規');
+        await until(() => $('.exm-echo .exm-prompt')?.textContent.startsWith(t('askCreate', '%新規')), 2000, 'ask');
+        key('n', {}, $('.exm-echo input'));
+        eq(tmarks()[0], 'o', 'n: marked');
+        keys('x');
+        await until(() => echo().includes(t('labelMissing', '%新規')), 6000, () => `missing: ${echo()}`);
+        eq(window.FX.created.length + window.FX.dialogs, 0, 'nothing created');
+        eq(tmarks()[0], 'o', 'mark stays');
+        // 空の Enter (前回の行き先) では聞かず、作らない
+        keys('u');
+        keys('o');
+        await until(() => $('.exm-echo input'), 2000, 'prompt');
+        key('Enter', {}, $('.exm-echo input'));
+        eq(tmarks()[0], 'o', 'default marked without asking');
+        keys('x');
+        await until(() => echo().includes(t('labelMissing', '%新規')), 6000, 'missing again');
+        eq(window.FX.created.length, 0, 'still nothing created');
+      },
+    },
+    {
+      name: 'create: a label seen in a Gmail menu is not asked again, and is not created',
+      query: 'hiddenlabel=1',
+      async run() {
+        await refile('%隠れ');
+        await until(() => $('.exm-echo .exm-prompt')?.textContent.startsWith(t('askCreate', '%隠れ')), 2000, 'ask');
+        key('y', {}, $('.exm-echo input'));
+        keys('x');
+        await until(() => echo().includes(t('done')), 6000, () => `done: ${echo()}`);
+        eq(window.FX.created.length, 0, 'existing label used');
+        eq(window.FX.moved.join(' '), '隠れ:t01', 'moved');
+        // F でメニューを読んだので、もう聞かない
+        const input = await labelsPrompt();
+        key('g', { ctrlKey: true }, input);
+        await refile('%隠れ');
+        eq(echo(), t('refileTo', '%隠れ'), 'known now');
+      },
+    },
+    {
+      name: 'create: a label that differs only in case is used, not created',
+      query: 'lang=en&hiddenlabel=1',
+      async run() {
+        await refile('%HIDDEN');
+        await until(() => $('.exm-echo .exm-prompt')?.textContent.startsWith(t('askCreate', '%HIDDEN')), 2000, 'ask');
+        key('y', {}, $('.exm-echo input'));
+        keys('x');
+        await until(() => echo().includes(t('done')), 6000, () => `done: ${echo()}`);
+        eq(window.FX.created.length, 0, 'not created');
+        eq(window.FX.moved.join(' '), 'Hidden:t01', 'moved');
+      },
+    },
+    {
+      name: 'create: O creates once for several lines',
+      async run() {
+        await refile('%新規', 'O');
+        await until(() => $('.exm-echo .exm-prompt')?.textContent.startsWith(t('askCreate', '%新規')), 2000, 'ask');
+        key('y', {}, $('.exm-echo input'));
+        await refile('', 'O');
+        eq(tmarks().slice(0, 2).join(''), 'OO', 'two marks');
+        keys('x');
+        await until(() => echo().includes(t('done')), 8000, () => `done: ${echo()}`);
+        eq(window.FX.created.join(' '), '新規', 'created once');
+        eq(window.FX.labelOps.join(' '), '新規:+:t01,t02', 'added to both');
+        ok(!$('.mock-dialog') && checks() === 0, 'clean');
+      },
+    },
+    {
+      name: 'create: a Gmail error closes both dialogs and keeps the mark',
+      query: 'createfail=1',
+      async run() {
+        await refile('%新規');
+        await until(() => $('.exm-echo input'), 2000, 'ask');
+        key('y', {}, $('.exm-echo input'));
+        keys('x');
+        await until(() => echo().includes('ラベル名が無効です'), 8000, () => `error: ${echo()}`);
+        ok(!$('.mock-dialog') && !$('.mock-error'), 'dialogs closed');
+        ok(!$('.mock-move') && checks() === 0, 'menu and check gone');
+        eq(tmarks()[0], 'o', 'mark stays');
+        eq(window.FX.created.length, 0, 'not created');
+      },
+    },
+    {
+      name: 'create: a different name in the dialog is cancelled',
+      query: 'createname=other',
+      async run() {
+        await refile('%新規');
+        await until(() => $('.exm-echo input'), 2000, 'ask');
+        key('y', {}, $('.exm-echo input'));
+        keys('x');
+        await until(() => echo().includes(t('createMismatch', '%新規')), 8000, () => `failed: ${echo()}`);
+        ok(!$('.mock-dialog') && checks() === 0, 'clean');
+        eq(window.FX.created.length, 0, 'not created');
+      },
+    },
+    {
+      name: 'create: C-g before the dialog opens cancels it',
+      query: 'dialogdelay=600',
+      async run() {
+        await refile('%新規');
+        await until(() => $('.exm-echo input'), 2000, 'ask');
+        key('y', {}, $('.exm-echo input'));
+        keys('x');
+        await until(() => window.FX.dialogs === 0 && !$('.mock-move') && checks() === 1, 3000, 'enter sent');
+        key('g', { ctrlKey: true });
+        await until(() => window.FX.dialogs === 1 && !$('.mock-dialog') && checks() === 0, 4000, () => `cancelled: ${window.FX.dialogs} ${!!$('.mock-dialog')} ${checks()} ${echo()}`);
+        eq(window.FX.created.length, 0, 'not created');
+        eq(tmarks()[0], 'o', 'mark stays');
+      },
+    },
+    {
+      name: 'create: C-g after Create waits for the label',
+      query: 'createdelay=800',
+      async run() {
+        await refile('%新規');
+        await until(() => $('.exm-echo input'), 2000, 'ask');
+        key('y', {}, $('.exm-echo input'));
+        keys('x');
+        await until(() => $('.mock-dialog'), 3000, 'dialog');
+        await sleep(200);
+        key('g', { ctrlKey: true });
+        await until(() => window.FX.moved.length === 1, 4000, 'moved');
+        await until(() => tmarks()[0]?.trim() !== 'o', 4000, 'mark cleared');
+        eq(window.FX.created.join(' '), '新規', 'created');
+      },
+    },
+    {
+      name: 'create: F asks before creating, and a failure removes nothing',
+      async run() {
+        keys('j j'); // t03 (仕事)
+        await editLabels('新規');
+        await until(() => $('.exm-echo .exm-prompt')?.textContent.startsWith(t('askCreateMany', '%新規')), 2000, 'ask');
+        key('n', {}, $('.exm-echo input'));
+        eq(window.FX.labelOps.length + window.FX.dialogs, 0, 'n does nothing');
+        await editLabels(`新規, ${LB().travel}`);
+        await until(() => $('.exm-echo .exm-prompt')?.textContent.startsWith(t('askCreateMany', '%新規')), 2000, 'ask again');
+        key('y', {}, $('.exm-echo input'));
+        await until(() => !$('.exm-echo input') && window.FX.labelOps.length === 3, 10000, () => `ops: ${window.FX.labelOps} ${echo()}`);
+        eq(window.FX.created.join(' '), '新規', 'created');
+        eq(window.FX.labelOps.join(' '), `新規:+:t03 ${LB().travel}:+:t03 ${LB().work}:-:t03`, 'create first, remove last');
+      },
+    },
+    {
+      name: 'create: F stops before removing when creating fails',
+      query: 'createfail=1',
+      async run() {
+        keys('j j');
+        await editLabels('新規');
+        await until(() => $('.exm-echo .exm-prompt')?.textContent.startsWith(t('askCreateMany', '%新規')), 2000, 'ask');
+        key('y', {}, $('.exm-echo input'));
+        await until(() => !$('.exm-echo input') && echo().includes(t('labelsRest', `-%${LB().work}`)), 10000, () => `stopped: ${echo()}`);
+        eq(window.FX.labelOps.length, 0, 'nothing removed');
+        ok(!$('.mock-dialog') && !$('.mock-error') && checks() === 0, 'clean');
+      },
+    },
+    {
+      name: 'create: categories are refused with the reason',
+      async run() {
+        await refile('%ソーシャル');
+        eq(echo(), t('cannotRefileCategory', '%ソーシャル'), 'refused');
+        ok(!tmarks()[0].trim(), 'no mark');
+      },
+    },
+    {
+      name: 'M-o and M-O mark with the last destination without asking',
+      async run() {
+        key('o', { altKey: true, code: 'KeyO' });
+        eq(echo(), t('noPrevDest'), 'none yet');
+        await refile(`%${LB().travel}`);
+        key('o', { altKey: true, code: 'KeyO' });
+        ok(!$('.exm-echo input'), 'no prompt');
+        eq(tmarks().slice(0, 2).join(''), 'oo', 'second line marked');
+        eq(echo(), t('refileTo', `%${LB().travel}`), 'echo');
+        // Mac の Option+Shift+o は Ø
+        key('Ø', { altKey: true, shiftKey: true, code: 'KeyO' });
+        eq(tmarks().slice(0, 3).join(''), 'ooO', 'M-O with the last label');
+        keys('x');
+        await until(() => echo().includes(t('done')), 8000, 'done');
+      },
+    },
+    {
+      name: 'M- keys: Command and AltGr are left to the browser',
+      async run() {
+        await refile(`%${LB().travel}`);
+        keys('k');
+        for (const opts of [{ metaKey: true }, { ctrlKey: true, altKey: true }]) {
+          const e = key('o', { ...opts, code: 'KeyO' });
+          ok(!e.defaultPrevented, `not taken: ${JSON.stringify(opts)}`);
+          ok(!$('.exm-echo input'), 'no prompt');
+          eq(tmarks().join('').trim(), 'o', 'no new mark');
+        }
+        // 割り当てのない Alt のキーもブラウザに渡す
+        ok(!key('d', { altKey: true, code: 'KeyD' }).defaultPrevented, 'M-d passed');
+      },
+    },
 
     // ---------- これまでの機能 (デグレの確認) ----------
     {
