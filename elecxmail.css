@@ -382,6 +382,17 @@ html.exm-dragging.exm-drag-h #exm {
   padding-right: 2ch;
 }
 
+/* ヘルプのキーは 1 つずつ枠で囲む (m d のような続けて押すキーと、別々のキーを見分けられるように) */
+.exm-kc {
+  display: inline-block;
+  white-space: pre;
+  border: 1px solid var(--exm-dim);
+  border-radius: 3px;
+  padding: 0 0.4ch;
+  margin-right: 0.6ch;
+  line-height: 1.25;
+}
+
 /* HTML メール (M で切り替え)。
  * HTML メールの多くは白い背景に黒い文字を前提に作られていて、暗いテーマの上にそのまま置くと読めなくなる。
  * そこでテーマに関係なく、明るい「紙」の上に出す。暗いテーマでは紙を少し暗くして、まぶしさを抑える。

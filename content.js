@@ -925,7 +925,9 @@
       h('div', { class: 'exm-blank' }, ' '),
       // 一覧は help-keys.js (C-? の別ウィンドウと同じもの)。見出しの行はキーなし
       ...EXM_HELP.map(([k, keys]) =>
-        keys == null ? h('div', { class: 'exm-hdr exm-help-sec' }, span('exm-hk', t(k))) : h('div', { class: 'exm-text' }, span('exm-key exm-help-key', keys), t(k)),
+        keys == null
+          ? h('div', { class: 'exm-hdr exm-help-sec' }, span('exm-hk', t(k)))
+          : h('div', { class: 'exm-text' }, h('span', { class: 'exm-key exm-help-key' }, ...exmKeyChips(document, keys)), t(k)),
       ),
       h('div', { class: 'exm-blank' }, ' '),
       h('div', { class: 'exm-dim' }, t('helpNote')),

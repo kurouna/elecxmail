@@ -67,6 +67,11 @@
     input.value = text;
     key('Enter', {}, input);
   }
+  // キーの一覧で、説明が t(k) の行のキー (1 つずつ枠で囲んだもの) を | でつなぐ
+  function chipsOf(doc, k) {
+    const row = [...doc.querySelectorAll('tr, .exm-text')].find((r) => r.textContent.endsWith(t(k)) && r.querySelector('.exm-kc'));
+    return row ? [...row.querySelectorAll('.exm-kc')].map((e) => e.textContent).join('|') : '(no row)';
+  }
   const tmarks = () => $$('.exm-summary-buf .exm-tmark').map((e) => e.textContent);
 
   const cases = [
@@ -429,7 +434,7 @@
         const text = doc.body.textContent;
         for (const [k, keys] of window.EXM_HELP_ROWS) {
           ok(text.includes(t(k)), `missing ${k}`);
-          if (keys) ok(text.includes(keys), `missing keys ${keys}`);
+          if (keys) eq(chipsOf(doc, k), keys.join('|'), `keys of ${k}`);
         }
         eq(doc.documentElement.dataset.theme, 'dark', 'theme');
         eq(doc.documentElement.lang, lang, 'lang');
@@ -684,7 +689,10 @@
       async run() {
         keys('?');
         const text = $('.exm-message-buf').textContent;
-        for (const [k] of window.EXM_HELP_ROWS) ok(text.includes(t(k)), `missing ${k}`);
+        for (const [k, keys] of window.EXM_HELP_ROWS) {
+          ok(text.includes(t(k)), `missing ${k}`);
+          if (keys) eq(chipsOf(document, k), keys.join('|'), `keys of ${k}`);
+        }
         ok(text.includes('C-?'), 'C-? row');
       },
     },
@@ -1003,7 +1011,7 @@
         ok(rows().some((tr) => tr.textContent === t('helpSec_draft')), 'draft section shown');
         ok(!rows().some((tr) => tr.textContent === t('helpSec_view')), 'view section hidden');
         type(t('help_snooze').slice(0, 4));
-        ok(keyRows().some((tr) => tr.textContent.includes('z  Z')), 'by description');
+        ok(keyRows().some((tr) => [...tr.querySelectorAll('.exm-kc')].map((e) => e.textContent).join('|') === 'z|Z'), 'by description');
         type('nothing-matches-this');
         eq(keyRows().length, 0, 'none');
         ok(!doc.querySelector('.exm-nomatch').hidden, 'no match note');
