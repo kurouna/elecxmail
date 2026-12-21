@@ -2357,6 +2357,33 @@
       },
     },
     {
+      name: 'popups: a Gmail menu left open stays behind, and comes forward only with a Gmail compose window',
+      async run() {
+        const front = (el) => getComputedStyle(el).zIndex === '2147483000';
+        const hidden = (el) => getComputedStyle(el).opacity === '0';
+        const menu = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'J-M', textContent: 'left' }));
+        const modal = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'Kj-JD', textContent: 'modal' }));
+        try {
+          ok(!front(menu), 'a menu left after an operation is behind the screen');
+          ok(front(modal), 'a Gmail modal dialog is in front');
+          // 操作している間は、role のないメニューやダイアログも見えない
+          document.documentElement.classList.add('exm-driving');
+          ok(hidden(menu) && hidden(modal), 'hidden while driving');
+          document.documentElement.classList.remove('exm-driving');
+          ok(!hidden(menu) && !hidden(modal), 'shown again');
+          // Gmail の作成ウィンドウが手前にあるときは、その中のメニューを使えるように手前に出す
+          const compose = document.body.appendChild(Object.assign(document.createElement('div'), { role: 'dialog' }));
+          compose.setAttribute('role', 'dialog');
+          compose.appendChild(Object.assign(document.createElement('input'), { name: 'subjectbox' }));
+          ok(front(menu), 'in front with a compose window');
+          compose.remove();
+        } finally {
+          menu.remove();
+          modal.remove();
+        }
+      },
+    },
+    {
       name: 'create: o to an unknown label asks, and y creates it at x',
       async run() {
         await refile('%新規');

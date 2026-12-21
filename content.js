@@ -3542,7 +3542,7 @@
         ui?.root.remove();
         ui?.pill.remove();
         helpWin?.close();
-        html.classList.remove('exm-on', 'exm-drafting');
+        html.classList.remove('exm-on', 'exm-drafting', 'exm-driving');
         state.on = false;
       };
       // 書きかけの下書きは、片づける前に Gmail の作成ウィンドウへ書き写す
