@@ -1907,6 +1907,97 @@
       },
     },
 
+    // ---------- ラベル (コードレビュー) ----------
+    {
+      name: 'label: %all, %trash and category/ are matched without case',
+      async run() {
+        await refile('%ALL');
+        eq(echo(), t('refileTo', '%all'), '%ALL');
+        await refile('%Trash');
+        eq(echo(), t('refileTo', '%trash'), '%Trash');
+        await refile('%Category/Social');
+        eq(echo(), t('cannotRefile', '%Category/Social'), 'category');
+        await refile('%Category/Social', 'O');
+        eq(echo(), t('cannotCopy', '%Category/Social'), 'O category');
+      },
+    },
+    {
+      name: 'label: a listed label typed in another case is used as listed, and Tab completes without case',
+      query: 'lang=en',
+      async run() {
+        const w = LB().work;
+        await refile(`%${w.toLowerCase()}`);
+        eq(echo(), t('refileTo', `%${w}`), 'typed lower');
+        keys('o');
+        const input = $('.exm-echo input');
+        input.value = w.slice(0, 2).toLowerCase();
+        key('Tab', {}, input);
+        ok($('.exm-echo input').value.startsWith(`%${w}`), `completed: ${$('.exm-echo input').value}`);
+        key('g', { ctrlKey: true }, $('.exm-echo input'));
+      },
+    },
+    {
+      name: 'label: C-g right after a label is added still clears the mark',
+      query: 'filterdelay=1500',
+      async run() {
+        await refile(`%${LB().work}`, 'O');
+        keys('x');
+        await until(() => window.FX.labelOps.length === 1, 6000, 'label added');
+        key('g', { ctrlKey: true });
+        await until(() => echo() === t('quit') || echo().includes(t('done')), 8000, 'end');
+        await until(() => !tmarks()[0].trim(), 3000, 'mark cleared');
+        eq(checks(), 0, 'check removed');
+      },
+    },
+    {
+      name: 'label: checks that show late do not break the next O group',
+      query: 'checkdelay=300',
+      async run() {
+        await refile(`%${LB().work}`, 'O');
+        await refile(`%${LB().travel}`, 'O');
+        keys('x');
+        await until(() => echo().includes(t('done')) || echo().includes(t('execFailed', '1')), 10000, 'exec done');
+        eq(window.FX.labelOps.join(' '), `${LB().work}:+:t01 ${LB().travel}:+:t02`, 'both');
+        await sleep(400);
+        eq(checks(), 0, 'no checks left');
+      },
+    },
+    {
+      name: 'label: O with a label that is not in the menu fails without waiting',
+      async run() {
+        await refile('%nolabel', 'O');
+        const t0 = Date.now();
+        keys('x');
+        await until(() => echo().includes(t('execFailed', '1')), 6000, 'failed');
+        ok(Date.now() - t0 < 1200, `took ${Date.now() - t0} ms`);
+      },
+    },
+    {
+      name: 'label: m o, m O and m z without * rows do not ask anything',
+      async run() {
+        for (const k of ['m o', 'm O', 'm z']) {
+          keys(k);
+          ok(!$('.exm-echo input'), `${k}: no prompt`);
+          eq(echo(), t('noTargets'), k);
+        }
+      },
+    },
+
+    {
+      name: 'label: C-g right after a snooze is saved does not press Cancel and clears the mark',
+      query: 'savedelay=800',
+      async run() {
+        keys('Z');
+        await snoozeAnswer('0900');
+        keys('x');
+        await until(() => window.FX.snoozed.length === 1, 6000, 'saved');
+        key('g', { ctrlKey: true });
+        await until(() => echo() === t('quit') || echo().includes(t('done')), 6000, 'end');
+        eq(window.FX.snoozeCancelled, 0, 'Cancel not pressed after Save');
+        await until(() => !tmarks()[0].trim(), 3000, 'mark cleared');
+      },
+    },
+
     // ---------- これまでの機能 (デグレの確認) ----------
     {
       name: 'regression: d d e then x trashes and archives',

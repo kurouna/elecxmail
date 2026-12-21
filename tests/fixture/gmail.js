@@ -16,10 +16,12 @@
 //   pickdefault=tomorrow  「日付と時間を選択」の日付の欄に、最初から明日の日付を入れる (夜遅くの Gmail)
 //   nocancel=1       「日付と時間を選択」に「キャンセル」がない
 //   snoozeclose=ms   「日付と時間を選択」の「キャンセル」で、ms だけ遅れて閉じる
+//   savedelay=ms     「日付と時間を選択」の「保存」で、スヌーズはすぐ決まるが、画面と行は ms だけ遅れて消える
 //   clipdelay=ms     「メッセージ全体を表示」のページを、ms だけ遅らせて返す (clip=1 と一緒に)
 //   menuorder=reverse  「移動」のメニューで、ラベルを逆の順に並べる (仕事/報告 が 仕事 より前になる)
 //   menudelay=ms     「移動」を押してから、メニューが出るまでの時間
 //   menustay=1       「移動」で Enter を押しても、メニューが画面に残る (実際の Gmail。ボタンを押すと同じ要素が開き直る)
+//   checkdelay=N     行のチェックは押すとすぐ変わるが、aria-checked に出るのは N ms 後
 //   moredeaf=1       「その他」のメニューが Escape で閉じない (「ラベルを付ける」のサブメニューは閉じる)
 //   mixedtrue=1      ラベルの付いた行と付いていない行が混ざっていても、aria-checked を true にする
 //   nolabelas=1      「その他」に「ラベルを付ける」がない (詳細なツールバー)
@@ -111,9 +113,12 @@
       const box = ev.target.closest?.('td.oZ-x3 [role="checkbox"]');
       if (!box) return;
       ev.stopPropagation();
-      const on = box.getAttribute('aria-checked') !== 'true';
-      box.setAttribute('aria-checked', String(on));
+      const on = (box.dataset.on ?? box.getAttribute('aria-checked')) !== 'true';
+      box.dataset.on = String(on);
       box.closest('tr').classList.toggle('x7', on);
+      const ms = Number(q.get('checkdelay') || 0);
+      if (ms) setTimeout(() => box.setAttribute('aria-checked', box.dataset.on), ms);
+      else box.setAttribute('aria-checked', String(on));
     },
     true,
   );
@@ -131,7 +136,11 @@
   fx.created = [];
   fx.unlabeled = [];
   const labelNames = D.folders.map(([hash]) => hash).filter((hash) => hash.startsWith('#label/')).map((hash) => decodeURIComponent(hash.slice(7)));
-  const checkedRows = () => [...tbody.querySelectorAll('tr.zA')].filter((tr) => tr.querySelector('[role="checkbox"]').getAttribute('aria-checked') === 'true');
+  const checkedRows = () =>
+    [...tbody.querySelectorAll('tr.zA')].filter((tr) => {
+      const box = tr.querySelector('[role="checkbox"]');
+      return (box.dataset.on ?? box.getAttribute('aria-checked')) === 'true';
+    });
   const viewLabel = () => (location.hash.startsWith('#label/') ? decodeURIComponent(location.hash.slice(7).split('/')[0]) : '');
   const removeRows = (rows, ms) => {
     for (const tr of rows) {
@@ -378,9 +387,15 @@
     dlg.append(
       btn(S.save, () => {
         if (closing || !check()) return;
-        dlg.remove();
+        closing = true;
         fx.snoozed.push({ id: r.id, date: date.value, time: time.value });
-        tr.remove();
+        const ms = Number(q.get('savedelay') || 0);
+        const done = () => {
+          dlg.remove();
+          tr.remove();
+        };
+        if (ms) setTimeout(done, ms);
+        else done();
       }),
     );
     document.body.append(dlg);
