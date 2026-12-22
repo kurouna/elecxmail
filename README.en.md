@@ -23,7 +23,7 @@ Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), 
 - **HTML mail too**: formatted mail is shown as HTML inside the message pane. `M` switches to plain text and back. HTML is shown on a light background, so it stays readable in the dark theme. Long messages that Gmail clipped are shown whole with `.`.
 - **Minibuffer**: type folder names and searches in the echo area at the bottom. `Tab` completes folder names.
 - **Terminal-style drafts**: new mail, replies and forwards are written as plain text, headers and body, in a draft buffer. `C-c C-c` sends.
-- **Emacs editing keys**: drafts open in their own window, where Emacs keys such as `C-n` `C-p` `C-w` `C-y` `M-f` edit the text.
+- **Emacs editing keys**: drafts open in their own window, where Emacs keys such as `C-n` `C-p` `C-w` `C-y` `M-f` edit the text ([all supported keys](#draft-window-and-emacs-editing-keys)).
 - **Gmail stays Gmail**: data is read from the Gmail page you have open, and actions press Gmail's own buttons. Drafts are copied into Gmail's compose window, kept behind the screen, and sent from there.
 - **Wanderlust-style marks**: `d` (trash) and `e` (archive) only put a mark on the line, and `x` executes all marks. `z` snoozes until a time you type, like `9:00` or `12/24 0900`. Summary lines and mode lines follow Wanderlust's format too.
 - **Back to Gmail any time**: `` ` `` (backquote) hides the terminal screen and shows it again. The toolbar button toggles it too.
@@ -31,6 +31,8 @@ Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), 
 - **Japanese and English**: the interface follows your browser language (Japanese, otherwise English).
 
 ## Keys
+
+These are the keys for the mail list and messages. For drafts, see [Drafts](#drafts) and the [Emacs editing keys](#draft-window-and-emacs-editing-keys).
 
 | Key | Action |
 |---|---|
@@ -153,7 +155,7 @@ Sounds good. See you on Tuesday!
 | `C-x C-s` | Save the draft |
 | `` C-c ` `` | Copy the draft into the compose window and go back to Gmail |
 | `C-?` | Show the keys in a separate window |
-| `TAB` | Complete addresses on To / Cc / Bcc lines and field names at the start of a line. Inserts a tab in the body |
+| `TAB` (also `C-i` in the draft window) | Complete addresses on To / Cc / Bcc lines and field names at the start of a line. Inserts a tab in the body |
 | `C-g` | Cancel a key prefix or a completion |
 
 - Separate recipients with commas. Add a `Bcc:` line for Bcc.
