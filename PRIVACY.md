@@ -26,7 +26,7 @@ Chrome 拡張機能「elecxmail for Gmail」(以下「本拡張機能」) が扱
 
 Gmail が長いメールを途中で切ったときに、利用者が `.` キーを押すか「メッセージ全体を表示」をクリックした場合だけ、本拡張機能はそのリンク先 (Gmail の印刷用の画面、mail.google.com) をブラウザ内で読み込み、メールの全体を表示します。これは Gmail の画面のリンクを開くのと同じ通信で、読み込む先は Gmail だけです。それ以外に Google のサーバーと直接通信することはありません。
 
-設定で下書きの専用ウィンドウをオンにしたときは、下書きの内容を、Gmail のタブと本拡張機能のウィンドウの間でブラウザ内だけで受け渡します。切り取った文は、そのウィンドウを開いている間だけ覚えます。切り取り・コピーのキーを使うと、その文は OS のクリップボードにも入ります (ふつうの切り取り・コピーと同じです)。
+下書きを専用ウィンドウで書くとき (既定。設定でオフにできます) は、下書きの内容を、Gmail のタブと本拡張機能のウィンドウの間でブラウザ内だけで受け渡します。切り取った文は、そのウィンドウを開いている間だけ覚えます。切り取り・コピーのキーを使うと、その文は OS のクリップボードにも入ります (ふつうの切り取り・コピーと同じです)。
 
 これらの処理はすべて利用者のブラウザの中で行われ、情報を保存したり外部に送信したりすることはありません。
 
@@ -39,7 +39,7 @@ Gmail が長いメールを途中で切ったときに、利用者が `.` キー
 ### 権限
 
 - `storage`: 設定を保存するために使います。
-- `clipboardRead` (任意): 下書きの専用ウィンドウをオンにしたときだけ、許可を求めます。利用者が `C-y` を押したときにだけクリップボードの文を読み、下書きに貼るために使います。許可しなくても使えます。
+- `clipboardRead` (任意): 設定画面で許可のボタンを押すか、下書きの専用ウィンドウの設定をオンにしたときだけ、許可を求めます。利用者が `C-y` を押したときにだけクリップボードの文を読み、下書きに貼るために使います。許可しなくても使えます。
 - `https://mail.google.com/*` (コンテンツ スクリプト): Gmail の画面に端末風の画面を重ねるために使います。
 
 ### お問い合わせ
@@ -70,7 +70,7 @@ Actions such as marking as read, starring and moving to trash are done by pressi
 
 Only when Gmail clips a long message and the user presses `.` or clicks "View entire message" does the extension load that link (Gmail's print view on mail.google.com) in the browser to show the whole message. This is the same request as opening the link in Gmail, and it only goes to Gmail. Otherwise the extension never talks to Google's servers directly.
 
-If you turn on the draft window in the settings, the draft is passed between the Gmail tab and the extension's window, inside your browser only. Killed text is remembered only while that window is open. The cut and copy keys also put the text on the system clipboard, as an ordinary cut or copy does.
+When drafts are written in their own window (the default; you can turn it off in the settings), the draft is passed between the Gmail tab and the extension's window, inside your browser only. Killed text is remembered only while that window is open. The cut and copy keys also put the text on the system clipboard, as an ordinary cut or copy does.
 
 All of this happens inside your browser. Nothing is stored or sent anywhere.
 
@@ -83,7 +83,7 @@ The position and size of the draft window are stored in `chrome.storage.local`.
 ### Permissions
 
 - `storage`: to save the settings.
-- `clipboardRead` (optional): asked for only when you turn on the draft window. The clipboard is read only when you press `C-y`, to insert its text into the draft. The extension works without it.
+- `clipboardRead` (optional): asked for only when you press the allow button in the settings or turn on the draft window there. The clipboard is read only when you press `C-y`, to insert its text into the draft. The extension works without it.
 - `https://mail.google.com/*` (content script): to draw the terminal-style screen over the Gmail page.
 
 ### Contact

@@ -12,7 +12,8 @@
 //   fontSize, theme, htmlDark   設定
 //   rejectSet=1      chrome.storage.sync.set を失敗させる
 //   pip=1            Document Picture-in-Picture のウィンドウの代わりに、iframe を開く
-//   dw=1             下書きを専用ウィンドウで開く (ページの中の iframe に draftpage.html を出す)
+//   dw=1             下書きを専用ウィンドウで開く (ページの中の iframe に draftpage.html を出す)。
+//                    なければ画面内の下書き (設定をオフにした状態)。dw=default は設定を保存していない状態 (既定値)
 //   nobuf=1          下書きバッファを使わない
 //   nowin=1          専用ウィンドウを開けない
 //   incognito=1      シークレットウィンドウ
@@ -756,7 +757,7 @@
   const stored = {};
   for (const k of ['fontSize', 'theme']) if (q.get(k)) stored[k] = k === 'fontSize' ? Number(q.get(k)) : q.get(k);
   if (q.get('htmlDark')) stored.htmlDark = true;
-  if (q.get('dw')) stored.draftWindow = true;
+  if (q.get('dw') !== 'default') stored.draftWindow = !!q.get('dw');
   if (q.get('nobuf')) stored.draftBuffer = false;
   fx.changeListeners = [];
   fx.messages = [];

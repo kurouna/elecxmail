@@ -577,6 +577,7 @@
   }
 
   // C-y。ほかのアプリでコピーした文があれば、それを貼る。入れた文の始まりにマークを置く (見せない。Emacs と同じ)
+  let toldClipboard = false; // 許可がなくてほかのアプリの文を貼れないことは、窓ごとに 1 回だけ知らせる
   function yank() {
     addClipboard(readClipboard());
     const text = killRing[yankAt];
@@ -585,6 +586,10 @@
     if (insertAtPoint(text) === false) return false;
     d.mark = p;
     d.yanked = { s: p, e: p + text.length };
+    if (!clipboardAllowed && !toldClipboard) {
+      toldClipboard = true;
+      echo(t('yankNoClipboard'));
+    }
   }
 
   // M-y。C-y (か M-y) の直後だけ、入れた文を kill ring の 1 つ前のものに入れ替える (最後まで行ったら最初に戻る)。

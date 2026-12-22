@@ -3,7 +3,7 @@
     "message": "elecxmail for Gmail"
   },
   "appDescription": {
-    "message": "Read and write Gmail in a keyboard-driven, terminal-style screen with folder, summary and message panes."
+    "message": "Read and write Gmail from the keyboard in a Wanderlust-style terminal screen, with a draft window for Emacs-style editing."
   },
   "actionTitle": {
     "message": "elecxmail: toggle the terminal view"
@@ -955,10 +955,10 @@
     "message": "Open drafts in their own window, with the Emacs editing keys"
   },
   "optDraftWindowHint": {
-    "message": "Uses a window without tabs, so C-n and C-w work too. When off, drafts stay on the screen and are edited with the usual browser keys. Applies from the next mail you write. Turning it on asks to read the clipboard, so that C-y can yank text from other apps (it works without it too)."
+    "message": "Uses a window without tabs, so C-n and C-w work too. When off, drafts stay on the screen and are edited with the usual browser keys. Applies from the next mail you write."
   },
   "optClipboard": {
-    "message": "To yank text copied in other apps with C-y, allow reading the clipboard (it is read only when you press C-y)."
+    "message": "To yank text copied in other apps with C-y, allow reading the clipboard (it is read only when you press C-y, and everything else works without it)."
   },
   "optClipboardAllow": {
     "message": "Allow reading the clipboard"
@@ -971,6 +971,9 @@
   },
   "draftCannotQuit": {
     "message": "This cannot be stopped halfway. Waiting for Gmail..."
+  },
+  "yankNoClipboard": {
+    "message": "Yanked the last kill. C-v pastes text from other apps (C-y does too once allowed in the settings)"
   },
   "killRingNoClipboard": {
     "message": "Kill ring is empty. C-v pastes text from other apps (C-y does too once allowed in the settings)"

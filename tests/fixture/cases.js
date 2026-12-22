@@ -1779,7 +1779,58 @@
 
     // ---------- 下書きの専用ウィンドウ (draft.js、draft-link.js) ----------
     {
-      name: 'pane: by default the draft stays on the screen and Emacs editing keys are the browser\'s',
+      name: 'default: drafts open in their own window, and the key list has the editing keys',
+      query: 'dw=default',
+      async run() {
+        keys('?');
+        eq(chipsOf(document, 'help_editKill'), 'C-k|M-d|M-Backspace|C-w', 'editing keys');
+        keys('w');
+        const area = await winReady();
+        ok(!ta(), 'not on the screen');
+        area.focus();
+        area.setSelectionRange(0, 0);
+        ok(key('n', { ctrlKey: true, code: 'KeyN' }, area).defaultPrevented, 'C-n is taken');
+        eq(area.value.slice(0, area.selectionStart).split('\n').length, 2, 'next line');
+      },
+    },
+    {
+      name: 'default: when the window cannot be opened, the draft is written on the screen',
+      query: 'dw=default&nowin=1',
+      async run() {
+        keys('w');
+        await until(() => ta(), 9000, 'draft on the screen');
+        eq(echo(), t('draftWindowFailed'), 'told');
+      },
+    },
+    {
+      name: 'default: the options show the window setting on, with the button for the clipboard, and ask nothing',
+      async run() {
+        const o = await optionsPage({}, { grant: false });
+        await until(() => !o.doc.getElementById('clipboard').hidden, 1000, 'button');
+        ok(o.doc.getElementById('draftWindow').checked, 'on');
+        eq(o.log.length, 0, 'nothing asked by itself');
+      },
+    },
+    {
+      name: 'win: C-y without the clipboard permission tells once how to paste from other apps',
+      query: 'dw=1',
+      async run() {
+        const area = await editDraft(`${HEAD}|one two`);
+        const doc = W().document;
+        const real = doc.execCommand.bind(doc);
+        let allowed = false;
+        doc.execCommand = (cmd, ...rest) => (cmd === 'paste' ? allowed : real(cmd, ...rest));
+        M('d', area);
+        C('y', area);
+        eq(area.value.slice(HEAD.length), 'one two', 'yanked');
+        eq(wecho(), t('yankNoClipboard'), 'told');
+        C('a', area);
+        C('y', area);
+        ok(wecho() !== t('yankNoClipboard'), 'only once');
+      },
+    },
+    {
+      name: 'pane: with the window setting off the draft stays on the screen and Emacs editing keys are the browser\'s',
       async run() {
         const area = await newDraft();
         area.focus();
@@ -2862,7 +2913,7 @@
       },
     },
     {
-      name: 'pane: the key list has no editing keys by default',
+      name: 'pane: the key list has no editing keys with the window setting off',
       async run() {
         keys('?');
         eq(chipsOf(document, 'help_editKill'), '(no row)', 'no row');
@@ -3641,6 +3692,8 @@
         document.body.append(f);
         await until(() => f.contentDocument?.querySelector('table'), 3000, 'page');
         const page = f.contentDocument;
+        ok(chipsOf(page, 'help_editFix').startsWith('C-t|'), 'on by default');
+        f.contentWindow.__change({ draftWindow: { newValue: false } }, 'sync');
         for (const doc of [document, pip, page]) eq(chipsOf(doc, 'help_editFix'), '(no row)', 'off');
         for (const doc of [pip, page]) {
           doc.querySelector('.exm-filter').value = 'C-t';

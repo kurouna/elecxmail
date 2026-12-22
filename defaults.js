@@ -6,7 +6,7 @@ const EXM_DEFAULTS = {
   folderWidth: 28, // フォルダ欄の幅 (半角の文字数)
   summaryHeight: 38, // サマリ欄の高さ (右側に占める割合 %)
   draftBuffer: true, // メールを端末風の下書きバッファで書く
-  draftWindow: false, // 下書きバッファを専用ウィンドウで開き、Emacs の編集キーを使う (draftBuffer がオンのときだけ)
+  draftWindow: true, // 下書きバッファを専用ウィンドウで開き、Emacs の編集キーを使う (draftBuffer がオンのときだけ)
   messageFormat: 'html', // メッセージの表示の既定: html / text (M で切り替え)
   htmlDark: false, // 暗いテーマでは HTML メールも色を反転して暗くする
 };
