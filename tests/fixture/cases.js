@@ -1922,6 +1922,146 @@
       },
     })),
     {
+      name: 'win: closing the window after C-x C-s also saves, closes and tells',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}already saved`);
+        key('x', { ctrlKey: true }, area);
+        key('s', { ctrlKey: true }, area);
+        await until(() => wecho() === t('draftSaved'), 5000, () => `saved (${wecho()})`);
+        window.FX.closeWindow();
+        await until(() => echo() === t('draftWindowClosed'), 5000, () => `told (${echo()})`);
+        ok(!$('.compose') && window.FX.closedText.includes('already saved'), 'closed with the text');
+      },
+    },
+    {
+      name: 'win: without the close button of Gmail, the closed draft is kept and w tells why',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}no button`);
+        $('.compose .Ha').remove();
+        await sleep(50);
+        window.FX.closeWindow();
+        await until(() => echo() === t('noButton'), 5000, () => `told (${echo()})`);
+        ok(composeBody().innerText.includes('no button'), 'copied');
+        ok($('.exm-message .exm-mode').textContent.includes(t('draftWindowKept')), 'kept');
+        keys('w');
+        await until(() => window.FX.wins.length === 2, 5000, 'again');
+        ok((await winReady()).value.includes('no button'), 'same text');
+        eq(wecho(), t('noButton'), 'told in the window');
+      },
+    },
+    {
+      name: 'win: in an empty folder, a does not put away the unfinished draft',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}unfinished`);
+        for (const on of [false, true]) {
+          window.FX.listener({ type: 'exm-toggle' }, {}, () => {});
+          await until(() => html.classList.contains('exm-on') === on, 4000, 'toggled');
+        }
+        for (const r of $$('[role=main] tr.zA')) r.remove();
+        await until(() => $('.exm-summary-buf').textContent.includes(t('noMessages')), 2000, 'no messages');
+        for (const k of ['a', 'A', 'f']) {
+          keys(k);
+          await sleep(500);
+          ok($('.compose') && !window.FX.closed, `${k}: not closed`);
+        }
+        keys('w');
+        await until(() => window.FX.wins.length === 2, 5000, 'again');
+        ok((await winReady()).value.includes('unfinished'), 'w goes on');
+      },
+    },
+    {
+      name: 'win: in an empty folder, a still brings the open window to the front',
+      query: 'dw=1',
+      async run() {
+        await winDraft();
+        for (const r of $$('[role=main] tr.zA')) r.remove();
+        await until(() => $('.exm-summary-buf').textContent.includes(t('noMessages')), 2000, 'no messages');
+        keys('a');
+        await until(() => window.FX.fronted.includes('win'), 1000, 'in front');
+      },
+    },
+    ...['win', 'op'].map((how) => ({
+      name: `win: when the extension is updated while the draft is being saved, no message key is shown (${how})`,
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}updated`);
+        await sleep(50);
+        const get = window.FX.chrome.i18n.getMessage;
+        const want = t(how === 'win' ? 'draftWindowClosed' : 'draftSaved');
+        $('.compose .Ha').addEventListener('click', () => {
+          window.FX.chrome.runtime.id = undefined;
+          window.FX.chrome.i18n.getMessage = () => {
+            throw new Error('Extension context invalidated.');
+          };
+        });
+        if (how === 'win') window.FX.closeWindow();
+        else cc('z');
+        await until(() => window.FX.closed, 5000, 'closed');
+        await sleep(300);
+        const said = echo();
+        window.FX.chrome.i18n.getMessage = get;
+        eq(said, want, 'told');
+      },
+    })),
+    ...['win', 'op', 'pane'].map((how) => ({
+      name: `win: saving waits until the compose window is gone (${how})`,
+      query: how === 'pane' ? '' : 'dw=1',
+      async run() {
+        const area = how === 'pane' ? await newDraft() : await winDraft();
+        $('.compose .Ha').addEventListener(
+          'click',
+          (e) => {
+            const box = e.target.closest('.compose');
+            e.stopImmediatePropagation();
+            setTimeout(() => box.remove(), 900);
+          },
+          true,
+        );
+        if (how === 'pane') area.value += 'x';
+        else setText(area, `${area.value}x`);
+        await sleep(50);
+        if (how === 'win') window.FX.closeWindow();
+        else cc('z', area);
+        const said = t(how === 'win' ? 'draftWindowClosed' : 'draftSaved');
+        await until(() => echo() === said, 6000, () => `told (${echo()})`);
+        ok(!$('.compose'), 'gone when told');
+      },
+    })),
+    {
+      name: 'win: C-c C-z without the close button of Gmail tells and keeps the draft',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}stay`);
+        $('.compose .Ha').remove();
+        cc('z');
+        await until(() => wecho() === t('noButton'), 6000, () => `told (${wecho()})`);
+        ok(!area.readOnly && area.value.includes('stay'), 'can go on');
+      },
+    },
+    {
+      name: 'pane: C-c C-z on an inline reply (no close button) closes the draft',
+      query: 'inline=1',
+      async run() {
+        keys('SPC');
+        await sleep(300);
+        keys('a');
+        const area = await until(() => ta(), 6000, 'draft');
+        area.value += 'inline text';
+        area.dispatchEvent(new Event('input'));
+        cc('z', area);
+        await until(() => echo() === t('draftSaved'), 6000, () => `saved (${echo()})`);
+        ok(!ta() && composeBody().innerText.includes('inline text'), 'left to Gmail');
+      },
+    },
+    {
       name: 'win: a on another mail while the window is open only brings the window to the front',
       query: 'dw=1',
       async run() {

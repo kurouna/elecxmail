@@ -2903,6 +2903,7 @@
       return true;
     }
     if (kind !== 'new') {
+      if (!state.rows[state.rowCur]) return false; // 返信するメールがないのに、書きかけを片づけない
       const reason = await stashWindowDraft(d);
       if (!reason) return true;
       if (state.draft !== d || !state.on) return false;
@@ -2937,8 +2938,9 @@
         return reason ? { ok: false, reason } : { ok: true, after: () => switchScreen(false) };
       }
       if (op.kind === 'send') echo(t('sending'));
+      const said = t(DRAFT_DONE[op.kind]) + (op.kind === 'send' ? t('done') : ''); // 途中で更新されると引けない
       const r = await { send: sendDraft, kill: killDraft, saveExit: saveExitDraft }[op.kind](d, op.overwrite);
-      if (r.ok) echo(t(DRAFT_DONE[op.kind]) + (op.kind === 'send' ? t('done') : ''));
+      if (r.ok) echo(said);
       return r;
     };
     const r = await outcome();
@@ -2983,15 +2985,7 @@
     try {
       const reason = d.dirty ? await pushDraft() : '';
       if (reason) return reason;
-      if (d.editor.isConnected) {
-        await sleep(300);
-        const close = d.root.closest('[role="dialog"]')?.querySelector('.Ha');
-        if (!close) return 'noButton';
-        press(close);
-        await waitFor(() => !d.editor.isConnected || !shown(d.editor), 3000);
-      }
-      if (state.draft === d) closeDraft();
-      return '';
+      return await closeCompose(d);
     } catch (e) {
       console.error('elecxmail:', e);
       return 'error';
@@ -3005,9 +2999,10 @@
     const mine = () => state.draft === d && d.link?.phase === 'closed' && state.on && alive();
     while (mine() && tabBusy()) await sleep(500);
     if (!mine()) return;
-    const wrote = d.text !== d.first;
+    // 何も書いていなければ、黙って片づける (途中で拡張機能が更新されると t() で引けないので、文言は先に取っておく)
+    const said = d.text !== d.first && d.editor.isConnected ? t('draftWindowClosed') : '';
     const reason = await stashWindowDraft(d);
-    if (!reason) return echo(wrote ? t('draftWindowClosed') : ''); // 何も書いていなければ、黙って片づける
+    if (!reason) return echo(said);
     if (!mine()) return;
     pushed(reason);
     d.note = reason; // 次に開いたときにも知らせる
@@ -3209,9 +3204,10 @@
       d.sending = true;
       d.ta.readOnly = true;
       echo(t('sending'));
+      const said = t('sending') + t('done'); // 途中で拡張機能が更新されると引けない
       try {
         const r = await sendDraft(d);
-        if (pushed(r.reason)) echo(t('sending') + t('done'));
+        if (pushed(r.reason)) echo(said);
       } finally {
         d.sending = false;
         d.ta.readOnly = false;
@@ -3235,9 +3231,10 @@
     if (d.sending) return echo(t('draftBusy'), 'exm-warn');
     d.sending = true; // 閉じるまで打てない (送信の途中と同じ扱い)
     d.ta.readOnly = true;
+    const said = t('draftSaved'); // 途中で拡張機能が更新されると引けない
     try {
       const r = await saveExitDraft(d);
-      if (pushed(r.reason)) echo(t('draftSaved'));
+      if (pushed(r.reason)) echo(said);
     } finally {
       d.sending = false;
       if (d.ta.isConnected) d.ta.readOnly = false;
@@ -3271,13 +3268,23 @@
   }
 
   async function saveExitDraft(d, overwrite) {
-    const reason = await pushDraft(overwrite);
-    if (reason) return { ok: false, reason };
-    await sleep(300);
-    const close = d.root.closest('[role="dialog"]')?.querySelector('.Ha');
-    if (close) press(close);
+    const reason = (await pushDraft(overwrite)) || (await closeCompose(d));
+    return { ok: !reason, reason };
+  }
+
+  // 書き写した作成ウィンドウを閉じて (Gmail の「下書き」に残る)、下書きを片づける。できたら ''
+  async function closeCompose(d) {
+    const dialog = d.editor.isConnected && d.root.closest('[role="dialog"]'); // インラインの返信には閉じるボタンがない。Gmail が保存する
+    if (dialog) {
+      state.cancel = false; // 前の C-g で、閉じ終わるのを待たずに進まないように
+      await sleep(300);
+      const close = dialog.querySelector('.Ha');
+      if (!close) return 'noButton';
+      press(close);
+      await waitFor(() => !d.editor.isConnected || !shown(d.editor), 3000);
+    }
     if (state.draft === d) closeDraft();
-    return { ok: true };
+    return '';
   }
 
   // 返信・全員に返信・転送。スレッドを開いてから、下の返信ボタンを押す
