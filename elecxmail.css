@@ -267,6 +267,10 @@ html.exm-on.exm-drafting [role='dialog']:not(:has(input[name='subjectbox'])) {
   font-weight: bold;
 }
 
+.exm-part {
+  color: var(--exm-hk);
+}
+
 .exm-quote {
   color: var(--exm-quote);
 }

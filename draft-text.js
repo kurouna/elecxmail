@@ -224,6 +224,7 @@ const exmDraft = (() => {
     gone: 'composeGone',
     mismatch: 'pushMismatch',
     changed: 'pushChanged',
+    images: 'pushImages',
     noButton: 'noButton',
     sendFailed: 'sendFailed',
   };

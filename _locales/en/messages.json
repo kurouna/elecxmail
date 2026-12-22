@@ -912,6 +912,28 @@
   "pushChanged": {
     "message": "The body in the Gmail compose window has changed, so nothing was copied. C-x C-s in the draft (w) can overwrite it. ` again (C-c ` in the draft) goes back to Gmail without copying"
   },
+  "attachNote": {
+    "message": "[Attached $N$: $NAMES$]",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      },
+      "names": {
+        "content": "$2"
+      }
+    }
+  },
+  "askDropImages": {
+    "message": "Copying the text to Gmail removes the images in the body ($N$). Continue?",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      }
+    }
+  },
+  "pushImages": {
+    "message": "Not copied to Gmail, because the images in the body would be lost. Answer y at C-x C-s and so on to copy without them. ` again (C-c ` in the draft) goes back to Gmail without copying"
+  },
   "askOverwrite": {
     "message": "The body of the Gmail draft has changed. Overwrite it with this text?"
   },

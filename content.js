@@ -269,6 +269,26 @@
     return !r.mid || !!scope.querySelector(`[data-legacy-message-id="${CSS.escape(r.mid)}"]`);
   }
 
+  // 受信したメールの添付 [{ name, type, size }]。Gmail が本文の後ろに並べたもの (.aZo) を読むだけで、ダウンロードはしない。
+  // 種類は download_url (「種類:名前:URL」。後から付くことがある) から取る。属性がなければ名前と大きさだけ
+  const oneLine = (e) => (e?.textContent || '').replace(/\s+/g, ' ').trim();
+  const unescapeName = (s) => {
+    try {
+      return decodeURIComponent(s);
+    } catch {
+      return s; // % で書かれていない名前に % がある
+    }
+  };
+  function receivedFiles(li) {
+    return [...li.querySelectorAll('.aZo')]
+      .filter((e) => !e.closest('.a3s'))
+      .map((e) => {
+        const [, type = '', name = ''] = (e.getAttribute('download_url') || '').match(/^([^:]*):(.*?):https?:\/\//) || [];
+        return { name: oneLine(e.querySelector('.aV3')) || unescapeName(name), type, size: oneLine(e.querySelector('.aYp')) };
+      })
+      .filter((f) => f.name);
+  }
+
   // いま開いているスレッド。各メールの差出人・宛先・日時と、開いているメールの本文
   function readThread() {
     const h2 = firstShown('h2.hP');
@@ -300,6 +320,7 @@
         body: text,
         el: open ? body : null, // HTML で表示するときに複製する本文の要素
         snippet: (li.querySelector('.iA.g6, .g6')?.textContent || '').trim(),
+        files: open ? receivedFiles(li) : [],
         ...(full && { body: full.text, el: full.el }),
       };
     });
@@ -609,7 +630,7 @@
       state.switching = true;
       try {
         const result = await pushDraft();
-        if (result === 'busy' || (result === 'mismatch' && !leave)) return pushed(result);
+        if (result === 'busy' || (['mismatch', 'images'].includes(result) && !leave)) return pushed(result);
       } finally {
         state.switching = false;
       }
@@ -622,7 +643,7 @@
     state.on = on;
     html.classList.toggle('exm-on', on);
     // 表示している間だけ、Gmail の画面の変化を見る
-    if (on) observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    if (on) observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributeFilter: ['download_url'] });
     else observer.disconnect();
     if (on) {
       // Gmail の設定を開いたままなら、設定を開く前の一覧に戻る (設定の画面には、端末風の画面で見るものがない)
@@ -980,6 +1001,7 @@
       header('Subject', th.subject);
       header('Date', headerDate(m.date));
       if (!i && th.labels?.length) header('X-Gmail-Labels', th.labels.join(', '));
+      if (m.files.length) header('X-Gmail-Attachments', String(m.files.length));
       if (m.body == null) {
         lines.push(h('div', { class: 'exm-dim' }, `  ${m.snippet}  ${t('collapsed')}`));
         return;
@@ -996,6 +1018,9 @@
         }
       }
       if (m.clip && !m.full) lines.push(h('div', { class: 'exm-dim' }, t('clippedHint')));
+      // 添付は、Wanderlust (SEMI) のパートのボタンと同じ形で、本文の後ろに並べる
+      if (m.files.length) lines.push(h('div', { class: 'exm-blank' }, ' '));
+      m.files.forEach((f, n) => lines.push(h('div', { class: 'exm-part' }, `[${n + 1} ${f.name}${f.type && ` <${f.type}>`}${f.size && ` ${f.size}`}]`)));
     });
     buf.replaceChildren(...lines);
     // 同じスレッドを描き直すとき (本文の読み込みが進んだときなど) は、読んでいる位置を変えない
@@ -1145,7 +1170,7 @@
 
     if (state.loadingId && threadIs(state.rows.find((r) => r.id === state.loadingId))) state.loadingId = '';
     const th = state.view === 'message' ? paneThread() : null;
-    const tkey = th ? th.subject + th.messages.map((m) => m.from + m.date + (m.body == null ? 'c' : m.body.length)).join('|') + `#${th.labels.join(',')}` : '';
+    const tkey = th ? th.subject + th.messages.map((m) => m.from + m.date + (m.body == null ? 'c' : m.body.length) + m.files.map((f) => `/${f.name}${f.type}${f.size}`).join('')).join('|') + `#${th.labels.join(',')}` : '';
     // メッセージ欄は、中身が変わったときだけ描き直す (描き直す側の操作は threadKey を空にする)。
     // 描き直すと HTML の複製や選んでいる文字が消えるので、欄の切り替えなどでは描き直さない
     if (state.view === 'message' && tkey !== state.threadKey) {
@@ -2538,8 +2563,9 @@
         const inline = ed;
         press(sb);
         // 前から開いていた作成ウィンドウ (別のメールの下書き) を掴まないように、新しく出たものだけを見る
-        const popped = await waitFor(() => editors().find((e) => e !== inline && !before.includes(e) && e.closest('[role="dialog"]')), 3000);
-        if (popped) ed = popped;
+        // 添付のある転送では、移り終わるまで 6 秒ほどかかる。その間に、インラインの入力欄は先に消える (消えた欄には書き写せない)
+        const popped = await waitFor(() => editors().find((e) => e !== inline && !before.includes(e) && e.closest('[role="dialog"]')), 15000);
+        ed = popped || (inline.isConnected ? inline : null);
       }
     }
     return ed;
@@ -2547,6 +2573,15 @@
 
   const chipAddrs = (root, name) =>
     [...root.querySelectorAll(`div[name="${name}"] [data-hovercard-id]`)].map((c) => c.getAttribute('data-hovercard-id'));
+
+  // 作成ウィンドウに付いている添付の知らせ (「  [添付 2: a.pdf (12K), b.png (3K)]」。文の後ろに続ける)。なければ空
+  const attachNote = (root) => {
+    const files = [...root.querySelectorAll('.dL')].map((e) => {
+      const size = oneLine(e.querySelector('.vJ')).replace(/^[(（]|[)）]$/g, ''); // 日本語の画面では全角のかっこ
+      return oneLine(e.querySelector('.vI')) + (size && ` (${size})`);
+    }).filter(Boolean);
+    return files.length ? `  ${t('attachNote', String(files.length), files.join(', '))}` : '';
+  };
 
   function readCompose(root, editor) {
     const field = (name) => {
@@ -2690,18 +2725,29 @@
     }
   }
 
+  // 書き写しても残る、畳まれたままの引用 (本文の直下の要素)。開いた引用は、"> " 付きの文として書き直す
+  function keptQuote(editor) {
+    let top = [...editor.querySelectorAll('.gmail_quote, .adL')].find((q) => !shown(q));
+    while (top && top.parentElement !== editor) top = top.parentElement;
+    return top || null;
+  }
+
+  // 本文を書き写すと消える画像の数。署名の画像と、目に見えない画像 (開封の確認など) は数えない
+  function lostImages(editor) {
+    const kept = keptQuote(editor);
+    return [...editor.querySelectorAll('img')].filter((i) => {
+      if (i.closest('.gmail_signature') || (kept && !(kept.compareDocumentPosition(i) & Node.DOCUMENT_POSITION_PRECEDING))) return false;
+      return shown(i) && i.offsetWidth > 2 && i.offsetHeight > 2;
+    }).length;
+  }
+
   // 本文を貼り付けで置き換える。リッチテキストの返信で隠れている引用 (「…」の部分) は残す
   function setBody(editor, text) {
     editor.focus();
     const range = document.createRange();
     range.selectNodeContents(editor);
-    // 畳まれたままの引用は残す (開いた引用は、"> " 付きの文として書き直す)
-    const quote = [...editor.querySelectorAll('.gmail_quote, .adL')].find((q) => !shown(q));
-    if (quote) {
-      let top = quote;
-      while (top.parentElement !== editor) top = top.parentElement;
-      range.setEndBefore(top);
-    }
+    const kept = keptQuote(editor);
+    if (kept) range.setEndBefore(kept);
     const sel = getSelection();
     sel.removeAllRanges();
     sel.addRange(range);
@@ -2733,19 +2779,25 @@
 
   // バッファの内容を Gmail の作成ウィンドウに書き写す。
   // 戻り値: '' 書き写せた / 'gone' 作成ウィンドウがない / 'busy' 書き写している途中 / 'mismatch' 書き写せなかった /
-  //  'changed' Gmail の作成ウィンドウの本文が、知らないうちに変わっている (専用ウィンドウの下書きだけ。overwrite なら上書きする)
+  //  'changed' Gmail の作成ウィンドウの本文が、知らないうちに変わっている (専用ウィンドウの下書きだけ) /
+  //  'images' 書き写すと、本文の中の画像が消える
+  //  allow: 聞いて、進めてよいと答えたわけ ('changed'、'images')
   //  本文は変えたときだけ書き写す (書き写すと書式なしの文字になるので、署名や転送の書式を残すため)
-  async function pushDraft(overwrite = false) {
+  async function pushDraft(allow = []) {
     const d = state.draft;
     if (!d || !d.editor.isConnected) return 'gone';
     if (d.busy || d.completing) return 'busy'; // completing: 宛先の補完で Gmail の宛先欄を使っている
     // 専用ウィンドウで書いている間に、Gmail の画面で書き足していることがある
     const changed = !!d.link && near(editorText(d.editor)) !== near(d.seenBody ?? d.syncedBody);
-    if (changed && !overwrite) return 'changed';
+    if (changed && !allow.includes('changed')) return 'changed';
     const value = d.link ? d.text : d.ta.value;
     const v = exmDraft.parse(value);
     const body = v.body.replace(/\n+$/, '');
     const bodyPushed = changed || near(body) !== near(d.syncedBody);
+    if (bodyPushed && !allow.includes('images')) {
+      d.images = lostImages(d.editor);
+      if (d.images) return 'images';
+    }
     d.busy = true;
     if (d.ta) d.ta.readOnly = true; // 書き写しの途中は打てない (日本語の変換や貼り付けも)
     try {
@@ -2782,7 +2834,7 @@
   }
 
   // 書き写せなくても、もう一度押せば Gmail の画面に戻れるもの
-  const LEAVE_ANYWAY = ['mismatch', 'changed', 'gone'];
+  const LEAVE_ANYWAY = ['mismatch', 'changed', 'gone', 'images'];
 
   // できなかったわけをエコー欄に出す。わけが空 (できた) なら真
   function pushed(reason) {
@@ -2799,7 +2851,7 @@
     const d = state.draft;
     if (!d) return;
     const subj = exmDraft.parse(d.ta.value).subject;
-    modeline(ui.message.mode, 'Draft', `*draft*  ${subj}`, true, d.dirty ? '**' : '--');
+    modeline(ui.message.mode, 'Draft', `*draft*  ${subj}${attachNote(d.root)}`, true, d.dirty ? '**' : '--');
   }
 
   function showDraft() {
@@ -2900,7 +2952,7 @@
     // Gmail が宛先や署名を入れ終わるのを待つ (中身が 0.4 秒変わらなくなるまで、長くても 3 秒)
     for (let last = '', same = 0, end = Date.now() + 3000; same < 4 && Date.now() < end && !state.cancel; ) {
       await sleep(100);
-      const now = editor.innerText + composeRoot(editor).querySelectorAll('[data-hovercard-id]').length;
+      const now = editor.innerText + composeRoot(editor).querySelectorAll('[data-hovercard-id]').length + attachNote(composeRoot(editor));
       same = now === last ? same + 1 : 0;
       last = now;
     }
@@ -2967,7 +3019,7 @@
       init: () => {
         const { note } = d;
         d.note = '';
-        return { text: d.text, pos: d.pos, dirty: d.dirty, note: d.editor.isConnected ? note : 'composeGone' };
+        return { text: d.text, pos: d.pos, dirty: d.dirty, files: attachNote(d.root), note: d.editor.isConnected ? note : 'composeGone' };
       },
       onText: (text, pos) => {
         d.pos = pos;
@@ -3052,18 +3104,18 @@
         return cands ? { ok: true, cands } : { ok: false, reason: 'noButton' };
       }
       if (op.kind === 'save') {
-        const reason = await pushDraft(op.overwrite);
-        return { ok: !reason, reason };
+        const reason = await pushDraft(op.allow);
+        return { ok: !reason, reason, images: d.images };
       }
       if (op.kind === 'back') {
-        const reason = await writeBeforeLeaving(d, op.overwrite);
-        return reason ? { ok: false, reason } : { ok: true, after: () => switchScreen(false) };
+        const reason = await writeBeforeLeaving(d, op.allow);
+        return reason ? { ok: false, reason, images: d.images } : { ok: true, after: () => switchScreen(false) };
       }
       if (op.kind === 'send') echo(t('sending'));
       const said = t(DRAFT_DONE[op.kind]) + (op.kind === 'send' ? t('done') : ''); // 途中で更新されると引けない
-      const r = await { send: sendDraft, kill: killDraft, saveExit: saveExitDraft }[op.kind](d, op.overwrite);
+      const r = await { send: sendDraft, kill: killDraft, saveExit: saveExitDraft }[op.kind](d, op.allow);
       if (r.ok) echo(said);
-      return r;
+      return { ...r, images: d.images };
     };
     const r = await outcome();
     // 送信ボタンを押した後の失敗は、手前にあるこのタブで知らせる。ほかの失敗は専用ウィンドウが知らせる
@@ -3076,9 +3128,9 @@
   }
 
   // Gmail の画面に戻る前に書き写す。戻ってよければ ''。書き写せないと伝えた後の 2 度目は、書き写せなくても戻る (文は残す)
-  async function writeBeforeLeaving(d, overwrite) {
-    const leave = d.leaveAnyway && !overwrite; // 上書きすると答えた後の失敗は、初めての失敗
-    const reason = d.dirty ? await pushDraft(overwrite) : '';
+  async function writeBeforeLeaving(d, allow = []) {
+    const leave = d.leaveAnyway && !allow.length; // 進めてよいと答えた後の失敗は、初めての失敗
+    const reason = d.dirty ? await pushDraft(allow) : '';
     return leave && LEAVE_ANYWAY.includes(reason) ? '' : reason;
   }
 
@@ -3166,7 +3218,8 @@
     retired = true;
     clearInterval(watching);
     // Gmail の画面では、利用者が作成ウィンドウを直しているかもしれないので、書き写さずに文を見せる
-    const reason = !d?.dirty ? '' : d.link && !state.on ? 'gmail' : await pushDraft().catch(() => 'error');
+    // 画面内の下書きは文を見せておけないので、画像が消えても書き写す (文をなくさないように)
+    const reason = !d?.dirty ? '' : d.link && !state.on ? 'gmail' : await pushDraft(d.link ? [] : ['images']).catch(() => 'error');
     if (reason && d.link) {
       // 書き写せなかった文は、ほかのどこにも残っていない。コピーできるように出しておく
       const ta = h('textarea', { class: 'exm-draft', readonly: '' });
@@ -3321,22 +3374,31 @@
     if (d.sending) return echo(t('draftBusy'), 'exm-warn');
     const check = exmDraft.checkSend(d.ta.value);
     if (check.error) return echo(t(...check.error), 'exm-warn');
-    ask(`${t('askSend')} → ${check.to}`, async () => {
+    const go = async (allow) => {
       if (state.draft !== d || d.sending) return;
       state.cancel = false;
       d.sending = true;
       d.ta.readOnly = true;
       echo(t('sending'));
       const said = t('sending') + t('done'); // 途中で拡張機能が更新されると引けない
+      let r;
       try {
-        const r = await sendDraft(d);
-        if (pushed(r.reason)) echo(said);
+        r = await sendDraft(d, allow);
       } finally {
         d.sending = false;
         d.ta.readOnly = false;
         if (state.draft === d && state.view === 'draft') d.ta.focus({ preventScroll: true });
       }
-    });
+      if (pushedOrAsk(d, r.reason, go)) echo(said);
+    };
+    ask(`${t('askSend')} → ${check.to}${attachNote(d.root)}`, () => go());
+  }
+
+  // pushed と同じ。ただし画像が消えるときは、消してよいか聞いて、y なら again(進めてよいわけ) でやり直す
+  function pushedOrAsk(d, reason, again) {
+    if (reason !== 'images') return pushed(reason);
+    ask(t('askDropImages', String(d.images)), () => again(['images']), { onNo: () => pushed(reason) });
+    return false;
   }
 
   function draftKill() {
@@ -3345,31 +3407,33 @@
     }, { full: true });
   }
 
-  async function draftSave() {
-    if (pushed(await pushDraft())) echo(t('draftSaved'));
+  async function draftSave(allow) {
+    const d = state.draft;
+    if (pushedOrAsk(d, await pushDraft(allow), draftSave)) echo(t('draftSaved'));
   }
 
-  async function draftSaveExit() {
+  async function draftSaveExit(allow) {
     const d = state.draft;
     if (d.sending) return echo(t('draftBusy'), 'exm-warn');
     d.sending = true; // 閉じるまで打てない (送信の途中と同じ扱い)
     d.ta.readOnly = true;
     const said = t('draftSaved'); // 途中で拡張機能が更新されると引けない
+    let r;
     try {
-      const r = await saveExitDraft(d);
-      if (pushed(r.reason)) echo(said);
+      r = await saveExitDraft(d, allow);
     } finally {
       d.sending = false;
       if (d.ta.isConnected) d.ta.readOnly = false;
     }
+    if (pushedOrAsk(d, r.reason, draftSaveExit)) echo(said);
   }
 
   // 送信・破棄・保存して閉じる。画面内の下書きと専用ウィンドウの下書きで同じ。
   // { ok, reason: できなかったわけ (exmDraft.FAILED), pressed: 送信ボタンを押した後か } を返し、できたら下書きを閉じる
   const DRAFT_DONE = { send: 'sending', kill: 'draftKilled', saveExit: 'draftSaved' };
 
-  async function sendDraft(d, overwrite) {
-    const reason = await pushDraft(overwrite);
+  async function sendDraft(d, allow) {
+    const reason = await pushDraft(allow);
     if (reason) return { ok: false, reason };
     await sleep(300);
     const btn = findUp(d.editor, '.T-I.aoO[role="button"]');
@@ -3390,8 +3454,8 @@
     return { ok: true };
   }
 
-  async function saveExitDraft(d, overwrite) {
-    const reason = (await pushDraft(overwrite)) || (await closeCompose(d));
+  async function saveExitDraft(d, allow) {
+    const reason = (await pushDraft(allow)) || (await closeCompose(d));
     return { ok: !reason, reason };
   }
 

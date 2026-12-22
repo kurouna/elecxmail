@@ -57,6 +57,7 @@
 
   const locked = () => phase === 'connecting' || !!running || tabLock;
   // 続きを待つ間 (C-x h の h、C-u 3 の 3) も読み取り専用にして、日本語入力の変換を始めさせない
+  let files = ''; // 添付の知らせ (Gmail のタブから。なければ空)
   const applyLock = () => (ta.readOnly = locked() || exmKeys.isPending(d));
 
   function echo(text, kind = '') {
@@ -69,7 +70,7 @@
   function renderMode() {
     const name = el('span', 'exm-modename', `  (Draft${phase === 'lost' ? `: ${t('draftDisconnected')}` : ''})`);
     const line = ta.value.slice(0, exmEdit.point(ta)).split('\n').length;
-    mode.replaceChildren(`-:${dirty ? '**' : '--'}-  *draft*  ${exmDraft.parse(ta.value).subject}  L${line}`, name);
+    mode.replaceChildren(`-:${dirty ? '**' : '--'}-  *draft*  ${exmDraft.parse(ta.value).subject}  L${line}${files}`, name);
   }
   let modeFrame = 0;
   function renderModeSoon() {
@@ -150,6 +151,7 @@
     ta.value = m.text;
     d.before = m.text;
     dirty = m.dirty;
+    files = m.files || '';
     phase = 'live';
     exmDraft.protect(ta, () => warn('readOnly'));
     ta.addEventListener('input', onInput);
@@ -273,18 +275,18 @@
     aborted: 'quit',
   };
 
-  async function perform(kind, overwrite = false) {
+  // allow: 聞いて、進めてよいと答えたわけ ('changed'、'images')
+  async function perform(kind, allow = []) {
     echo(t(kind === 'send' ? 'sending' : 'draftWorking'));
-    const r = await run(kind, { overwrite });
+    const r = await run(kind, { allow });
     if (r.ok && FRONT.has(kind)) return window.close();
     if (r.ok) {
       dirty = false;
       renderMode();
       return echo(t('draftSaved'));
     }
-    if (r.reason === 'changed') {
-      return minibuffer.ask(t('askOverwrite'), () => perform(kind, true), { onNo: () => warn('pushChanged') });
-    }
+    const question = { changed: () => t('askOverwrite'), images: () => t('askDropImages', String(r.images)) }[r.reason];
+    if (question) return minibuffer.ask(question(), () => perform(kind, [...allow, r.reason]), { onNo: () => warn(REASONS[r.reason]) });
     warn(REASONS[r.reason] || 'draftFailed');
   }
 
@@ -297,7 +299,7 @@
   function send() {
     const check = exmDraft.checkSend(ta.value);
     if (check.error) return warn(...check.error);
-    minibuffer.ask(`${t('askSend')} → ${check.to}`, () => perform('send'));
+    minibuffer.ask(`${t('askSend')} → ${check.to}${files}`, () => perform('send'));
   }
 
   // つながりが切れた後は、書き写していない文はここにしかない。閉じる前に確かめる

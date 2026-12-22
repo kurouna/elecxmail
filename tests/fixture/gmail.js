@@ -18,6 +18,8 @@
 //   nowin=1          専用ウィンドウを開けない
 //   incognito=1      シークレットウィンドウ
 //   inline=1         返信の入力欄が、作成ウィンドウに移らない (インラインのまま)
+//   popdelay=ms      返信の入力欄は先にインラインで出て、ポップアウトを押してから、この時間の後に作成ウィンドウに移る
+//                    (その 0.6 倍の時に、インラインの入力欄が先に消える。本物の Gmail では、添付のある転送で約 6 秒かかる)
 //   deaf=1           送信ボタンを押しても送れない (作成ウィンドウが残る)
 //   hash=#...        Gmail を開いたときの # (エンコードして渡す)
 //   pickdefault=tomorrow  「日付と時間を選択」の日付の欄に、最初から明日の日付を入れる (夜遅くの Gmail)
@@ -568,6 +570,18 @@
     return div;
   }
 
+  // 受信メールの添付。download_url の名前は % で書かれている。2 つ目は名前の欄がなく、3 つ目は download_url がない
+  function receivedFiles() {
+    const file = (name, size, url) => el('span', { class: 'aZo', ...(url && { download_url: url }) }, name && el('span', { class: 'aV3', text: name }), el('div', { class: 'aYp' }, el('span', { text: size })));
+    return el(
+      'div',
+      { class: 'aQH' },
+      file('report.pdf', '120 KB', 'application/pdf:report.pdf:https://mail.example.com/a?x=1'),
+      file('', '2 KB', 'text/plain:memo%2010%3A30.txt:https://mail.example.com/b'),
+      file('<b>odd</b>.bin', '', ''),
+    );
+  }
+
   function evilMail() {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     const img = document.createElementNS('http://www.w3.org/2000/svg', 'image');
@@ -608,6 +622,7 @@
         ...m.to.map(([n, a]) => el('span', { class: 'g2', email: a, name: n, text: n })),
         el('span', { class: 'g3', title: threadTitle(m.at), text: '' }),
         r.thread === 'evil' ? evilMail() : m.html ? newsletter(m.html) : m.body ? clipped(el('div', { class: 'a3s', text: m.body })) : el('span', { class: 'iA g6', text: m.snippet }),
+        q.get('att') && i === th.messages.length - 1 ? receivedFiles() : null,
       ),
     );
     const last = th.messages[th.messages.length - 1];
@@ -618,7 +633,7 @@
         const b = el('span', { class: 'ams bkH', role: 'link', text: x });
         b.addEventListener('click', () => {
           fx.lastReply = x;
-          openCompose({ to: last.from, subject: `Re: ${th.subject}`, quote: last.body || last.snippet || '', attr: `${title(last.at)} ${last.from[0]}` });
+          openCompose({ forward: x === L.forward, to: last.from, subject: `Re: ${th.subject}`, quote: last.body || last.snippet || '', attr: `${title(last.at)} ${last.from[0]}` });
         });
         return b;
       }),
@@ -681,7 +696,8 @@
     });
     return box;
   }
-  function openCompose(reply) {
+  function openCompose(reply, popped = false) {
+    const popdelay = !popped && reply ? Number(q.get('popdelay')) : 0;
     const lb = el('ul', { id: 'mock-lb', role: 'listbox' });
     const open = !reply;
     const toBox = recipientBox('to', reply ? [reply.to] : [], open);
@@ -711,7 +727,7 @@
     const send = el('div', { class: 'T-I aoO', role: 'button', text: 'send' });
     const discard = el('div', { class: 'oh', role: 'button', text: 'discard' });
     const close = el('button', { class: 'Ha', text: 'close' });
-    const dialog = el('div', { role: reply && q.get('inline') ? 'region' : 'dialog', class: 'compose' }, opener, ccOpener, bccOpener, toBox, ccBox, bccBox, el('input', { name: 'subjectbox', value: reply ? reply.subject : '' }), editorEl(reply), discard, send, close, lb);
+    const dialog = el('div', { role: reply && (q.get('inline') || popdelay) ? 'region' : 'dialog', class: 'compose' }, opener, ccOpener, bccOpener, toBox, ccBox, bccBox, el('input', { name: 'subjectbox', value: reply ? reply.subject : '' }), editorEl(reply), discard, send, close, lb);
     send.addEventListener('click', () => {
       fx.sent++;
       if (q.get('deaf')) return;
@@ -726,13 +742,32 @@
       fx.closedText = dialog.querySelector('.Am').innerText; // 「下書き」に残る本文
       dialog.remove();
     });
-    if (reply) {
+    const files = reply?.forward && q.get('att');
+    if (files) {
+      const px = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/%3E';
+      const img = (cls, size = 20) => el('img', { class: cls, src: px, width: size, height: size });
+      const quote = dialog.querySelector('.gmail_quote');
+      quote.style.display = '';
+      if (q.get('att') === '1') quote.append(img('photo'));
+      quote.append(img('beacon', 1), el('div', { class: 'gmail_signature' }, img('logo')));
+      const file = (name, size) => el('div', { class: 'dL' }, el('div', { class: 'vI', text: name }), el('div', { class: 'vJ', text: lang === 'ja' ? `（${size}） ` : `(${size})` }));
+      dialog.append(file('report.pdf', '120K'), file('memo.txt', '2K'));
+    }
+    if (reply && !files) {
       const tog = el('div', { class: 'ajR', role: 'button', 'aria-label': 'show trimmed' });
       tog.addEventListener('click', () => {
         dialog.querySelector('.gmail_quote').style.display = '';
         tog.remove();
       });
       dialog.append(tog);
+    }
+    if (popdelay) {
+      const pop = el('div', { class: 'SB', role: 'button', text: 'pop out' });
+      pop.addEventListener('click', () => {
+        setTimeout(() => dialog.remove(), popdelay * 0.6);
+        setTimeout(() => openCompose(reply, true), popdelay);
+      });
+      dialog.append(pop);
     }
     document.body.append(dialog);
   }

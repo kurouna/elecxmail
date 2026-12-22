@@ -912,6 +912,28 @@
   "pushChanged": {
     "message": "Gmail の作成ウィンドウの本文が変わっているので、書き写していません。w の下書きで C-x C-s を押すと上書きできます。もう一度 ` (下書きでは C-c `) で、書き写さずに Gmail の画面に戻ります"
   },
+  "attachNote": {
+    "message": "[添付 $N$: $NAMES$]",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      },
+      "names": {
+        "content": "$2"
+      }
+    }
+  },
+  "askDropImages": {
+    "message": "本文を書き写すと、本文の中の画像 ($N$ 個) が消えます。続けますか?",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      }
+    }
+  },
+  "pushImages": {
+    "message": "本文の中の画像が消えるので、書き写していません。C-x C-s などで y と答えると、画像を消して書き写します。もう一度 ` (下書きでは C-c `) で、書き写さずに Gmail の画面に戻ります"
+  },
   "askOverwrite": {
     "message": "Gmail の下書きの本文が変わっています。この文で上書きしますか?"
   },
