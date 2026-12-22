@@ -32,6 +32,7 @@
 //   commalabel=1     「a, b」というラベルを足し、t01 に付けておく
 //   stickyfilter=1   「ラベルを付ける」を開き直しても、前の絞り込みの文字が残る
 //   nosplit=1        分割表示でない Gmail: 行を開くと一覧が隠れ、# にスレッドが付く。一覧の # に戻ると一覧が出る
+//   opendelay=ms     行を押してから、スレッドが開くまでの時間 (既定 0)
 //   checkdelay=N     行のチェックは押すとすぐ変わるが、aria-checked に出るのは N ms 後
 //   moredeaf=1       「その他」のメニューが Escape で閉じない (「ラベルを付ける」のサブメニューは閉じる)
 //   mixedtrue=1      ラベルの付いた行と付いていない行が混ざっていても、aria-checked を true にする
@@ -131,7 +132,9 @@
       });
     }
     tr.addEventListener('click', () => {
-      openThread(r, tr);
+      const wait = Number(q.get('opendelay') || 0);
+      if (wait) setTimeout(() => openThread(r, tr), wait);
+      else openThread(r, tr);
       if (q.get('nosplit')) {
         table.style.display = 'none';
         history.pushState(null, '', `${(location.hash || '#inbox').split('/').slice(0, location.hash.startsWith('#label/') || location.hash.startsWith('#search/') ? 2 : 1).join('/')}/${r.id}`);
@@ -421,7 +424,7 @@
     addEventListener('hashchange', () => {
       const parts = location.hash.split('/');
       const n = location.hash.startsWith('#label/') || location.hash.startsWith('#search/') ? 2 : 1;
-      const id = parts[n];
+      const id = parts[n]?.replace(/m$/, ''); // 最後のメールの ID (行の ID + m) でも開く
       if (!id) {
         table.style.display = '';
         threadPane.replaceChildren();
@@ -429,7 +432,7 @@
         return;
       }
       const tr = tbody.querySelector(`tr.zA[data-id="${CSS.escape(id)}"]`);
-      if (tr && table.style.display !== 'none') {
+      if (tr && openRow?.r.id !== id) {
         openThread(rows.find((x) => x.id === id), tr);
         table.style.display = 'none';
       }

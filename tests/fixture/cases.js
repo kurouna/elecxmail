@@ -209,6 +209,20 @@
   const labelsOf = (id) => [...window.FX.labels.get(id)].sort().join(',');
   const anyMenu = () => !!$('.mock-more, .mock-label');
   const hdr = (k) => $$('.exm-message-buf .exm-hdr').map((e) => e.textContent).find((s) => s.startsWith(`${k}: `));
+  const curAt = () => lines().findIndex((e) => e.classList.contains('exm-cur'));
+  const cursorTo = (i) => {
+    for (let n = curAt(); n !== i; n += n < i ? 1 : -1) keys(n < i ? 'j' : 'k');
+  };
+  // カーソルが i 行目 (0 から) にあり、その行のメールを Gmail でもメッセージ欄でも開いているか
+  const shownAt = (i) =>
+    until(
+      () => {
+        const subject = hdr('Subject')?.slice(9).trim();
+        return curAt() === i && lines()[i].classList.contains('exm-shown') && !!subject && $('.thread h2')?.textContent === subject && lines()[i].textContent.includes(subject);
+      },
+      3000,
+      () => `line ${i} shown (cursor ${curAt()}, pane ${hdr('Subject')})`,
+    );
   const labelView = async (name) => {
     location.hash = `#label/${encodeURIComponent(name)}`;
     await until(() => $('.exm-summary .exm-mode').textContent.includes(`%${name}`), 2000, 'label view');
@@ -992,8 +1006,6 @@
       },
     },
     ...[
-      ['d x', () => keys('d x')],
-      ['e x', () => keys('e x')],
       ['z', async () => {
         keys('z');
         const input = await until(() => $('.exm-echo input'), 2000, 'prompt');
@@ -1011,6 +1023,207 @@
         await until(() => buf.textContent.includes(t('noThread')), 8000, () => `cleared (${echo()})`);
       },
     })),
+    // ---------- 印を付けた後のメッセージ欄 (1.0.1) ----------
+    {
+      name: 'unread: after !, d or e on the last line and x clears the kept text',
+      async run() {
+        const buf = $('.exm-message-buf');
+        for (const k of ['d', 'e']) {
+          cursorTo(lines().length - 1);
+          await showThenUnread();
+          keys(k);
+          ok(!buf.textContent.includes(t('noThread')), `${k}: kept until x`);
+          keys('x');
+          await until(() => buf.textContent.includes(t('noThread')), 8000, () => `${k}: cleared (${echo()})`);
+          await until(() => echo().includes(t('done')), 4000, 'exec done');
+        }
+      },
+    },
+    ...[
+      ['d', 'd', () => keys('d')],
+      ['e', 'o', () => keys('e')],
+      ['o', 'o', () => refile('%all')],
+      ['M-o', 'o', async () => {
+        await refile('%all'); // 前回の行き先を覚えさせてから、先頭の行に戻す
+        cursorTo(0);
+        keys('u SPC');
+        await shownAt(0);
+        key('o', { altKey: true, code: 'KeyO' });
+      }],
+      ['O', 'O', async () => {
+        keys('O');
+        const input = await until(() => $('.exm-echo input'), 2000, 'prompt');
+        input.value = `%${LB().work}`;
+        key('Enter', {}, input);
+      }],
+      ['Z', 'z', async () => {
+        keys('Z');
+        await snoozeAnswer('0900');
+      }],
+      ['*', '*', () => keys('*')],
+    ].map(([k, mark, put]) => ({
+      name: `mark pane: ${k} on the shown mail shows the next mail`,
+      async run() {
+        keys('SPC');
+        await shownAt(0);
+        await put();
+        await shownAt(1);
+        eq(tmarks()[0], mark, 'mark');
+        eq(tmarks()[1].trim(), '', 'next line has no mark');
+      },
+    })),
+    ...['d', 'e', '*'].map((k) => ({
+      name: `mark pane: ${k} opens nothing when no mail is shown`,
+      async run() {
+        keys(k);
+        await sleep(300);
+        eq(curAt(), 1, 'cursor');
+        eq(window.FX.opened || 0, 0, 'opened');
+      },
+    })),
+    {
+      name: 'mark pane: a mark on another line than the shown mail leaves the pane alone',
+      async run() {
+        keys('SPC');
+        await shownAt(0);
+        const was = $('.exm-message-buf').textContent;
+        keys('j j d');
+        await sleep(300);
+        eq(curAt(), 3, 'cursor');
+        eq($('.exm-message-buf').textContent, was, 'same mail');
+        eq(window.FX.opened, 1, 'opened');
+      },
+    },
+    {
+      name: 'mark pane: d d d faster than Gmail opens the mails ends on the fourth mail',
+      query: 'opendelay=300',
+      async run() {
+        keys('SPC d d d');
+        await shownAt(3);
+        await sleep(300);
+        await shownAt(3);
+        eq(tmarks().slice(0, 4).map((m) => m.trim()).join(), 'd,d,d,', 'marks');
+      },
+    },
+    {
+      name: 'mark pane: marks skip the lines marked d, with and without a shown mail',
+      async run() {
+        cursorTo(1);
+        keys('d d');
+        cursorTo(0);
+        keys('*');
+        eq(curAt(), 3, 'cursor only');
+        cursorTo(0);
+        keys('u SPC');
+        await shownAt(0);
+        keys('e');
+        await shownAt(3);
+      },
+    },
+    {
+      name: 'mark pane: marks do not skip the lines with other marks',
+      async run() {
+        cursorTo(1);
+        keys('e');
+        cursorTo(0);
+        keys('d');
+        eq(curAt(), 1, 'cursor');
+      },
+    },
+    {
+      name: 'mark pane: d on the last line keeps the cursor and the mail',
+      async run() {
+        const last = lines().length - 1;
+        cursorTo(last);
+        keys('SPC');
+        await shownAt(last);
+        keys('d');
+        await sleep(300);
+        await shownAt(last);
+        eq(tmarks()[last], 'd', 'mark');
+        eq(window.FX.opened, 1, 'not opened again');
+        keys('d');
+        eq(echo(), t('alreadyMarked', 'd'), 'second d');
+        eq(curAt(), last, 'cursor');
+      },
+    },
+    {
+      name: 'mark pane: when only lines marked d follow, a mark stays on its line',
+      async run() {
+        const last = lines().length - 1;
+        cursorTo(last);
+        keys('d');
+        cursorTo(last - 1);
+        keys('SPC');
+        await shownAt(last - 1);
+        keys('d');
+        await sleep(300);
+        await shownAt(last - 1);
+        eq(window.FX.opened, 1, 'not opened again');
+      },
+    },
+    {
+      name: 'mark pane: after !, d shows the next mail and leaves the first one unread',
+      async run() {
+        await showThenUnread();
+        keys('d');
+        await shownAt(1);
+        ok($$('[role=main] tr.zA')[0].classList.contains('zE'), 'still unread');
+      },
+    },
+    {
+      name: 'mark pane: d under the key list moves only the cursor',
+      async run() {
+        keys('SPC');
+        await shownAt(0);
+        keys('?');
+        keys('d');
+        await sleep(300);
+        eq(curAt(), 1, 'cursor');
+        ok($('.exm-message .exm-mode').textContent.includes('Help'), 'still help');
+        eq(window.FX.opened, 1, 'opened');
+      },
+    },
+    {
+      name: 'mark pane: d opens nothing after Gmail closed the mail',
+      async run() {
+        keys('SPC');
+        await shownAt(0);
+        await sleep(300);
+        $('.thread').replaceChildren();
+        await until(() => $('.exm-message-buf').textContent.includes(t('noThread')), 3000, 'closed');
+        keys('d');
+        await sleep(300);
+        eq(curAt(), 1, 'cursor');
+        eq(window.FX.opened, 1, 'opened');
+      },
+    },
+    {
+      name: 'mark pane: d shows the next mail without the split view, and x runs the marks',
+      query: 'nosplit=1',
+      async run() {
+        keys('SPC');
+        await shownAt(0);
+        keys('d');
+        await shownAt(1);
+        keys('x');
+        await until(() => echo().includes(t('done')), 6000, () => `exec (${echo()})`);
+        eq(window.FX.acted.join(), 'bru:t01', 'acted');
+      },
+    },
+    {
+      name: 'mark pane: u, m d and m a keep the cursor and the mail',
+      async run() {
+        keys('SPC');
+        await shownAt(0);
+        for (const k of ['m a', 'm d', 'u']) {
+          keys(k);
+          await sleep(100);
+          await shownAt(0);
+        }
+        eq(window.FX.opened, 1, 'opened');
+      },
+    },
     {
       name: 'unread: text kept for a mail does not come back after another mail was shown',
       async run() {

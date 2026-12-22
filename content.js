@@ -375,6 +375,7 @@
     lastRefile: '', // 前回 o で答えた行き先 (次の o の既定。%trash は覚えない)
     lastLabel: '', // 前回 o か O で答えたラベル (次の O の既定)
     knownLabels: new Set(), // Gmail のメニューで見たラベルの名前 (小文字)。フォルダ欄に畳まれていても、あると分かったもの
+    loadingId: '', // メッセージ欄に出そうとして、Gmail が開くのを待っている行の ID
     marksFolder: '', // 印を付けた一覧 (フォルダとページ。markScope() の形)
     seq: [], // 続きを待っているキー (C-x や m を押した直後。runKeymap)
     uarg: null, // C-u で付けた引数 (runKeymap)
@@ -1141,6 +1142,7 @@
       }
     }
 
+    if (state.loadingId && threadIs(state.rows.find((r) => r.id === state.loadingId))) state.loadingId = '';
     const th = state.view === 'message' ? paneThread() : null;
     const tkey = th ? th.subject + th.messages.map((m) => m.from + m.date + (m.body == null ? 'c' : m.body.length)).join('|') + `#${th.labels.join(',')}` : '';
     // メッセージ欄は、中身が変わったときだけ描き直す (描き直す側の操作は threadKey を空にする)。
@@ -1219,6 +1221,7 @@
     if (!r) return;
     state.view = 'message';
     state.shownId = r.id;
+    state.loadingId = r.id;
     const el = findRowEl(r.id);
     if (el && shown(el)) press(el.querySelector('td.xY') || el);
     else location.hash = `${listHash()}/${r.mid || r.tid}`;
@@ -1279,7 +1282,7 @@
 
   // ---------- 印 (Wanderlust の一時的な印) ----------
   //  d: 廃棄 (Gmail のゴミ箱へ)、o: refile (行き先は %all = アーカイブ、%trash、ラベル)、O: copy (ラベルを付ける)、*: target。
-  //  x でまとめて実行し、u で外す。印を付けるとカーソルは次の行へ進む (Wanderlust と同じ)。
+  //  x でまとめて実行し、u で外す。印を付けるとカーソルは次の行へ進み、メールを出していれば次のメールを出す (Wanderlust と同じ)。
   //  d と o と O と z (スヌーズ) の付いた行には、外すまでほかの印を付けられない
 
   const RESERVED = ['d', 'o', 'O', 'z'];
@@ -1400,8 +1403,20 @@
     if (create) echo(t('createOnExec', destName(dest)));
     else if (mark === 'o' || mark === 'O') refileEcho(dest, mark);
     if (mark === 'z') echo(t('snoozeMark', whenText(dest)));
-    state.rowCur = Math.min(state.rowCur + 1, state.rows.length - 1);
-    renderSummary();
+    nextAfterMark();
+  }
+
+  // 印を付けた後、次の行へ進む (d の印の行は飛ばす。先になければ動かない)。
+  // 印を付けたメールをメッセージ欄に出していたら (Gmail が開くのを待つ間も)、次のメールを出す。
+  // 出していなければカーソルだけ動かす (開くと既読になるため)
+  function nextAfterMark() {
+    const r = state.rows[state.rowCur];
+    const showing = isReadable() || (state.view === 'message' && state.shownId === r.id && state.loadingId === r.id);
+    const next = state.rows.findIndex((x, i) => i > state.rowCur && markOf(x) !== 'd');
+    if (next < 0) return renderSummary();
+    state.rowCur = next;
+    if (showing) displayCurrent();
+    else renderSummary();
   }
 
   // o: refile の行き先をミニバッファで聞く。行き先は %all (アーカイブ)、%trash、ラベル。空なら前回の行き先。
