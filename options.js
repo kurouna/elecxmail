@@ -49,3 +49,28 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (el && Object.hasOwn(EXM_DEFAULTS, key)) write(el, newValue ?? EXM_DEFAULTS[key]);
   }
 });
+
+// ---------- 下書きの専用ウィンドウ ----------
+
+const draftBuffer = document.getElementById('draftBuffer');
+const draftWindow = document.getElementById('draftWindow');
+const CLIPBOARD = { permissions: ['clipboardRead'] };
+
+// 下書きバッファを使わないときは選べない。クリップボードの許可は、Chrome の同期で設定だけが届いた PC などでは、まだないことがある
+async function renderDraftWindow() {
+  draftWindow.disabled = !draftBuffer.checked;
+  const need = draftBuffer.checked && draftWindow.checked && !(await chrome.permissions.contains(CLIPBOARD));
+  document.getElementById('clipboard').hidden = !need;
+}
+// 断られても専用ウィンドウは使える (C-y は、下書きで切り取った文だけを貼る)
+const allowClipboard = () => chrome.permissions.request(CLIPBOARD).catch(() => false).then(renderDraftWindow);
+
+// 許可は、利用者の操作の中でしか求められない。何かを待つ前に求める
+draftWindow.addEventListener('change', () => {
+  if (draftWindow.checked) allowClipboard();
+  else chrome.permissions.remove(CLIPBOARD).catch(() => {}); // 使わなくなった許可は返す
+});
+document.getElementById('clipboardAllow').addEventListener('click', allowClipboard);
+for (const el of [draftBuffer, draftWindow]) el.addEventListener('change', renderDraftWindow);
+chrome.storage.sync.get(EXM_DEFAULTS, renderDraftWindow);
+chrome.storage.onChanged.addListener((changes) => (changes.draftBuffer || changes.draftWindow) && renderDraftWindow());

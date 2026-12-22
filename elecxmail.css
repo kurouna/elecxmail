@@ -127,6 +127,22 @@ html.exm-on.exm-drafting [role='dialog']:not(:has(input[name='subjectbox'])) {
   padding: 0;
 }
 
+/* 下書きの専用ウィンドウ (draft.html)。補完の候補は、下書きの上に出す */
+.exm-draft-pane {
+  flex: 1;
+  border-right: 0;
+}
+
+.exm-list-buf {
+  flex: 0 1 auto;
+  max-height: 40%;
+  border-bottom: 1px solid var(--exm-border);
+}
+
+.exm-list-buf[hidden] {
+  display: none;
+}
+
 .exm-frame {
   flex: 1;
   min-height: 0;

@@ -32,12 +32,20 @@
     return el;
   }
 
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Chrome は隠れたタブのタイマーを 1 秒や 1 分に 1 回まで遅くする。専用ウィンドウの下書きを裏のタブで扱う間は、
+  // background.js にも待ってもらい (メッセージは遅くならない)、先に来た方で進む
+  const sleep = (ms) =>
+    new Promise((resolve) => {
+      setTimeout(resolve, ms);
+      if (!state.draft?.link || !document.hidden || !alive()) return;
+      try {
+        chrome.runtime.sendMessage({ type: 'exm-sleep', ms }).then((ok) => ok && resolve(), () => {});
+      } catch {
+        // 自分のタイマーで進む
+      }
+    });
   const shown = (el) => !!el && el.getClientRects().length > 0;
   const firstShown = (sel, scope = document) => [...scope.querySelectorAll(sel)].find(shown) || null;
-
-  // 単独で押されても何もしないキー
-  const MODIFIERS = ['Control', 'Shift', 'Alt', 'Meta', 'CapsLock'];
 
   // 待っている間に C-g を押したら (state.cancel)、待つのをやめる
   async function waitFor(fn, ms = 8000) {
@@ -317,9 +325,11 @@
     view: 'message', // message | help | draft
     format: null, // メッセージの表示: html | text。M で切り替える (null は設定の既定)
     htmlShown: false, // メッセージ欄に HTML のメールを出しているか (モード行に出す)
-    draft: null, // 書きかけのメール { root, editor, ta, dirty, kind }
-    killRing: [], // 下書きで切り取った文 (新しいものが先頭)。C-y で貼る
-    yankAt: 0, // C-y で貼る kill ring の位置 (M-y で回す。新しく切り取ると先頭に戻る。Emacs の kill-ring-yank-pointer)
+    // 書きかけのメール。root, editor: Gmail の作成ウィンドウと本文の欄、dirty: まだ書き写していない文があるか、
+    // synced, syncedBody: 最後に書き写した (読んだ) 全文と本文、
+    // seenBody: 作成ウィンドウで最後に見た本文 (書き写しに失敗したときも覚える)、busy: 書き写している途中、sending: 送信や C-c C-z の途中。
+    // 文は、画面内の下書きでは ta (textarea)、専用ウィンドウの下書きでは text (link でつながる。openDraftWindow)
+    draft: null,
     mini: null, // ミニバッファで入力中なら、その入力のしるし
     pending: null, // 「…を開いています...」のように、終わったら「完了」を付ける表示 { text, done(), until }
     thread: null, // メッセージ欄に出しているスレッド (readThread の結果)
@@ -373,7 +383,7 @@
     );
     folder.buf.addEventListener('click', (e) => {
       const line = e.target.closest('[data-i]');
-      if (!line || state.busy) return;
+      if (!line || state.busy || windowRunning()) return;
       state.focus = 'folder';
       state.folderCur = Number(line.dataset.i);
       // 下書きを書いている間は、カーソルを動かすだけ (下書きバッファは閉じない)
@@ -384,14 +394,9 @@
     });
     summary.buf.addEventListener('click', (e) => {
       const ci = e.target.closest('[data-ci]');
-      const c = state.draft?.comp;
-      if (ci && c) {
-        replaceRange(c.start, c.end, c.cands[Number(ci.dataset.ci)]);
-        closeCompletions(false);
-        return;
-      }
+      if (ci && state.draft?.list) return state.draft.comp.pick(Number(ci.dataset.ci));
       const line = e.target.closest('[data-i]');
-      if (!line || state.busy) return;
+      if (!line || state.busy || windowRunning()) return;
       state.focus = 'summary';
       state.rowCur = Number(line.dataset.i);
       if (state.view === 'draft') return backToDraft();
@@ -414,7 +419,7 @@
   // 下書きを書いている間に別の欄をクリックしたとき: 欄を描き直して、入力は下書きに戻す
   function backToDraft() {
     renderPanes();
-    state.draft?.ta.focus({ preventScroll: true });
+    state.draft?.ta?.focus({ preventScroll: true });
   }
 
   // ---------- 欄の幅と高さ ----------
@@ -470,7 +475,7 @@
         handle.removeEventListener('pointercancel', up);
         handle.classList.remove('exm-active-split');
         html.classList.remove('exm-dragging', `exm-drag-${dir}`);
-        state.draft?.ta.isConnected && state.view === 'draft' ? state.draft.ta.focus({ preventScroll: true }) : ui.root.focus({ preventScroll: true });
+        state.draft?.ta?.isConnected && state.view === 'draft' ? state.draft.ta.focus({ preventScroll: true }) : ui.root.focus({ preventScroll: true });
       };
       handle.addEventListener('pointermove', move);
       handle.addEventListener('pointerup', up);
@@ -485,7 +490,7 @@
   // 大きさを変えた直後は、C-x なしで { } ^ を続けて押せる (Emacs の repeat-mode と同じ)。続けて押したら真。
   //  holder: その状態を持つもの (ふだんは state、下書きでは下書き。下書きのキーより先に state の分は消されるため)
   function repeatResize(e, where, holder = state) {
-    if (!holder.resizeRepeat || MODIFIERS.includes(e.key)) return false;
+    if (!holder.resizeRepeat || exmKeys.isModifier(e)) return false;
     holder.resizeRepeat = false;
     if (!['{', '}', '^'].includes(e.key) || e.ctrlKey) return false;
     holder.resizeRepeat = true;
@@ -509,9 +514,7 @@
 
   function applySettings() {
     if (!ui) return;
-    const dark =
-      settings.theme === 'dark' || (settings.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-    ui.root.dataset.theme = dark ? 'dark' : 'light';
+    ui.root.dataset.theme = exmIsDark(settings.theme) ? 'dark' : 'light';
     ui.pill.dataset.theme = ui.root.dataset.theme;
     if (helpWin && !helpWin.closed) helpWin.document.documentElement.dataset.theme = ui.root.dataset.theme;
     // 「Gmail を開いたら表示する」をオフにしたら、戻るためのボタンも出さない (` かツールバーのボタンで出せる)
@@ -525,11 +528,8 @@
   // 続きを待っているキー (C-x や m のあと)、C-u の引数、続けて { } ^ を押せる状態を捨てる。holder は state か下書き (state.draft)。
   // 続きを待っていたら true
   function resetKeys(holder) {
-    const pending = holder.seq.length > 0 || holder.uarg != null;
-    holder.seq = [];
-    holder.uarg = null;
     holder.resizeRepeat = false;
-    return pending;
+    return exmKeys.reset(holder);
   }
 
   // C-O: 端末風の画面を閉じて、Gmail の設定を開く (書きかけの下書きを書き写せず、閉じなかったときは開かない)。
@@ -551,14 +551,24 @@
   }
 
   async function setOn(on) {
-    if (!ui) ui = buildUi();
+    if (!ui) {
+      ui = buildUi();
+      minibuffer = exmMinibuffer({ el: ui.echo, t, echo, mini: () => state.mini, setMini: (v) => (state.mini = v), focus: () => ui.root.focus({ preventScroll: true }) });
+    }
     if (state.switching) return; // 下書きを書き写して閉じる途中 (ツールバーのボタンを続けて押したときなど)
     // 続き待ちを捨てたら、エコー欄の C-c- なども消す
     if ([state, state.draft].filter(Boolean).map(resetKeys).some(Boolean)) clearEcho();
     applySettings();
     // 書きかけの下書きは、Gmail の画面に戻る前に作成ウィンドウへ書き写す
     // 書き写せなかったときは Gmail の画面に戻らない (書きかけのまま Gmail から送ってしまわないように)
-    if (!on && state.on && state.draft?.dirty) {
+    if (!on && state.on && state.draft?.link) {
+      state.switching = true;
+      try {
+        if (!(await leaveWindowDraft(state.draft))) return;
+      } finally {
+        state.switching = false;
+      }
+    } else if (!on && state.on && state.draft?.dirty) {
       // 書き写せないと伝えた後は、もう一度押せば Gmail の画面に戻る (Gmail の画面で確かめられるように)
       const leave = state.draft.leaveAnyway;
       state.switching = true;
@@ -569,6 +579,11 @@
         state.switching = false;
       }
     }
+    switchScreen(on);
+  }
+
+  // 端末風の画面と Gmail の画面を切り替える
+  function switchScreen(on) {
     state.on = on;
     html.classList.toggle('exm-on', on);
     // 表示している間だけ、Gmail の画面の変化を見る
@@ -586,11 +601,10 @@
           // Gmail の画面で書き換えたときだけ読み直す (バッファの「名前 <アドレス>」などの書き方を残すため)
           const now = readCompose(d.root, d.editor);
           if (now !== d.synced && !d.dirty) {
-            d.ta.value = now;
-            // 全体を入れ替えたので、マークは消す (前の値との差分で動かせない)
-            Object.assign(d, { before: now, mark: null, markActive: false });
+            if (d.link) d.text = now;
+            else d.ta.value = now;
             d.synced = now;
-            d.syncedBody = editorText(d.editor);
+            d.syncedBody = d.seenBody = editorText(d.editor);
           }
           if (state.view === 'draft') return showDraft();
         } else if (d.dirty) {
@@ -694,7 +708,7 @@
   }
 
   function renderSummary() {
-    if (state.draft?.comp) return renderCompletions();
+    if (state.draft?.list) return renderCompletions(state.draft.list);
     const { buf, mode } = ui.summary;
     if (!state.rows.length) {
       // 一覧をまだ読んでいなければ「待っています」、読んで空なら「メールはありません」
@@ -968,10 +982,10 @@
       h('div', { class: 'exm-hdr' }, span('exm-hk', t('appName')), span('exm-hv', `  ${t('helpTitle')}`)),
       h('div', { class: 'exm-blank' }, ' '),
       // 一覧は help-keys.js (C-? の別ウィンドウと同じもの)。見出しの行はキーなし
-      ...EXM_HELP.map(([k, keys]) =>
+      ...exmHelpRows(exmUsesDraftWindow(settings)).map(([k, keys]) =>
         keys == null
           ? h('div', { class: 'exm-hdr exm-help-sec' }, span('exm-hk', t(k)))
-          : h('div', { class: 'exm-text' }, h('span', { class: 'exm-key exm-help-key' }, ...exmKeyChips(document, exmHelpKeys(keys))), t(k)),
+          : h('div', { class: 'exm-text' }, h('span', { class: 'exm-key exm-help-key' }, ...exmKeyChips(document, keys)), t(k)),
       ),
       h('div', { class: 'exm-blank' }, ' '),
       h('div', { class: 'exm-dim' }, t('helpNote')),
@@ -981,19 +995,6 @@
     state.threadKey = '';
     modeline(ui.message.mode, 'Help', '*help*', false);
     renderSummary(); // 表示中の行の色を消す (メッセージ欄はキーの一覧)
-  }
-
-  // ---------- 専用ウィンドウ (C-c w) ----------
-  //  Windows / Linux の Chrome のふつうのタブでは、Ctrl+N と Ctrl+W をブラウザが先に取り、ページに届かない。
-  //  拡張機能が開くポップアップのウィンドウはアプリのウィンドウ扱いで、ブラウザが先に取るキーがないので、
-  //  background.js にタブごと移してもらう (書きかけの下書きも消えない)。専用ウィンドウでもう一度押すと、ふつうのウィンドウへ戻す
-  async function ownWindow() {
-    if (!alive()) return;
-    const to = await chrome.runtime.sendMessage({ type: 'exm-own-window' }).catch(() => null);
-    if (to !== 'popup' && to !== 'normal') return echo(t('ownWindowFailed'), 'exm-warn');
-    echo(t(to === 'popup' ? 'ownWindowOn' : 'ownWindowOff'));
-    // 移ったウィンドウでも、そのまま続けて打てるようにする
-    if (state.view === 'draft' && state.draft?.ta.isConnected) state.draft.ta.focus({ preventScroll: true });
   }
 
   // ---------- キーの一覧の別ウィンドウ (C-?) ----------
@@ -1008,7 +1009,7 @@
     }
     try {
       const w = await window.documentPictureInPicture.requestWindow({ width: 480, height: 680 });
-      exmHelpDoc(w.document, t);
+      exmHelpDoc(w.document, t, exmUsesDraftWindow(settings));
       helpWin = w;
       applySettings();
       w.addEventListener('pagehide', () => helpWin === w && (helpWin = null));
@@ -1025,7 +1026,7 @@
   // 下書きを書いている間は C-? だけ (文字は下書きに入らないので、ほかのキーは別ウィンドウのスクロールなどに使う)。
   // 絞り込みの欄に打っている間も C-? だけ (ほかのキーは欄に入れる)
   function helpWindowKeydown(e) {
-    if (MODIFIERS.includes(e.key)) return;
+    if (exmKeys.isModifier(e)) return;
     // C-? はどこで押しても閉じる (絞り込みの欄の中では onKeydown が入力中として何もしないので、ここで閉じる)
     if (exmHelpWindowKey(e)) {
       e.preventDefault();
@@ -1045,7 +1046,10 @@
     const max = buf.scrollHeight - buf.clientHeight;
     const pos = max <= 0 ? 'All' : buf.scrollTop <= 0 ? 'Top' : buf.scrollTop >= max - 2 ? 'Bot' : `${Math.round((buf.scrollTop / max) * 100)}%`;
     const th = state.thread;
-    modeline(ui.message.mode, state.htmlShown ? 'Message HTML' : 'Message', th ? `${th.subject}  ${pos}` : '', false);
+    // 専用ウィンドウの下書きは、メッセージ欄には出ないので、ここで知らせる
+    const link = state.draft?.link;
+    const note = link ? `  [${t(link.connected ? 'draftWindowMode' : 'draftWindowKept')}]` : '';
+    modeline(ui.message.mode, state.htmlShown ? 'Message HTML' : 'Message', (th ? `${th.subject}  ${pos}` : '') + note, false);
   }
 
   function modeline(el, mode, text, active, flag = '%%') {
@@ -2080,7 +2084,7 @@
       },
       onCancel: () => backTo(back),
     });
-    if (got.kept.length) showHint(t('commaLabelKept', got.kept.join(', ')));
+    if (got.kept.length) minibuffer.hint(t('commaLabelKept', got.kept.join(', ')));
   }
 
   // 足すもの add を先に、外すもの del を後に、1 つずつ反映する。今見ているラベルを外すのは最後に、e と同じボタンで (行が一覧から消える)
@@ -2419,7 +2423,6 @@
   //  Gmail の作成ウィンドウは端末風の画面の裏に置いたまま、宛先・件名・本文をこちらのバッファと行き来させる。
   //  送信や破棄は、作成ウィンドウのボタンを押して行う。
 
-  const DRAFT_SEP = '--text follows this line--';
   const editors = () => [...document.querySelectorAll('div.Am[role="textbox"]')];
 
   // 本文の入力欄から親をたどって、同じ作成ウィンドウのボタンを探す。
@@ -2470,7 +2473,7 @@
     if (bcc) headers.push(`Bcc: ${bcc}`);
     headers.push(`Subject: ${root.querySelector('input[name="subjectbox"]')?.value || ''}`);
     const body = editorText(editor);
-    return `${headers.join('\n')}\n${DRAFT_SEP}\n${body}\n`;
+    return `${headers.join('\n')}\n${exmDraft.SEP}\n${body}\n`;
   }
 
   // 引用 (blockquote) の中の各行に "> " を付ける。入れ子の引用は ">> " のように重ねる
@@ -2516,47 +2519,6 @@
     return text.replace(/\n+$/, '');
   }
 
-  // 宛先をカンマ (、) で区切る。"Doe, John" <john@example.com> のような引用符の中のカンマでは区切らない
-  function splitAddrs(v) {
-    const out = [];
-    let cur = '';
-    let q = false;
-    for (const ch of v) {
-      if (ch === '"') q = !q;
-      if (!q && (ch === ',' || ch === '、')) {
-        out.push(cur);
-        cur = '';
-      } else cur += ch;
-    }
-    out.push(cur);
-    return out;
-  }
-
-  function parseDraft(text) {
-    const lines = text.split('\n');
-    let sep = lines.indexOf(DRAFT_SEP);
-    if (sep < 0) sep = lines.findIndex((l) => l === '');
-    if (sep < 0) sep = lines.length;
-    const hd = { to: '', cc: '', bcc: '', subject: '' };
-    let last = '';
-    for (const line of lines.slice(0, sep)) {
-      const m = line.match(/^([A-Za-z-]+):\s?(.*)$/);
-      if (m && Object.hasOwn(hd, m[1].toLowerCase())) {
-        last = m[1].toLowerCase();
-        hd[last] = m[2];
-      } else if (last && /^\s/.test(line)) hd[last] += ' ' + line.trim(); // 折り返した行
-    }
-    const addrs = (v) => {
-      const seen = new Set();
-      return splitAddrs(v)
-        .map((a) => a.trim())
-        .filter(Boolean)
-        .map((a) => (a.match(/<([^>]+)>/)?.[1] || a).trim())
-        .filter((a) => !seen.has(a.toLowerCase()) && seen.add(a.toLowerCase()));
-    };
-    return { to: addrs(hd.to), cc: addrs(hd.cc), bcc: addrs(hd.bcc), subject: hd.subject.trim(), body: lines.slice(sep + 1).join('\n') };
-  }
-
   // 宛先の欄を、バッファに書いたとおりにそろえる
   async function setRecipients(root, name, want) {
     const box = root.querySelector(`div[name="${name}"]`);
@@ -2585,13 +2547,17 @@
     if (!input) return;
     const have = chipAddrs(root, name).map((a) => a.toLowerCase());
     input.value = '';
-    for (const a of want) {
-      if (have.includes(a.toLowerCase())) continue;
+    const add = want.filter((a) => !have.includes(a.toLowerCase()));
+    for (const a of add) {
       input.focus();
       input.value = a;
       input.dispatchEvent(new InputEvent('input', { bubbles: true }));
       await sleep(60);
-      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true });
+      // 続きがあるときだけ、Enter を Gmail に渡して決める (渡さないと、次の宛先で上書きしてしまう)。
+      // 最後の 1 件は入力欄に残し、Gmail が送るときに決める
+      if (a !== add.at(-1)) ownKeys.add(enter);
+      input.dispatchEvent(enter);
       await sleep(120);
     }
   }
@@ -2624,7 +2590,7 @@
 
   // 作成ウィンドウに書き写せたか確かめる。宛先は @ を含むものはアドレスで、名前だけのものは数で比べる
   function draftMismatch(d, v, bodyPushed) {
-    for (const name of ADDRESS_FIELDS) {
+    for (const name of exmDraft.ADDRESS_FIELDS) {
       const typed = d.root.querySelector(`div[name="${name}"] input`)?.value.trim();
       const have = [...chipAddrs(d.root, name), ...(typed ? [typed] : [])];
       const want = v[name];
@@ -2638,18 +2604,22 @@
   }
 
   // バッファの内容を Gmail の作成ウィンドウに書き写す。
-  // 戻り値: '' 書き写せた / 'gone' 作成ウィンドウがない / 'busy' 書き写している途中 / 'mismatch' 書き写せなかった
+  // 戻り値: '' 書き写せた / 'gone' 作成ウィンドウがない / 'busy' 書き写している途中 / 'mismatch' 書き写せなかった /
+  //  'changed' Gmail の作成ウィンドウの本文が、知らないうちに変わっている (専用ウィンドウの下書きだけ。overwrite なら上書きする)
   //  本文は変えたときだけ書き写す (書き写すと書式なしの文字になるので、署名や転送の書式を残すため)
-  async function pushDraft() {
+  async function pushDraft(overwrite = false) {
     const d = state.draft;
     if (!d || !d.editor.isConnected) return 'gone';
     if (d.busy || d.completing) return 'busy'; // completing: 宛先の補完で Gmail の宛先欄を使っている
-    const value = d.ta.value;
-    const v = parseDraft(value);
+    // 専用ウィンドウで書いている間に、Gmail の画面で書き足していることがある
+    const changed = !!d.link && near(editorText(d.editor)) !== near(d.seenBody ?? d.syncedBody);
+    if (changed && !overwrite) return 'changed';
+    const value = d.link ? d.text : d.ta.value;
+    const v = exmDraft.parse(value);
     const body = v.body.replace(/\n+$/, '');
-    const bodyPushed = near(body) !== near(d.syncedBody);
+    const bodyPushed = changed || near(body) !== near(d.syncedBody);
     d.busy = true;
-    d.ta.readOnly = true; // 書き写しの途中は打てない (日本語の変換や貼り付けも)
+    if (d.ta) d.ta.readOnly = true; // 書き写しの途中は打てない (日本語の変換や貼り付けも)
     try {
       await setRecipients(d.root, 'to', v.to);
       await setRecipients(d.root, 'cc', v.cc);
@@ -2663,15 +2633,17 @@
       if (bodyPushed) setBody(d.editor, body);
       await sleep(150);
       if (!d.editor.isConnected) return 'gone';
+      d.seenBody = editorText(d.editor); // 宛先などを書き写せなくても、本文は自分で入れたもの
       if (draftMismatch(d, v, bodyPushed)) return 'mismatch';
-      d.syncedBody = editorText(d.editor);
+      d.syncedBody = d.seenBody;
       d.synced = readCompose(d.root, d.editor);
-      d.dirty = d.ta.value !== value;
+      d.dirty = (d.link ? d.text : d.ta.value) !== value;
       d.leaveAnyway = false;
       return '';
     } finally {
       d.busy = false;
-      d.ta.readOnly = d.sending;
+      if (d.link) releaseFocus(d);
+      else d.ta.readOnly = d.sending;
       if (state.view === 'draft' && state.draft === d) {
         d.ta.focus({ preventScroll: true });
         renderDraftMode();
@@ -2679,20 +2651,24 @@
     }
   }
 
-  // pushDraft の結果をエコー欄に出す。書き写せたら真
-  function pushed(result) {
-    if (!result) return true;
-    if (result === 'busy') echo(t('draftBusy'), 'exm-warn');
-    else echo(t(result === 'gone' ? 'composeGone' : 'pushMismatch'), 'exm-warn');
+  // 書き写せなくても、もう一度押せば Gmail の画面に戻れるもの
+  const LEAVE_ANYWAY = ['mismatch', 'changed', 'gone'];
+
+  // できなかったわけをエコー欄に出す。わけが空 (できた) なら真
+  function pushed(reason) {
+    if (!reason) return true;
+    // 専用ウィンドウの下書きなら、Gmail のタブがもう手前にある
+    const key = reason === 'sendFailed' && state.draft?.link ? 'sendFailedWindow' : exmDraft.FAILED[reason];
+    echo(t(key || 'draftFailed'), 'exm-warn');
     // 書き写せなかったと伝えたので、次に Gmail の画面に戻る操作 (` / C-c `) は止めない
-    if (result === 'mismatch' && state.draft) state.draft.leaveAnyway = true;
+    if (LEAVE_ANYWAY.includes(reason) && state.draft) state.draft.leaveAnyway = true;
     return false;
   }
 
   function renderDraftMode() {
     const d = state.draft;
     if (!d) return;
-    const subj = parseDraft(d.ta.value).subject;
+    const subj = exmDraft.parse(d.ta.value).subject;
     modeline(ui.message.mode, 'Draft', `*draft*  ${subj}`, true, d.dirty ? '**' : '--');
   }
 
@@ -2708,8 +2684,15 @@
   }
 
   function closeDraft() {
+    const windowed = !!state.draft?.link;
     state.draft = null; // 補完の一覧も一緒に消える
     html.classList.remove('exm-drafting');
+    if (windowed) {
+      // 専用ウィンドウの下書きでは、メッセージ欄は読んでいるメールのまま
+      watchWindowDraft(false);
+      renderMessageMode();
+      return ui.root.focus({ preventScroll: true });
+    }
     state.view = 'message';
     state.threadKey = '';
     ui.message.buf.replaceChildren();
@@ -2727,6 +2710,7 @@
   }
 
   async function openDraft(start, kind) {
+    if (state.draft?.link && !(await resumeWindowDraft(state.draft))) return;
     if (!settings.draftBuffer) {
       if (state.opening) return;
       state.opening = true;
@@ -2792,16 +2776,20 @@
     }
     if (state.cancel) return quit();
     const root = composeRoot(editor);
-    const ta = h('textarea', { class: 'exm-draft', spellcheck: 'false', autocomplete: 'off' });
-    ta.value = readCompose(root, editor);
-    const d = { root, editor, ta, dirty: false, seq: [], uarg: null, busy: false, sending: false };
-    // Emacs 風の編集 (editCommands): mark はマークの位置 (null はなし)、markActive はマークから point までを選んで見せているか、
-    // last は直前のコマンド (続けて切り取ると 1 件にまとめる)、before はマークを編集に合わせて動かすための前の値
-    Object.assign(d, { mark: null, markActive: false, last: null, before: ta.value });
-    d.synced = ta.value;
-    d.syncedBody = editorText(editor);
+    const text = readCompose(root, editor);
+    const d = { root, editor, text, seq: [], uarg: null, dirty: false, busy: false, sending: false, synced: text, syncedBody: editorText(editor), pos: exmDraft.startPos(text, kind) };
     state.draft = d;
-    protectSeparator(ta);
+    if (canUseWindow(editor)) return openDraftWindow(d, { fresh: true });
+    openDraftPane(d);
+    echo(t('draftHelp'));
+  }
+
+  // 下書きバッファをメッセージ欄に出す (画面内の下書き)
+  function openDraftPane(d) {
+    const ta = h('textarea', { class: 'exm-draft', spellcheck: 'false', autocomplete: 'off' });
+    ta.value = d.text;
+    Object.assign(d, { ta, link: null });
+    exmDraft.protect(ta, () => echo(t('readOnly'), 'exm-warn'));
     let modeFrame = 0;
     ta.addEventListener('input', () => {
       d.dirty = true;
@@ -2812,31 +2800,234 @@
         if (state.draft === d && state.view === 'draft') renderDraftMode();
       });
     });
-    ta.addEventListener('input', () => {
-      // マークは編集に合わせて動かす (Emacs のマーカーと同じ)。編集したらリージョンは見せない
-      if (d.mark != null) d.mark = exmEdit.shift(d.before, ta.value, d.mark);
-      d.before = ta.value;
-      d.markActive = false;
-    });
-    // クリックでカーソルを動かしたら、リージョンは見せない (マークは残す)。切り取りの続きも切る
-    ta.addEventListener('mousedown', () => {
-      d.markActive = false;
-      d.last = null;
-    });
-    // 貼り付け (C-v やメニュー) は、見せているリージョンを置き換えずに point に入れる。貼った文は kill ring にも入れる
-    ta.addEventListener('paste', (e) => {
-      deactivateMark(d);
-      const text = e.clipboardData?.getData('text/plain')?.replace(/\r\n?/g, '\n');
-      if (text && text !== state.killRing[0]) pushKill(text, false);
-    });
+    d.comp = draftCompleter(d);
     ta.addEventListener('keydown', draftKey);
     for (const type of ['keypress', 'keyup']) ta.addEventListener(type, (e) => e.stopPropagation());
     showDraft();
-    // 新しいメールと転送は To: の行末、返信は本文の先頭にカーソルを置く
-    const pos = kind === 'new' || kind === 'forward' ? ta.value.indexOf('\n') : ta.value.indexOf(DRAFT_SEP) + DRAFT_SEP.length + 1;
-    ta.setSelectionRange(pos, pos);
+    ta.setSelectionRange(d.pos, d.pos);
     ta.scrollTop = 0;
-    echo(t('draftHelp'));
+  }
+
+  // ---------- 下書きの専用ウィンドウ (設定 draftWindow) ----------
+  //  文は拡張機能のウィンドウ (draft.html) で書き、書き写しや送信はこのタブがする。つなぎは draft-link.js。
+  //  その間もこのタブでは一覧やメールを見られるので、画面内の下書きと違い state.view は変えない。設計は docs/draft-window-design.md
+
+  // インラインのままの返信は、別のメールへ移ると入力欄が消えるので、専用ウィンドウでは書かない。
+  // シークレットウィンドウでは、拡張機能のページを開けない
+  const canUseWindow = (editor) => exmUsesDraftWindow(settings) && !!editor.closest('[role="dialog"]') && !chrome.extension?.inIncognitoContext;
+
+  // Gmail の作成ウィンドウを操作している途中か (キーとクリックを止める)
+  const windowRunning = () => !!state.draft?.link && (state.draft.busy || state.draft.link.phase === 'running');
+
+  // このタブがほかのことをしている途中か
+  const tabBusy = () => state.busy || state.opening || state.switching || !!state.mini || !!state.draft?.busy || !!state.draft?.completing;
+
+  // 書き写しでフォーカスが裏の作成ウィンドウに移ったままだと、次に打った n や d がメールの本文に入る。端末風の画面へ戻す。
+  // Gmail のエラーのダイアログにあるときは触らない (Enter で OK を押せるように)
+  function releaseFocus(d) {
+    const el = document.activeElement;
+    if (state.on && (!el || el === document.body || d.root.contains(el))) ui.root.focus({ preventScroll: true });
+  }
+
+  const draftLink = (d) =>
+    exmDraftLink({
+      sleep,
+      until: waitFor,
+      busy: () => tabBusy() || !state.on || state.draft !== d,
+      init: () => {
+        const { note } = d;
+        d.note = '';
+        return { text: d.text, pos: d.pos, dirty: d.dirty, note: d.editor.isConnected ? note : 'composeGone' };
+      },
+      onText: (text, pos) => {
+        d.pos = pos;
+        if (text === d.text) return;
+        d.text = text;
+        d.dirty = true;
+        d.leaveAnyway = false;
+      },
+      run: (op) => windowOp(d, op),
+      onLost: (kind, result) => {
+        if (state.draft !== d) return;
+        renderMessageMode();
+        // 送信などができないまま閉じられた。文は残っている
+        if (result && !result.ok && !['save', 'complete'].includes(kind)) return pushed(result.reason);
+        keepWindowDraft(d);
+      },
+    });
+
+  // 専用ウィンドウを開いてつながるのを待つ。開けなければ、画面内の下書きにする。fresh: 書き始めたばかりの下書き
+  async function openDraftWindow(d, { fresh = false } = {}) {
+    d.link ??= draftLink(d);
+    watchWindowDraft(true);
+    releaseFocus(d);
+    echo(t('draftWindowOpening'));
+    // つながったらすぐ進む (「開いている途中」のままだと、すぐに頼まれた操作を断ってしまう)
+    await Promise.race([d.link.open(), waitFor(() => d.link.phase !== 'opening', 3000)]);
+    if (d.link.connected) {
+      renderMessageMode();
+      return echo(t('draftWindowOpened'));
+    }
+    d.link.drop();
+    if (state.cancel) {
+      // C-g でやめた。書き始めたばかりなら、作成ウィンドウは Gmail の画面に残す (画面内の下書きと同じ)
+      if (fresh) closeDraft();
+      return echo(t('quit'));
+    }
+    watchWindowDraft(false);
+    openDraftPane(d);
+    echo(t(d.editor.isConnected ? 'draftWindowFailed' : 'composeGone'), 'exm-warn');
+  }
+
+  // 書きかけがあるときの w / a / A / f。ウィンドウを手前に出すか、続きの文で開き直す。
+  // 続ける下書きがなければ真 (新しく書き始めてよい)
+  async function resumeWindowDraft(d) {
+    if (d.link.connected) {
+      d.link.focus();
+      echo(t('draftWindowFocused'));
+      return false;
+    }
+    if (d.link.phase === 'opening' || tabBusy()) return false;
+    if (!d.editor.isConnected && !d.dirty) {
+      closeDraft();
+      return true;
+    }
+    state.opening = true;
+    state.cancel = false;
+    try {
+      await openDraftWindow(d);
+    } finally {
+      state.opening = false;
+      state.cancel = false;
+    }
+    return false;
+  }
+
+  // 専用ウィンドウから頼まれた操作 (draft-link.js から、1 つずつ)
+  async function windowOp(d, op) {
+    state.cancel = false;
+    const outcome = async () => {
+      if (op.kind === 'complete') {
+        const cands = await gmailSuggest(d.root, op.token);
+        releaseFocus(d);
+        return cands ? { ok: true, cands } : { ok: false, reason: 'noButton' };
+      }
+      if (op.kind === 'save') {
+        const reason = await pushDraft(op.overwrite);
+        return { ok: !reason, reason };
+      }
+      if (op.kind === 'back') {
+        const reason = await writeBeforeLeaving(d, op.overwrite);
+        return reason ? { ok: false, reason } : { ok: true, after: () => switchScreen(false) };
+      }
+      if (op.kind === 'send') echo(t('sending'));
+      const r = await { send: sendDraft, kill: killDraft, saveExit: saveExitDraft }[op.kind](d, op.overwrite);
+      if (r.ok) echo(t(DRAFT_DONE[op.kind]) + (op.kind === 'send' ? t('done') : ''));
+      return r;
+    };
+    const r = await outcome();
+    // 送信ボタンを押した後の失敗は、手前にあるこのタブで知らせる。ほかの失敗は専用ウィンドウが知らせる
+    if (r.pressed) pushed(r.reason);
+    else if (!r.ok) {
+      if (LEAVE_ANYWAY.includes(r.reason)) d.leaveAnyway = true;
+      if (state.draft === d) echo('');
+    }
+    return r;
+  }
+
+  // Gmail の画面に戻る前に書き写す。戻ってよければ ''。書き写せないと伝えた後の 2 度目は、書き写せなくても戻る (文は残す)
+  async function writeBeforeLeaving(d, overwrite) {
+    const leave = d.leaveAnyway && !overwrite; // 上書きすると答えた後の失敗は、初めての失敗
+    const reason = d.dirty ? await pushDraft(overwrite) : '';
+    return leave && LEAVE_ANYWAY.includes(reason) ? '' : reason;
+  }
+
+  // タブの側から Gmail の画面に戻る (`、Q、ツールバーのボタンなど)。同じメールを 2 か所で書かないように、
+  // 専用ウィンドウを読み取り専用にして最新の文を受け取り、書き写してから閉じる。戻ってよければ真
+  async function leaveWindowDraft(d) {
+    const { link } = d;
+    if (!['attached', 'closed'].includes(link.phase)) return pushed('busy');
+    const open = link.connected;
+    if (open) await link.lock();
+    const reason = await writeBeforeLeaving(d).catch((e) => {
+      console.error('elecxmail:', e);
+      return 'error';
+    });
+    if (reason) {
+      if (open) link.unlock();
+      return pushed(reason);
+    }
+    if (open) link.close();
+    return true;
+  }
+
+  // 専用ウィンドウが閉じられた。書き写していない文を、手が空いたら作成ウィンドウに書き写す
+  async function keepWindowDraft(d) {
+    const mine = () => state.draft === d && d.link?.phase === 'closed' && state.on && alive();
+    while (mine() && tabBusy()) await sleep(500);
+    if (!mine()) return;
+    const reason = d.dirty ? await pushDraft() : '';
+    if (!mine()) return;
+    if (pushed(reason)) echo(t('draftWindowClosed'));
+    else d.note = reason; // 次に開いたときにも知らせる
+  }
+
+  // 専用ウィンドウの下書きがある間だけ見張る: 書き写していない文があるのにタブを閉じる、拡張機能が更新される
+  // (更新すると専用ウィンドウは閉じるが、Port の切断は届かない)
+  let watching = 0;
+  let leftoverText = ''; // 更新された後は t() で文言を引けないので、先に取っておく
+  const askLeave = (e) => state.draft?.link && state.draft.dirty && e.preventDefault();
+  const endWatch = () => {
+    if (alive()) chrome.runtime.sendMessage({ type: 'exm-draft-end' }).catch(() => {});
+  };
+  function watchWindowDraft(on) {
+    if (on === !!watching) return;
+    clearInterval(watching);
+    watching = 0;
+    for (const [type, fn] of [['beforeunload', askLeave], ['pagehide', endWatch]]) (on ? addEventListener : removeEventListener)(type, fn);
+    if (!on) return endWatch();
+    leftoverText = t('draftLeftover');
+    watching = setInterval(() => {
+      // 隠れている間はタイマーが遅く、書き写しに時間がかかるので、見えるまで待つ
+      if (!alive() && !document.hidden) retire();
+    }, 1000);
+  }
+
+  const showLeftover = (on) => {
+    state.on = on;
+    html.classList.toggle('exm-on', on);
+  };
+
+  // 拡張機能が更新・再読み込みされた。書きかけの下書きを Gmail の作成ウィンドウへ書き写してから、画面を片づける
+  let retired = false;
+  let leftover = false; // 書き写せなかった文を出しているか
+  async function retire() {
+    const d = state.draft;
+    // Gmail の作成ウィンドウを使っている途中なら、終わるのを待つ (見張りがまた呼ぶ)
+    if (retired || (d?.link && (tabBusy() || windowRunning()))) return;
+    retired = true;
+    clearInterval(watching);
+    // Gmail の画面では、利用者が作成ウィンドウを直しているかもしれないので、書き写さずに文を見せる
+    const reason = !d?.dirty ? '' : d.link && !state.on ? 'gmail' : await pushDraft().catch(() => 'error');
+    if (reason && d.link) {
+      // 書き写せなかった文は、ほかのどこにも残っていない。コピーできるように出しておく
+      const ta = h('textarea', { class: 'exm-draft', readonly: '' });
+      ta.value = d.text;
+      ui.message.buf.replaceChildren(ta);
+      d.ta = ta;
+      state.view = 'draft';
+      leftover = true;
+      showLeftover(true);
+      echo(leftoverText, 'exm-warn');
+      return ta.focus();
+    }
+    removeEventListener('beforeunload', askLeave);
+    observer.disconnect();
+    ui?.root.remove();
+    ui?.pill.remove();
+    helpWin?.close();
+    html.classList.remove('exm-on', 'exm-drafting', 'exm-driving');
+    state.on = false;
   }
 
   // ---------- 下書きでの補完 (TAB) ----------
@@ -2844,11 +3035,8 @@
   //  候補が 1 つならそのまま入れ、複数なら右上の欄に *Completions* を出す。続けて TAB で候補を順に入れ、Enter で決める。
   //  宛先の候補は、裏に置いた Gmail の作成ウィンドウの宛先欄に文字を送り、Gmail が出す候補 (連絡先) を読む。
 
-  const FIELD_NAMES = ['To: ', 'Cc: ', 'Bcc: ', 'Subject: '];
-  const ADDRESS_FIELDS = ['to', 'cc', 'bcc'];
-
-  function renderCompletions() {
-    const c = state.draft.comp;
+  // 右上の欄に候補の一覧を出す (completer の show)
+  function renderCompletions(c) {
     const { buf, mode } = ui.summary;
     buf.replaceChildren(
       h('div', { class: 'exm-line exm-dim' }, t('completionsTitle')),
@@ -2860,35 +3048,16 @@
     modeline(mode, 'Completion List', '*Completions*', false);
   }
 
-  function closeCompletions(revert = false) {
-    const d = state.draft;
-    const c = d?.comp;
-    if (!c) return;
-    if (revert) replaceRange(c.start, c.end, c.token);
-    d.comp = null;
-    renderSummary();
-  }
-
   // 下書きの start..end を text に置き換える (元に戻す (Ctrl+Z) の履歴にも残るように、入力として入れる)
   function replaceRange(start, end, text) {
     const ta = state.draft.ta;
     ta.focus({ preventScroll: true });
-    replaceText(ta, start, end, text);
-    const c = state.draft.comp;
-    if (c) c.end = start + text.length;
-  }
-
-  // カーソルのある行が、どの項目の続きか (折り返した行は前の行の項目)
-  function fieldAt(value, pos) {
-    let ls = value.lastIndexOf('\n', pos - 1) + 1;
-    while (ls > 0 && /^[ \t]/.test(value.slice(ls))) ls = value.lastIndexOf('\n', ls - 2) + 1;
-    const m = value.slice(ls).match(/^([A-Za-z-]+):/);
-    return m ? m[1].toLowerCase() : '';
+    ta.setSelectionRange(start, end);
+    if (!document.execCommand('insertText', false, text)) ta.setRangeText(text, start, end, 'end');
   }
 
   // Gmail に宛先の候補を聞く
-  async function gmailSuggest(token) {
-    const root = state.draft.root;
+  async function gmailSuggest(root, token) {
     let input = root.querySelector('div[name="to"] input');
     if (input && !shown(input)) {
       const opener = root.querySelector('.aoD.hl');
@@ -2907,7 +3076,11 @@
       }));
     const sig = () => read().map((x) => x.email).join('|');
     const before = input.getAttribute('aria-expanded') === 'true' ? sig() : '';
-    const key = (type, k) => input.dispatchEvent(new KeyboardEvent(type, { key: k, bubbles: true }));
+    const key = (type, k) => {
+      const e = new KeyboardEvent(type, { key: k, bubbles: true });
+      ownKeys.add(e);
+      input.dispatchEvent(e);
+    };
     const last = token.slice(-1);
     input.value = token;
     key('keydown', last);
@@ -2931,601 +3104,73 @@
     return got;
   }
 
-  const formatAddr = ({ name, email }) => {
-    if (!name || name === email) return email;
-    const n = /[",<>@;:()[\]\\]/.test(name) ? `"${name.replace(/["\\]/g, '\\$&')}"` : name;
-    return `${n} <${email}>`;
-  };
-
-  async function draftTab() {
-    const d = state.draft;
-    const ta = d.ta;
-    const v = ta.value;
-    const pos = ta.selectionStart;
-    const all = v.split('\n');
-    const sep = all.indexOf(DRAFT_SEP);
-    const sepAt = all.slice(0, sep).join('\n').length + (sep > 0 ? 1 : 0);
-    // 本文では字下げ (タブ文字を入れる)
-    if (sep < 0 || pos >= sepAt || ta.selectionStart !== ta.selectionEnd) return replaceRange(pos, ta.selectionEnd, '\t');
-    const ls = v.lastIndexOf('\n', pos - 1) + 1;
-    const head = v.slice(ls, pos);
-    let token;
-    let start;
-    let cands;
-    if (!head.includes(':') && !/^[ \t]/.test(head)) {
-      // 行頭: 項目名を補完する
-      token = head;
-      start = ls;
-      cands = FIELD_NAMES.filter((f) => f.toLowerCase().startsWith(head.toLowerCase()));
-    } else {
-      if (!ADDRESS_FIELDS.includes(fieldAt(v, pos))) return;
-      const cut = Math.max(head.lastIndexOf(','), head.lastIndexOf('、'), head.indexOf(':'));
-      start = ls + cut + 1;
-      while (start < pos && /[ \t]/.test(v[start])) start++;
-      token = v.slice(start, pos);
-      if (!token) return echo(t('noMatch'), 'exm-warn');
-      echo(t('completing'));
-      let got;
-      d.completing = true;
-      try {
-        got = await gmailSuggest(token);
-      } finally {
-        d.completing = false;
-      }
-      ta.focus({ preventScroll: true });
-      ta.setSelectionRange(pos, pos);
-      if (state.draft !== d || ta.value !== v) return; // 待っている間に書き換えられた
-      if (!got) return echo(t('noButton'), 'exm-warn');
-      cands = [...new Set(got.map(formatAddr))];
-    }
-    if (!cands.length) return echo(t('noMatch'), 'exm-warn');
-    if (cands.length === 1) {
-      replaceRange(start, pos, cands[0]);
-      return echo(t('soleCompletion'));
-    }
-    d.comp = { start, end: pos, token, cands, idx: -1 };
-    renderCompletions();
-    echo(t('completionsHelp'));
-  }
-
-  // *Completions* を出している間のキー。TAB / Shift+TAB で候補を入れ替え、Enter で決め、C-g / Esc で取り消す
-  function completionKey(e) {
-    const d = state.draft;
-    const c = d.comp;
-    if (MODIFIERS.includes(e.key)) return true;
-    if (e.key === 'Tab') {
-      e.preventDefault();
-      const n = c.cands.length;
-      c.idx = e.shiftKey ? (c.idx <= 0 ? n - 1 : c.idx - 1) : (c.idx + 1) % n;
-      replaceRange(c.start, c.end, c.cands[c.idx]);
-      renderCompletions();
-      return true;
-    }
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      closeCompletions(false);
-      clearEcho();
-      return true;
-    }
-    if (e.key === 'Escape' || exmKeyName(e) === 'C-g') {
-      e.preventDefault();
-      closeCompletions(true);
-      echo(t('quit'));
-      return true;
-    }
-    closeCompletions(false); // ほかのキーは、選んだ候補のまま一覧を閉じて、ふつうに入力する
-    return false;
-  }
+  // 下書きの補完。候補の一覧は d.list に覚えておき、サマリを描き直すときも一覧のままにする
+  const draftCompleter = (d) =>
+    exmDraft.completer({
+      ta: d.ta,
+      replace: replaceRange,
+      suggest: async (token) => {
+        d.completing = true;
+        try {
+          const got = await gmailSuggest(d.root, token);
+          if (!got) echo(t('noButton'), 'exm-warn');
+          return got;
+        } finally {
+          d.completing = false;
+        }
+      },
+      show: (list) => {
+        d.list = list;
+        renderSummary();
+      },
+      echo,
+      t,
+      alive: () => state.draft === d,
+    });
 
   // 下書きバッファの Emacs 風のキー: C-c C-c 送信、C-c C-k 破棄、C-c C-z 保存して閉じる、C-x C-s 保存
   function draftKey(e) {
     e.stopPropagation();
     if (e.isComposing) return;
     const d = state.draft;
-    const k = e.key.toLowerCase();
     // 書き写しや送信の途中は打てないようにする (打った文字が裏の Gmail の欄に入ったり、書き写した内容とずれたりしないように)
     if (d.busy || d.sending) {
-      if (!MODIFIERS.includes(e.key)) e.preventDefault();
+      if (!exmKeys.isModifier(e)) e.preventDefault();
       return;
     }
-    if (d.comp && completionKey(e)) return;
-    if (repeatResize(e, 'message', d)) return e.preventDefault();
-    if (MODIFIERS.includes(e.key)) return;
-    // マウスや Shift+矢印で選んだときの Ctrl+C / Ctrl+X は、ふつうのコピー・切り取りにする。
-    // C-SPC のマークで選んでいるときは、C-x C-s などの始まり (Emacs と同じ)
     const name = exmKeyName(e);
-    if (!d.seq.length && (name === 'C-c' || name === 'C-x') && d.ta.selectionStart !== d.ta.selectionEnd && !d.markActive) {
-      d.last = null;
-      return;
-    }
-    // C-u や C-x の途中の C-g も、見せているリージョンをやめる
-    if (name === 'C-g') deactivateMark(d);
-    // C-u 4 a のように、C-u のあとの文字は、その数だけ打つ (Emacs と同じ)
-    const plain = !e.ctrlKey && !e.altKey && !e.metaKey;
-    if (d.uarg && !d.seq.length && plain && e.key.length === 1 && !(/^[0-9]$/.test(e.key) && d.uarg.digits != null)) {
-      e.preventDefault();
-      const n = d.uarg.n;
-      d.uarg = null;
-      clearEcho();
-      insertAtPoint(d, e.key.repeat(n));
-      d.last = null;
-      return;
-    }
-    // マークを見せている間は、矢印や Home / End でもリージョンを広げる (Shift 付きはブラウザのまま)
-    const arrow = plain && !e.shiftKey && !d.seq.length && d.uarg == null && d.markActive && ARROW_COMMANDS[e.key];
-    if (arrow) {
-      e.preventDefault();
-      COMMANDS[arrow]({ arg: null });
-      d.last = arrow;
-      return;
-    }
-    if (runKeymap(e, EXM_KEYMAP.draft, d, { where: 'message' })) return;
-    // キーマップにないキー (文字や Enter など) は、ふつうに入力させる。
-    // マークを見せていれば、選択を置き換えないように point に縮めてから (Emacs の既定と同じ。Backspace / Delete はリージョンを消す)
-    d.last = null;
-    if (!d.markActive || ['Backspace', 'Delete'].includes(e.key)) return;
-    if (e.key.length === 1 || ['Enter', 'Process'].includes(e.key) || e.keyCode === 229) deactivateMark(d);
-    // Ctrl+矢印や PageDown などはブラウザがカーソルを動かして選択を畳むので、リージョンを見せるのもやめる
-    else if (/^(Arrow|Page|Home|End)/.test(e.key)) d.markActive = false;
+    if (d.comp.key(e, name)) return;
+    if (repeatResize(e, 'message', d)) return e.preventDefault();
+    // テキストを選んでいるときの Ctrl+C / Ctrl+X は、ふつうのコピー・切り取りにする
+    if (!d.seq.length && (name === 'C-c' || name === 'C-x') && d.ta.selectionStart !== d.ta.selectionEnd) return;
+    runKeymap(e, EXM_KEYMAP.draft, d, { where: 'message' });
   }
 
-  // マークを見せている間の矢印 (Home / End は論理行の端)
-  const ARROW_COMMANDS = {
-    ArrowUp: 'previous-line',
-    ArrowDown: 'next-line',
-    ArrowLeft: 'backward-char',
-    ArrowRight: 'forward-char',
-    Home: 'beginning-of-line',
-    End: 'end-of-line',
-  };
-
-  // ---------- 下書きバッファの Emacs 風の編集 (位置の計算は edit-keys.js) ----------
-  //  マークは transient-mark-mode と同じ。C-SPC でマークを置くと、動かした範囲を選んで見せる (markActive)。
-  //  C-g、文字の入力、切り取りや貼り付け、クリックで見せるのをやめる (マークの位置は残り、C-x C-x や C-w で使える)。
-  //  切り取った文は kill ring (state.killRing。新しいものが先頭) に入れ、システムのクリップボードにも書く。
-  //  kill ring はページを開いている間だけ持ち、保存しない (メールの文を残さない)
-
-  const KILL_RING_MAX = 30;
-  const KILL_COMMANDS = new Set(['kill-line', 'kill-region', 'kill-word', 'backward-kill-word']);
-
-  // 選択を point に縮める
-  function collapse(d) {
-    const p = exmEdit.point(d.ta);
-    d.ta.setSelectionRange(p, p);
-  }
-  // リージョンを見せるのをやめて、選択を point に縮める
-  function deactivateMark(d) {
-    if (!d.markActive) return;
-    d.markActive = false;
-    collapse(d);
-  }
-
-  // [s, e) を text に置き換える (空なら消す)。execCommand なら元に戻せる。使えないときも input を起こす
-  // (下書きの「変更あり」とマークの追従は input で動く)
-  function replaceText(ta, s, e, text) {
-    // 空の範囲を消すことはない (execCommand('delete') は、選択が空だと前の 1 文字を消してしまう)
-    if (s === e && !text) return;
-    ta.setSelectionRange(s, e);
-    if (document.execCommand(text ? 'insertText' : 'delete', false, text)) return;
-    ta.setRangeText(text, s, e, 'end');
-    ta.dispatchEvent(new Event('input'));
-  }
-
-  // point を p へ動かす。リージョンを見せていれば、マークから p までを選ぶ
-  function gotoPoint(d, p) {
-    exmEdit.select(d.ta, d.markActive ? d.mark : null, p);
-    exmEdit.reveal(d.ta);
-  }
-
-  // 位置を計算して動かすコマンド。to(value, point, n) が行き先
-  const moveBy = (to) => ({ arg }) => {
-    const d = state.draft;
-    gotoPoint(d, to(d.ta.value, exmEdit.point(d.ta), arg ?? 1));
-  };
-  const times = (step) => (v, p, n) => {
-    for (let i = 0; i < n; i++) p = step(v, p);
-    return p;
-  };
-
-  // C-n / C-p。見た目の行で動かす (Chrome の getSelection().modify。続けて押す間の横の位置を Chrome が覚えている)
-  const lineMove = (dir) => ({ arg }) => {
-    const d = state.draft;
-    if (!d.markActive && d.ta.selectionStart !== d.ta.selectionEnd) collapse(d); // マウスなどで選んだ範囲は縮める
-    const sel = getSelection();
-    for (let i = 0; i < (arg ?? 1); i++) sel.modify(d.markActive ? 'extend' : 'move', dir, 'line');
-    exmEdit.reveal(d.ta);
-  };
-
-  // M-< / M->。リージョンを見せていなければ、もとの位置にマークを置く (Emacs と同じ)
-  const bufferEdge = (end) => () => {
-    const d = state.draft;
-    if (!d.markActive) {
-      d.mark = exmEdit.point(d.ta);
-      echo(t('markSet'));
-    }
-    gotoPoint(d, end ? d.ta.value.length : 0);
-  };
-
-  function setEditMark() {
-    const d = state.draft;
-    // 続けて押したら、見せるのをやめる (マークは残す)
-    if (d.markActive && d.last === 'set-mark') {
-      deactivateMark(d);
-      return echo(t('markDeactivated'));
-    }
-    const p = exmEdit.point(d.ta);
-    d.mark = p;
-    d.markActive = true;
-    d.ta.setSelectionRange(p, p);
-    echo(t('markSet'));
-  }
-
-  function exchangePointAndMark() {
-    const d = state.draft;
-    if (d.mark == null) return echo(t('noMark'), 'exm-warn');
-    const p = exmEdit.point(d.ta);
-    const to = d.mark;
-    d.mark = p;
-    d.markActive = true;
-    gotoPoint(d, to);
-  }
-
-  function markWholeBuffer() {
-    const d = state.draft;
-    d.mark = d.ta.value.length;
-    d.markActive = true;
-    gotoPoint(d, 0);
-  }
-
-  // リージョン [始まり, 終わり]。マウスなどで選んでいれば、その選択。なければマークから point まで (null はマークがない)
-  function region(d) {
-    const ta = d.ta;
-    if (ta.selectionStart !== ta.selectionEnd) return [ta.selectionStart, ta.selectionEnd];
-    if (d.mark == null) return null;
-    const p = ta.selectionStart;
-    return [Math.min(p, d.mark), Math.max(p, d.mark)];
-  }
-
-  // kill ring に入れる。chain なら、いちばん新しいものにつなぐ (C-k を続けて押したとき)。
-  // 前へ切り取るとき (M-DEL) は前に付ける
-  function pushKill(text, chain, before = false) {
-    const ring = state.killRing;
-    state.yankAt = 0;
-    // textarea は CRLF を LF にして入れるので、長さ (M-y で入れ替える範囲) が合うように先にそろえる
-    text = text.replace(/\r\n?/g, '\n');
-    if (chain && ring.length) ring[0] = before ? text + ring[0] : ring[0] + text;
-    else {
-      ring.unshift(text);
-      ring.length = Math.min(ring.length, KILL_RING_MAX);
-    }
-  }
-
-  // システムのクリップボードに書く。いま選んでいる範囲の copy を起こし、その中で書く文を差し替える (同期で書けて、許可も要らない)。
-  // 書けなかったときは Clipboard API で書く (書けなくても kill ring には残るので、知らせない)
-  let ownCopy = null;
-  function copyOut(text) {
-    ownCopy = text;
-    let done = false;
-    try {
-      done = document.execCommand('copy') && ownCopy == null;
-    } catch {
-      // 書けない
-    }
-    ownCopy = null;
-    if (!done) navigator.clipboard?.writeText(text).catch(() => {});
-  }
-
-  // 知らせて、コマンドが何もしなかったことにする (false を返すと、runKeymap は直前のコマンドを覚えない。
-  // 断られた切り取りのあとの切り取りは、前の 1 件につながない)
-  const fail = (key) => {
-    echo(t(key), 'exm-warn');
-    return false;
-  };
-
-  // [s, e) を切り取る。区切り行を壊すなら断る (Emacs の Text is read-only と同じく、何もしない)。
-  // 直前のコマンド (d.last。runKeymap はコマンドを呼んだ後で入れ替えるので、ここでは前のもの) も切り取りなら、
-  // kill ring の同じ 1 件につなぐ。切り取れたら真
-  function killText(d, s, e, before = false) {
-    const v = d.ta.value;
-    if (s === e) return false;
-    if (!sepIntact(v.slice(0, s) + v.slice(e))) return fail('readOnly');
-    pushKill(v.slice(s, e), KILL_COMMANDS.has(d.last), before);
-    d.markActive = false;
-    d.ta.setSelectionRange(s, e);
-    copyOut(state.killRing[0]);
-    replaceText(d.ta, s, e, '');
-    exmEdit.reveal(d.ta);
-    return true;
-  }
-
-  function killLine({ arg }) {
-    const d = state.draft;
-    deactivateMark(d);
-    const v = d.ta.value;
-    const p = exmEdit.point(d.ta);
-    if (arg != null && arg <= 0) return false;
-    if (p >= v.length) return fail('endOfBuffer');
-    return killText(d, p, exmEdit.killLineEnd(v, p, arg));
-  }
-
-  function killRegion() {
-    const d = state.draft;
-    const r = region(d);
-    if (!r) return fail('noMark');
-    return killText(d, r[0], r[1]);
-  }
-
-  function killWord({ arg }) {
-    const d = state.draft;
-    deactivateMark(d);
-    const p = exmEdit.point(d.ta);
-    return killText(d, p, exmEdit.forwardWord(d.ta.value, p, arg ?? 1));
-  }
-
-  function backwardKillWord({ arg }) {
-    const d = state.draft;
-    deactivateMark(d);
-    const p = exmEdit.point(d.ta);
-    return killText(d, exmEdit.backwardWord(d.ta.value, p, arg ?? 1), p, true);
-  }
-
-  // M-w。消さずに kill ring とクリップボードに入れ、リージョンを見せるのをやめる
-  function copyRegion() {
-    const d = state.draft;
-    const r = region(d);
-    if (!r) return fail('noMark');
-    const p = exmEdit.point(d.ta);
-    const text = d.ta.value.slice(r[0], r[1]);
-    d.markActive = false;
-    if (text) {
-      pushKill(text, false);
-      d.ta.setSelectionRange(r[0], r[1]);
-      copyOut(text);
-    }
-    d.ta.setSelectionRange(p, p);
-  }
-
-  // point に文を入れる (区切り行の中なら断る)。選んでいる範囲は置き換えない。入れたら真
-  function insertAtPoint(d, text) {
-    d.markActive = false;
-    collapse(d);
-    const ta = d.ta;
-    const p = ta.selectionStart;
-    const v = ta.value;
-    if (!sepIntact(v.slice(0, p) + text + v.slice(p))) return fail('readOnly');
-    replaceText(ta, p, p, text);
-    exmEdit.reveal(ta);
-    return true;
-  }
-
-  // C-y。入れた文の始まりにマークを置く (見せない。Emacs と同じ)。M-y で入れ替える範囲を d.yank に覚える
-  function yank() {
-    const d = state.draft;
-    const text = state.killRing[state.yankAt];
-    if (text == null) return fail('killRingEmpty');
-    const p = exmEdit.point(d.ta);
-    if (!insertAtPoint(d, text)) return false;
-    d.mark = p;
-    d.yank = { s: p, e: p + text.length };
-    return true;
-  }
-
-  // M-y。C-y (か M-y) の直後だけ、入れた文を kill ring の 1 つ前のものに入れ替える (最後まで行ったら最初に戻る)。
-  // 回した位置は覚えておき、次の C-y もそこから貼る (Emacs と同じ)
-  function yankPop() {
-    const d = state.draft;
-    const y = d.yank;
-    if (!['yank', 'yank-pop'].includes(d.last) || !y) return fail('notYank');
-    const ring = state.killRing;
-    const idx = (state.yankAt + 1) % ring.length;
-    const text = ring[idx];
-    const v = d.ta.value;
-    if (!sepIntact(v.slice(0, y.s) + text + v.slice(y.e))) return fail('readOnly');
-    replaceText(d.ta, y.s, y.e, text);
-    state.yankAt = idx;
-    d.mark = y.s;
-    d.yank = { s: y.s, e: y.s + text.length };
-    exmEdit.reveal(d.ta);
-    return true;
-  }
-
-  // C-d。リージョンを見せていれば、それを消す。kill ring には入れない
-  function deleteChar({ arg }) {
-    const d = state.draft;
-    const ta = d.ta;
-    const v = ta.value;
-    const s = ta.selectionStart;
-    let e = ta.selectionEnd;
-    if (s === e) {
-      if (s >= v.length) return fail('endOfBuffer');
-      e = times(exmEdit.nextChar)(v, s, arg ?? 1);
-    }
-    if (!sepIntact(v.slice(0, s) + v.slice(e))) return fail('readOnly');
-    d.markActive = false;
-    replaceText(ta, s, e, '');
-    exmEdit.reveal(ta);
-    return true;
-  }
-
-  // C-o。改行を入れて、カーソルは前に残す
-  function openLine({ arg }) {
-    const d = state.draft;
-    const p = exmEdit.point(d.ta);
-    if (!insertAtPoint(d, '\n'.repeat(arg ?? 1))) return false;
-    d.ta.setSelectionRange(p, p);
-    return true;
-  }
-
-  function undoEdit() {
-    const d = state.draft;
-    deactivateMark(d);
-    document.execCommand('undo');
-    exmEdit.reveal(d.ta);
-  }
-
-  const editCommands = {
-    'beginning-of-line': moveBy((v, p) => exmEdit.lineStart(v, p)),
-    'end-of-line': moveBy((v, p) => exmEdit.lineEnd(v, p)),
-    'forward-char': moveBy(times(exmEdit.nextChar)),
-    'backward-char': moveBy(times(exmEdit.prevChar)),
-    'forward-word': moveBy((v, p, n) => exmEdit.forwardWord(v, p, n)),
-    'backward-word': moveBy((v, p, n) => exmEdit.backwardWord(v, p, n)),
-    'next-line': lineMove('forward'),
-    'previous-line': lineMove('backward'),
-    'beginning-of-buffer': bufferEdge(false),
-    'end-of-buffer': bufferEdge(true),
-    'set-mark': setEditMark,
-    'exchange-point-and-mark': exchangePointAndMark,
-    'mark-whole-buffer': markWholeBuffer,
-    'kill-line': killLine,
-    'kill-region': killRegion,
-    'kill-word': killWord,
-    'backward-kill-word': backwardKillWord,
-    'copy-region': copyRegion,
-    yank,
-    'yank-pop': yankPop,
-    newline: ({ arg }) => insertAtPoint(state.draft, '\n'.repeat(arg ?? 1)),
-    'delete-char': deleteChar,
-    'open-line': openLine,
-    'undo-edit': undoEdit,
-  };
-
-  // ページの中でコピー・切り取りした文 (メッセージ欄で選んで Ctrl+C など) も kill ring に入れる。C-y で返信に貼れる
-  for (const type of ['copy', 'cut']) {
-    document.addEventListener(
-      type,
-      (e) => {
-        if (ownCopy != null) {
-          // 自分の切り取り (copyOut) のときは、kill ring の 1 件をそのままクリップボードに書く
-          e.clipboardData?.setData('text/plain', ownCopy);
-          e.preventDefault();
-          ownCopy = null;
-          return;
-        }
-        if (!state.on || !alive()) return;
-        const el = e.target;
-        if (isElement(el) && el.type === 'password') return;
-        const field = isElement(el) && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT');
-        const text = field ? el.value.slice(el.selectionStart ?? 0, el.selectionEnd ?? 0) : String(getSelection() || '');
-        if (text) pushKill(text, false);
+  // y / n で確かめる (exmMinibuffer)。やめたら、下書きを書いていれば下書きに戻す
+  function ask(question, yes, opts = {}) {
+    minibuffer.ask(question, yes, {
+      ...opts,
+      onCancel: () => {
+        if (state.view === 'draft' && state.draft?.ta.isConnected) state.draft.ta.focus({ preventScroll: true });
+        opts.onCancel?.();
       },
-      true,
-    );
-  }
-
-  // 区切り行 (--text follows this line--) は Emacs の読み取り専用の文字のように、変えたり消したりできなくする。
-  //  入力の前に、入力後の内容を計算して区切り行が崩れるなら止める。計算できない入力 (日本語の変換など) は、
-  //  入力の後で確かめて元に戻す
-  const sepIntact = (v) => v.split('\n').includes(DRAFT_SEP);
-  function protectSeparator(ta) {
-    let good = { value: ta.value, start: 0, end: 0 };
-    const deny = () => echo(t('readOnly'), 'exm-warn');
-    ta.addEventListener('beforeinput', (e) => {
-      const v = ta.value;
-      let s = ta.selectionStart;
-      let en = ta.selectionEnd;
-      good = { value: v, start: s, end: en };
-      const type = e.inputType;
-      let ins = '';
-      if (type.startsWith('insert')) {
-        if (type === 'insertLineBreak' || type === 'insertParagraph') ins = '\n';
-        else if (e.data != null) ins = e.data;
-        else if (e.dataTransfer) ins = e.dataTransfer.getData('text/plain');
-        else return; // 内容が分からない入力は、入力の後で確かめる
-      } else if (type.startsWith('delete') && s === en) {
-        const back = type.includes('Backward');
-        const lineStart = v.lastIndexOf('\n', s - 1) + 1;
-        let lineEnd = v.indexOf('\n', s);
-        if (lineEnd < 0) lineEnd = v.length;
-        if (type === 'deleteContentBackward') s = Math.max(0, s - 1);
-        else if (type === 'deleteContentForward') en = Math.min(v.length, en + 1);
-        else if (back) s = s === lineStart ? Math.max(0, s - 1) : lineStart; // 単語・行の削除は、多めに見積もる
-        else en = en === lineEnd ? Math.min(v.length, en + 1) : lineEnd;
-      } else if (!type.startsWith('delete')) return;
-      if (!sepIntact(v.slice(0, s) + ins + v.slice(en))) {
-        e.preventDefault();
-        deny();
-      }
-    });
-    ta.addEventListener('input', (e) => {
-      // 内容の分からない入力 (日本語の変換など) の後も、戻す先を新しくしておく
-      if (sepIntact(ta.value)) {
-        good = { value: ta.value, start: ta.selectionStart, end: ta.selectionEnd };
-        return;
-      }
-      e.stopImmediatePropagation();
-      ta.value = good.value;
-      ta.setSelectionRange(good.start, good.end);
-      deny();
-    });
-  }
-
-  // y / n で確かめる
-  // Emacs と同じ 2 種類の確認。
-  //  y-or-n-p: y か n を 1 文字押すだけ (送信)
-  //  yes-or-no-p: yes か no を入力して Enter (下書きの破棄。Wanderlust の C-c C-k と同じ)
-  function ask(question, yes, { full = false, onNo = null, onCancel = null } = {}) {
-    const back = () => {
-      if (state.view === 'draft' && state.draft?.ta.isConnected) state.draft.ta.focus({ preventScroll: true });
-      onCancel?.();
-    };
-    const no = () => {
-      if (onNo) return onNo();
-      echo(t('quit'));
-      back();
-    };
-    if (!full) {
-      return prompt(`${question} (y or n) `, {
-        single: (key) => (/^[yY]$/.test(key) ? true : /^[nN]$/.test(key) ? false : null),
-        onDone: (v) => (v ? yes() : no()),
-        onCancel: back,
-      });
-    }
-    prompt(`${question} (yes or no) `, {
-      onDone: (v) => {
-        const a = v.toLowerCase();
-        if (a === 'yes') yes();
-        else if (a === 'no') no();
-        else {
-          // yes / no 以外は、Emacs と同じく聞き直す
-          ask(question, yes, { full, onNo });
-          showHint(t('answerYesNo'));
-        }
-      },
-      onCancel: back,
     });
   }
 
   function draftSend() {
     const d = state.draft;
     if (d.sending) return echo(t('draftBusy'), 'exm-warn');
-    const v = parseDraft(d.ta.value);
-    const all = [...v.to, ...v.cc, ...v.bcc];
-    // 名前だけの宛先は、Gmail が候補のどれかに決めてしまうことがあるので送らない
-    const bare = all.find((a) => !a.includes('@'));
-    if (bare) return echo(t('needAddress', bare), 'exm-warn');
-    if (!all.length) return echo(t('noRecipient'), 'exm-warn');
-    const list = all.join(', ');
-    ask(`${t('askSend')} → ${list.length > 60 ? `${list.slice(0, 59)}…` : list}`, async () => {
+    const check = exmDraft.checkSend(d.ta.value);
+    if (check.error) return echo(t(...check.error), 'exm-warn');
+    ask(`${t('askSend')} → ${check.to}`, async () => {
       if (state.draft !== d || d.sending) return;
       state.cancel = false;
       d.sending = true;
       d.ta.readOnly = true;
       echo(t('sending'));
       try {
-        if (!pushed(await pushDraft())) return;
-        await sleep(300);
-        const btn = findUp(d.editor, '.T-I.aoO[role="button"]');
-        if (!btn) return echo(t('noButton'), 'exm-warn');
-        press(btn);
-        const gone = await waitFor(() => !d.editor.isConnected || !shown(d.editor), 10000);
-        if (gone) {
-          if (state.draft === d) closeDraft();
-          echo(t('sending') + t('done'));
-        } else {
-          // 宛先の誤りなどで送れなかった (Gmail のダイアログが出ている)
-          echo(t('sendFailed'), 'exm-warn');
-        }
+        const r = await sendDraft(d);
+        if (pushed(r.reason)) echo(t('sending') + t('done'));
       } finally {
         d.sending = false;
         d.ta.readOnly = false;
@@ -3536,12 +3181,7 @@
 
   function draftKill() {
     ask(t('askKill'), () => {
-      const d = state.draft;
-      const btn = d && findUp(d.editor, '.oh[role="button"]');
-      if (d?.editor.isConnected && !btn) return echo(t('noButton'), 'exm-warn');
-      if (btn) press(btn);
-      closeDraft();
-      echo(t('draftKilled'));
+      if (state.draft && pushed(killDraft(state.draft).reason)) echo(t('draftKilled'));
     }, { full: true });
   }
 
@@ -3555,16 +3195,48 @@
     d.sending = true; // 閉じるまで打てない (送信の途中と同じ扱い)
     d.ta.readOnly = true;
     try {
-      if (!pushed(await pushDraft())) return;
-      await sleep(300);
-      const close = d.root.closest('[role="dialog"]')?.querySelector('.Ha');
-      if (close) press(close);
-      if (state.draft === d) closeDraft();
-      echo(t('draftSaved'));
+      const r = await saveExitDraft(d);
+      if (pushed(r.reason)) echo(t('draftSaved'));
     } finally {
       d.sending = false;
       if (d.ta.isConnected) d.ta.readOnly = false;
     }
+  }
+
+  // 送信・破棄・保存して閉じる。画面内の下書きと専用ウィンドウの下書きで同じ。
+  // { ok, reason: できなかったわけ (exmDraft.FAILED), pressed: 送信ボタンを押した後か } を返し、できたら下書きを閉じる
+  const DRAFT_DONE = { send: 'sending', kill: 'draftKilled', saveExit: 'draftSaved' };
+
+  async function sendDraft(d, overwrite) {
+    const reason = await pushDraft(overwrite);
+    if (reason) return { ok: false, reason };
+    await sleep(300);
+    const btn = findUp(d.editor, '.T-I.aoO[role="button"]');
+    if (!btn) return { ok: false, reason: 'noButton' };
+    press(btn);
+    const gone = await waitFor(() => !d.editor.isConnected || !shown(d.editor), 10000);
+    // 宛先の誤りなどで送れなかった (Gmail のダイアログが出ている)
+    if (!gone) return { ok: false, reason: 'sendFailed', pressed: true };
+    if (state.draft === d) closeDraft();
+    return { ok: true };
+  }
+
+  function killDraft(d) {
+    const btn = findUp(d.editor, '.oh[role="button"]');
+    if (d.editor.isConnected && !btn) return { ok: false, reason: 'noButton' };
+    if (btn) press(btn);
+    closeDraft();
+    return { ok: true };
+  }
+
+  async function saveExitDraft(d, overwrite) {
+    const reason = await pushDraft(overwrite);
+    if (reason) return { ok: false, reason };
+    await sleep(300);
+    const close = d.root.closest('[role="dialog"]')?.querySelector('.Ha');
+    if (close) press(close);
+    if (state.draft === d) closeDraft();
+    return { ok: true };
   }
 
   // 返信・全員に返信・転送。スレッドを開いてから、下の返信ボタンを押す
@@ -3658,102 +3330,8 @@
 
   // ---------- ミニバッファ (エコー欄での入力) ----------
 
-  // ミニバッファの入力欄の右に、補完の候補や案内を出す
-  function showHint(text) {
-    let el = ui.echo.querySelector('.exm-hint');
-    if (!el) ui.echo.append((el = span('exm-hint', '')));
-    el.textContent = text ? `  [${text}]` : '';
-  }
-
-  function prompt(label, { complete, onDone, onCancel, single, initial = '' }) {
-    const input = h('input', { class: 'exm-input', type: 'text', spellcheck: 'false', autocomplete: 'off' });
-    input.value = initial;
-    // 1 文字で答える確認では、日本語入力が始まらないように読み取り専用にする (キーは届く)
-    if (single) input.readOnly = true;
-    state.mini = {}; // 入力中のしるし (どの入力かは、このオブジェクトで見分ける)
-    ui.echo.className = 'exm-echo';
-    ui.echo.replaceChildren(span('exm-prompt', label), input);
-    const finish = (value) => {
-      state.mini = null;
-      ui.echo.replaceChildren();
-      ui.root.focus({ preventScroll: true });
-      if (value != null) onDone(value);
-      else onCancel?.();
-    };
-    const quitKey = (e) => e.key === 'Escape' || (e.ctrlKey && (e.key.toLowerCase() === 'g' || (e.key === 'Process' && e.code === 'KeyG')));
-    input.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      // y-or-n-p: 1 文字で答える。入力欄には何も入れず、Enter でも決めない。
-      // 日本語入力がオンでも答えられるように、文字ではなくキーの位置 (KeyY / KeyN) で見る
-      if (single) {
-        e.preventDefault();
-        if (quitKey(e)) {
-          finish(null);
-          echo(t('quit'));
-          return;
-        }
-        if (MODIFIERS.includes(e.key) || e.ctrlKey || e.altKey || e.metaKey) return;
-        // ふだんは押した文字で見る (配列が違っても y は y)。日本語入力中 (Process) や全角の文字のときだけ、キーの位置で見る
-        let k = e.key;
-        if (!/^[\x21-\x7e]$/.test(k)) k = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : k.normalize('NFKC');
-        const v = single(k);
-        if (v == null) showHint(t('answerYN'));
-        else finish(v);
-        return;
-      }
-      if (e.isComposing) return;
-      if (miniEditKey(e, input)) return;
-      if (e.key === 'Enter') finish(input.value.trim());
-      else if (quitKey(e)) {
-        e.preventDefault();
-        finish(null);
-        echo(t('quit'));
-      } else if (e.key === 'Tab' && complete) {
-        e.preventDefault();
-        const { value, hint } = complete(input.value);
-        input.value = value;
-        showHint(hint || '');
-      }
-    });
-    input.addEventListener('keypress', (e) => e.stopPropagation());
-    // 欄からフォーカスが外れたら取り消す (すぐ後に別の入力が始まっていたら、そちらは取り消さない)
-    input.addEventListener('blur', () => {
-      const mine = state.mini;
-      if (mine) setTimeout(() => state.mini === mine && finish(null), 0);
-    });
-    input.focus();
-    // 初期値があれば、カーソルは末尾に (そのまま書き足せるように)
-    if (initial) input.setSelectionRange(initial.length, initial.length);
-  }
-
-  // ミニバッファの入力欄での Emacs の編集キー (1 行なので、行の移動とマークはない)。
-  // ブラウザの画面を開く Ctrl キー (専用ウィンドウの C-w / C-n など) は、割り当てがなくても止める。キーを使ったら真
-  const MINI_MOVE = {
-    'C-a': () => 0,
-    'C-e': (v) => v.length,
-    'C-f': exmEdit.nextChar,
-    'C-b': exmEdit.prevChar,
-    'M-f': (v, p) => exmEdit.forwardWord(v, p),
-    'M-b': (v, p) => exmEdit.backwardWord(v, p),
-  };
-  function miniEditKey(e, input) {
-    const name = exmKeyName(e);
-    const v = input.value;
-    const p = input.selectionStart;
-    if (MINI_MOVE[name]) {
-      const to = MINI_MOVE[name](v, p);
-      input.setSelectionRange(to, to);
-    } else if (name === 'C-k') {
-      if (p < v.length) pushKill(v.slice(p), false);
-      replaceText(input, p, v.length, '');
-    } else if (name === 'C-d') replaceText(input, p, input.selectionEnd > p ? input.selectionEnd : exmEdit.nextChar(v, p), '');
-    else if (name === 'C-y') {
-      const text = state.killRing[state.yankAt];
-      if (text != null) replaceText(input, p, input.selectionEnd, text.replace(/\n/g, ' '));
-    } else if (!browserCtrl(e)) return false;
-    e.preventDefault();
-    return true;
-  }
+  let minibuffer = null; // 入力と確認 (keymap.js の exmMinibuffer)。エコー欄ができたら作る (setOn)
+  const prompt = (label, opts) => minibuffer.prompt(label, opts);
 
   function gotoFolder() {
     const names = state.folders.map((f) => f.name);
@@ -3875,23 +3453,14 @@
     widen: resizeCommand('}'),
     narrow: resizeCommand('{'),
     taller: resizeCommand('^'),
-    quit: () => {
-      // 下書きでは、見せているリージョンもやめる (Emacs の keyboard-quit と同じ)
-      if (state.view === 'draft' && state.draft) deactivateMark(state.draft);
-      echo(t('quit'));
-    },
-    'own-window': ownWindow,
+    quit: () => echo(t('quit')),
     // 下書きバッファ
-    ...editCommands,
-    complete: () => {
-      deactivateMark(state.draft);
-      draftTab();
-    },
     send: () => draftSend(),
     kill: () => draftKill(),
     'save-exit': () => draftSaveExit(),
     save: () => draftSave(),
     'back-to-gmail': () => setOn(false), // 下書きを書き写して Gmail の画面に戻る
+    complete: () => state.draft.comp.complete(),
     ignore: () => {},
   };
 
@@ -3904,80 +3473,24 @@
     state.focus === 'folder' && (entry === EXM_KEYMAP.summary.m || SUMMARY_ONLY.has(entry)) ? t('summaryOnly') : '';
 
   // Emacs の癖で押しがちな Ctrl キーのうち、ブラウザが別の画面を開くもの (C-u ソースの表示、C-s 保存、C-p 印刷、
-  // C-o ファイルを開く、C-d ブックマーク、C-h 履歴、C-j ダウンロード、C-w と C-n は専用ウィンドウで、ウィンドウを閉じる・開く)。
-  // 割り当てがなくてもブラウザには渡さない
-  const BROWSER_CTRL = new Set(['u', 's', 'p', 'o', 'd', 'h', 'j', 'w', 'n']);
+  // C-o ファイルを開く、C-d ブックマーク、C-h 履歴、C-j ダウンロード)。割り当てがなくてもブラウザには渡さない
+  const BROWSER_CTRL = new Set(['u', 's', 'p', 'o', 'd', 'h', 'j']);
   const browserCtrl = (e) => e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && BROWSER_CTRL.has(e.key.toLowerCase());
 
-  // キーマップ map を、押したキーでたどる (Emacs と同じ)。続きのキーマップに来たら次のキーを待ち (エコー欄に C-x- のように出す)、
-  // コマンドに来たら実行する。途中の C-g はやめる。holder は待っているキー (seq) と C-u の引数 (uarg) を覚えておくところ。
-  // C-u は引数 4 (続けて押すと 16、64…)、C-u のあとの数字はその数 (C-u 3 j)。refuse(entry) が文言を返したら、そのキーは使わない。
-  // キーを使ったら true (ブラウザや Gmail には渡さない)
-  const ARG_MAX = 9999;
-  function runKeymap(e, map, holder, { where, refuse } = {}) {
-    if (MODIFIERS.includes(e.key)) return false;
-    const name = exmKeyName(e);
-    const pending = holder.seq.length > 0 || holder.uarg != null;
-    const typed = () => [holder.uarg?.text, ...holder.seq].filter(Boolean).join(' ');
-    const reset = () => {
-      holder.seq = [];
-      holder.uarg = null;
-    };
-    const node = holder.seq.reduce((m, k) => m[k], map);
-    const entry = Object.hasOwn(node, name) ? node[name] : undefined;
-    if (!entry && !pending) {
-      if (!browserCtrl(e)) return false;
-      e.preventDefault();
-      holder.last = null;
-      echo(t('undefinedKey', name), 'exm-warn');
-      return true;
-    }
-    e.preventDefault();
-    // C-u の引数 { text: エコー欄に出す文字, n: 数, digits: 打った数字 ('' はまだ。null は数の終わり) }。
-    // 数字のあとの C-u は数の終わりで、そのあとの数字はふつうのキー (Emacs と同じ)。大きすぎる数は ARG_MAX にする
-    const u = holder.uarg;
-    if (entry === 'universal-argument') {
-      if (!u) holder.uarg = { text: 'C-u', n: 4, digits: '' };
-      else if (u.digits === '') holder.uarg = { text: `${u.text} C-u`, n: Math.min(u.n * 4, ARG_MAX), digits: '' };
-      else holder.uarg = { ...u, text: `${u.text} C-u`, digits: null };
-      echo(`${typed()}-`);
-      return true;
-    }
-    if (u && u.digits != null && !holder.seq.length && /^[0-9]$/.test(name)) {
-      const digits = u.digits + name;
-      holder.uarg = { text: `${u.text} ${name}`, n: Math.min(Number(digits), ARG_MAX), digits };
-      echo(`${typed()}-`);
-      return true;
-    }
-    if (name === 'C-g' && pending) {
-      reset();
-      echo(t('quit'));
-      return true;
-    }
-    if (!entry) {
-      const keys = `${typed()} ${name}`;
-      reset();
-      holder.last = null;
-      echo(t('undefinedKey', keys), 'exm-warn');
-      return true;
-    }
-    const refused = refuse?.(entry);
-    if (refused) {
-      reset();
-      echo(refused, 'exm-warn');
-      return true;
-    }
-    if (typeof entry === 'object') {
-      holder.seq.push(name);
-      echo(`${typed()}-`);
-      return true;
-    }
-    reset();
-    clearEcho();
-    // 直前のコマンド (下書きの C-k を続けたときや M-y で使う)。何もしなかったコマンド (false を返したもの) は覚えない
-    holder.last = COMMANDS[entry]({ arg: u ? u.n : null, where, holder }) === false ? null : entry;
-    return true;
-  }
+  // キーマップ map を、押したキーでたどってコマンドを動かす (keymap.js)。holder は state か下書き。refuse(entry) が文言を返したら、そのキーは使わない
+  const runKeymap = (e, map, holder, { where, refuse } = {}) =>
+    exmKeys.run(e, map, holder, {
+      name: exmKeyName(e),
+      echo,
+      t,
+      refuse,
+      block: browserCtrl,
+      undefinedKey: (seq) => echo(t('undefinedKey', seq), 'exm-warn'),
+      exec: (cmd, arg) => {
+        clearEcho();
+        COMMANDS[cmd]({ arg, where, holder });
+      },
+    });
 
   // 要素か。キーの一覧の別ウィンドウの要素は別のウィンドウの Element なので、instanceof Element では見分けられない
   const isElement = (el) => el?.nodeType === Node.ELEMENT_NODE;
@@ -3994,22 +3507,23 @@
     // 拡張機能を更新・再読み込みしたあとに残った古いスクリプトは、画面を片づけて何もしない
     if (ownKeys.has(e)) return; // Gmail のメニューへ自分で送ったキー
     if (!alive()) {
-      const cleanUp = () => {
-        ui?.root.remove();
-        ui?.pill.remove();
-        helpWin?.close();
-        html.classList.remove('exm-on', 'exm-drafting', 'exm-driving');
-        state.on = false;
-      };
-      // 書きかけの下書きは、片づける前に Gmail の作成ウィンドウへ書き写す
-      if (state.draft?.dirty) pushDraft().finally(cleanUp);
-      else cleanUp();
+      retire();
+      if (state.on && state.draft?.link && !leftover) {
+        // 書き写している途中。フォーカスは作成ウィンドウにあるので、打った文字がメールに入らないようにする
+        if (!exmKeys.isModifier(e)) e.preventDefault();
+        e.stopImmediatePropagation();
+      } else if (leftover && e.key === '`' && (!editing(e.target) || ui.root.contains(e.target))) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        showLeftover(!state.on);
+        // 残した文はコピーできればよいので、ほかのキーは Gmail のショートカットに渡さないだけ
+      } else if (leftover && state.on) e.stopImmediatePropagation();
       return;
     }
     // 印を実行している途中は、ほかの操作をしない (C-g で残りをやめる)。
     // Gmail のメニューを開くとフォーカスがその絞り込み欄へ移るので、入力欄を見るより前に止める
     if (state.on && state.busy) {
-      if (MODIFIERS.includes(e.key)) return;
+      if (exmKeys.isModifier(e)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       if (e.ctrlKey && (e.key.toLowerCase() === 'g' || (e.key === 'Process' && e.code === 'KeyG'))) {
@@ -4025,14 +3539,22 @@
     // Gmail 自身のダイアログ (「送信できません」など) は、Gmail のキー操作のまま使えるようにする
     if (gmailDialog(e.target)) return;
     // 書き写しの途中は、裏の Gmail の欄にフォーカスがあっても打てないようにする
-    if (state.on && (state.draft?.busy || state.draft?.sending || state.opening) && !MODIFIERS.includes(e.key)) {
+    if (state.on && (state.draft?.busy || state.draft?.sending || windowRunning() || state.opening) && !exmKeys.isModifier(e)) {
       e.preventDefault();
       e.stopImmediatePropagation();
+      if (windowRunning()) echo(t('draftBusy'), 'exm-warn');
       // 作成ウィンドウを開くのを待っている間は、C-g でやめられる
       if (state.opening && e.ctrlKey && e.key.toLowerCase() === 'g') {
         state.cancel = true;
         echo(t('quit'));
       }
+      return;
+    }
+    // 専用ウィンドウの下書きの作成ウィンドウは裏にある。フォーカスが残っていたら、メールの本文に入れずに端末風の画面へ戻す
+    if (state.on && state.draft?.link && isElement(e.target) && state.draft.root.contains(e.target) && !exmKeys.isModifier(e)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      ui.root.focus({ preventScroll: true });
       return;
     }
     if (editing(e.target)) return;
@@ -4047,7 +3569,7 @@
     // Command と AltGr (Ctrl と Alt が同時) のキーはブラウザに渡す。Alt のキーは、キーマップにある M- のキーだけ取る
     // (Alt+D などのブラウザの操作を奪わない。m や C-u の続きの途中なら、続きを取り消して渡す)
     if (e.metaKey || (e.altKey && (e.ctrlKey || e.getModifierState?.('AltGraph')))) return;
-    if (e.altKey && !MODIFIERS.includes(e.key)) {
+    if (e.altKey && !exmKeys.isModifier(e)) {
       if (resetKeys(state)) return clearEcho();
       if (!Object.hasOwn(EXM_KEYMAP.summary, exmKeyName(e))) return;
       // 下書きを書いている間にフォーカスが下書きの外にあれば、印は付けずに下書きに戻す (下の文字のキーと同じ)
@@ -4060,7 +3582,7 @@
       if (runKeymap(e, EXM_KEYMAP.summary, state, { where: state.focus, refuse: summaryOnly })) e.stopImmediatePropagation();
       return;
     }
-    if (MODIFIERS.includes(e.key)) return;
+    if (exmKeys.isModifier(e)) return;
     // 下書きを書いている間に、フォーカスが下書きの外 (モード行のクリックなど) にあるとき。
     // サマリのキーでメッセージ欄を描き換えると下書きが消えるので、キーは捨てて下書きに戻す (C-? だけは使える)
     if (state.view === 'draft' && state.draft?.ta.isConnected && !exmHelpWindowKey(e)) {
@@ -4090,18 +3612,13 @@
   }
   addEventListener('keydown', onKeydown, true);
 
-  // 書き写していない下書きがあるときは、タブやウィンドウを閉じる前に確かめる (C-w の押し間違いなどで消えないように)
-  addEventListener('beforeunload', (e) => {
-    if (alive() && state.draft?.dirty) e.preventDefault();
-  });
-
   for (const type of ['keypress', 'keyup']) {
     addEventListener(
       type,
       (e) => {
         if (ownKeys.has(e)) return; // Gmail のメニューへ自分で送ったキー
         // 印を実行している途中は、Gmail のメニューの絞り込み欄にも渡さない (keydown と同じ)
-        if (state.on && state.busy && !MODIFIERS.includes(e.key)) {
+        if (state.on && state.busy && !exmKeys.isModifier(e)) {
           e.preventDefault();
           e.stopImmediatePropagation();
           return;
@@ -4141,6 +3658,16 @@
       sendResponse({ ok: true }); // 届いたことを返す (返さないと、設定画面まで開くことがある)
     }
     return false;
+  });
+
+  // 専用ウィンドウの下書き (draft.html) がつなぎに来た。いまの下書きのウィンドウでなければ断る
+  chrome.runtime.onConnect.addListener((port) => {
+    if (port.name !== 'exm-draft') return;
+    const hello = (m) => {
+      port.onMessage.removeListener(hello);
+      if (!state.draft?.link?.accept(port, m.key)) port.postMessage({ type: 'reject' });
+    };
+    port.onMessage.addListener(hello);
   });
 
   chrome.storage.sync.get(EXM_DEFAULTS, (s) => {

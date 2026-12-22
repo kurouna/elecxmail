@@ -12,6 +12,12 @@
 //   fontSize, theme, htmlDark   設定
 //   rejectSet=1      chrome.storage.sync.set を失敗させる
 //   pip=1            Document Picture-in-Picture のウィンドウの代わりに、iframe を開く
+//   dw=1             下書きを専用ウィンドウで開く (ページの中の iframe に draftpage.html を出す)
+//   nobuf=1          下書きバッファを使わない
+//   nowin=1          専用ウィンドウを開けない
+//   incognito=1      シークレットウィンドウ
+//   inline=1         返信の入力欄が、作成ウィンドウに移らない (インラインのまま)
+//   deaf=1           送信ボタンを押しても送れない (作成ウィンドウが残る)
 //   hash=#...        Gmail を開いたときの # (エンコードして渡す)
 //   pickdefault=tomorrow  「日付と時間を選択」の日付の欄に、最初から明日の日付を入れる (夜遅くの Gmail)
 //   nocancel=1       「日付と時間を選択」に「キャンセル」がない
@@ -668,9 +674,10 @@
     const send = el('div', { class: 'T-I aoO', role: 'button', text: 'send' });
     const discard = el('div', { class: 'oh', role: 'button', text: 'discard' });
     const close = el('button', { class: 'Ha', text: 'close' });
-    const dialog = el('div', { role: 'dialog', class: 'compose' }, opener, ccOpener, bccOpener, toBox, ccBox, bccBox, el('input', { name: 'subjectbox', value: reply ? reply.subject : '' }), editorEl(reply), discard, send, close, lb);
+    const dialog = el('div', { role: reply && q.get('inline') ? 'region' : 'dialog', class: 'compose' }, opener, ccOpener, bccOpener, toBox, ccBox, bccBox, el('input', { name: 'subjectbox', value: reply ? reply.subject : '' }), editorEl(reply), discard, send, close, lb);
     send.addEventListener('click', () => {
       fx.sent++;
+      if (q.get('deaf')) return;
       setTimeout(() => dialog.remove(), 100);
     });
     discard.addEventListener('click', () => {
@@ -732,6 +739,8 @@
   const stored = {};
   for (const k of ['fontSize', 'theme']) if (q.get(k)) stored[k] = k === 'fontSize' ? Number(q.get(k)) : q.get(k);
   if (q.get('htmlDark')) stored.htmlDark = true;
+  if (q.get('dw')) stored.draftWindow = true;
+  if (q.get('nobuf')) stored.draftBuffer = false;
   fx.changeListeners = [];
   fx.messages = [];
   // 本物の documentPictureInPicture は読み取り専用なので、defineProperty で差し替える (pip=1 でないときは「ない」ことにする)
@@ -746,15 +755,91 @@
       },
     } });
   } else Object.defineProperty(window, 'documentPictureInPicture', { configurable: true, value: undefined });
+  // 専用ウィンドウの代わりの iframe。Port は、少し遅れて届く偽物でつなぐ。
+  //  fx.win: いちばん新しいウィンドウ、fx.wins: 開いたもの全部、fx.fronted: 手前に出した順 ('tab' か 'win')、
+  //  fx.wire(送り手 ('tab' か 'win'), メッセージ): 真を返すと、そのメッセージは届かない
+  fx.wins = [];
+  fx.fronted = [];
+  fx.wire = null;
+  fx.openWindow = (key) => {
+    const f = el('iframe', { class: 'fake-win', src: `/draftpage.html?tab=1&key=${encodeURIComponent(key)}`, style: 'position:fixed;right:0;bottom:0;width:760px;height:500px;z-index:2147483647' });
+    f.closed = false;
+    f.ports = [];
+    fx.wins.push(f);
+    document.body.append(f);
+    fx.win = f.contentWindow;
+    return f;
+  };
+  // ウィンドウが閉じた (× を押した、window.close() した)
+  fx.closeWindow = (f = fx.wins.at(-1)) => {
+    f.closed = true;
+    for (const p of f.ports) p.disconnect();
+    f.remove();
+  };
+  fx.connect = (f) => {
+    const sides = ['win', 'tab'].map((who) => ({ who, dead: false, message: [], gone: [] }));
+    const port = (me, other) => ({
+      name: 'exm-draft',
+      onMessage: { addListener: (fn) => me.message.push(fn), removeListener: (fn) => me.message.splice(me.message.indexOf(fn), 1) },
+      onDisconnect: { addListener: (fn) => me.gone.push(fn) },
+      postMessage(m) {
+        if (me.dead) throw new Error('disconnected port');
+        const copy = JSON.parse(JSON.stringify(m));
+        if (!fx.wire?.(me.who, copy)) setTimeout(() => !other.dead && [...other.message].forEach((fn) => fn(copy)));
+      },
+      disconnect() {
+        me.dead = true;
+        setTimeout(() => {
+          if (other.dead) return;
+          other.dead = true;
+          other.gone.forEach((fn) => fn());
+        });
+      },
+    });
+    const win = port(sides[0], sides[1]);
+    f.ports.push(win);
+    fx.tabPort = port(sides[1], sides[0]);
+    setTimeout(() => fx.onConnect(fx.tabPort));
+    return win;
+  };
+  // draftpage.html に渡す chrome
+  fx.windowChrome = (w) => {
+    const f = fx.wins.find((x) => x.contentWindow === w);
+    w.close = () => fx.closeWindow(f);
+    return {
+      runtime: { id: 'fixture', sendMessage: (m) => Promise.resolve(void fx.messages.push(m)) },
+      i18n: { getMessage },
+      storage: { sync: fake.storage.sync, local: { set: async (v) => (fx.place = v) }, onChanged: { addListener() {} } },
+      tabs: {
+        connect: () => fx.connect(f),
+        update: async () => {
+          fx.fronted.push('tab');
+          return { windowId: 1 };
+        },
+      },
+      windows: {
+        getCurrent: async () => ({ id: 9 }),
+        update: async (id) => void (id === 9 && fx.fronted.push('win')),
+        onBoundsChanged: { addListener: (fn) => (fx.onBounds = fn) },
+      },
+    };
+  };
   const fake = {
     runtime: {
       id: 'fixture',
       sendMessage: (m) => {
         fx.messages.push(m);
+        if (m.type === 'exm-draft-open') {
+          if (q.get('nowin')) return Promise.resolve({ ok: false });
+          fx.openWindow(m.key);
+          return Promise.resolve({ ok: true });
+        }
         return Promise.resolve();
       },
       onMessage: { addListener: (fn) => (fx.listener = fn) },
+      onConnect: { addListener: (fn) => (fx.onConnect = fn) },
     },
+    extension: { inIncognitoContext: !!q.get('incognito') },
     i18n: { getMessage },
     storage: {
       sync: {
@@ -772,12 +857,12 @@
   fx.chrome = fake;
   new Function('chrome', scripts.join('\n'))(fake);
   // テストで使うキーの一覧 (help-keys.js の EXM_HELP)
-  const keyData = new Function(`${await get('help-keys.js')}\nreturn { EXM_HELP, EXM_KEYMAP, exmHelpKeys };`)();
+  const keyData = new Function(`${await get('help-keys.js')}\nreturn { EXM_HELP, EXM_KEYMAP, exmHelpRows };`)();
   // 下書きの編集の部品 (edit-keys.js) の純粋な関数を、テストから直接呼べるようにする
   fx.exmEdit = new Function(`${await get('edit-keys.js')}\nreturn exmEdit;`)();
   window.EXM_KEYMAP = keyData.EXM_KEYMAP;
   window.EXM_HELP_CMDS = keyData.EXM_HELP;
-  window.EXM_HELP_ROWS = keyData.EXM_HELP.map(([k, cmds]) => (cmds ? [k, keyData.exmHelpKeys(cmds)] : [k]));
+  window.EXM_HELP_ROWS = keyData.exmHelpRows(false).map(([k, ks]) => (ks ? [k, ks] : [k]));
   await new Promise((r) => setTimeout(r, 500));
   window.__ready = true;
 })();

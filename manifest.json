@@ -13,13 +13,14 @@
     "128": "icons/128.png"
   },
   "permissions": ["storage"],
+  "optional_permissions": ["clipboardRead"],
   "background": {
     "service_worker": "background.js"
   },
   "content_scripts": [
     {
       "matches": ["https://mail.google.com/*"],
-      "js": ["defaults.js", "help-keys.js", "edit-keys.js", "content.js"],
+      "js": ["defaults.js", "help-keys.js", "keymap.js", "draft-text.js", "draft-link.js", "content.js"],
       "css": ["elecxmail.css"],
       "run_at": "document_idle"
     }

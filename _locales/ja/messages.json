@@ -849,6 +849,60 @@
   "help_prevDest": {
     "message": "前回の行き先で、聞かずに印 o / O を付ける"
   },
+  "draftWindowOpening": {
+    "message": "専用ウィンドウを開いています..."
+  },
+  "draftWindowOpened": {
+    "message": "専用ウィンドウで下書きを開きました。w でウィンドウを手前に出します。"
+  },
+  "draftWindowFocused": {
+    "message": "書きかけの下書きがあります。専用ウィンドウを手前に出しました (C-c C-k で破棄)"
+  },
+  "draftWindowFailed": {
+    "message": "専用ウィンドウを開けなかったので、ここに下書きを出します (Emacs の編集キーは使えません)"
+  },
+  "draftWindowClosed": {
+    "message": "下書きを残しました。w で続きを書けます。"
+  },
+  "draftWindowMode": {
+    "message": "下書きを専用ウィンドウで編集中: w"
+  },
+  "draftWindowKept": {
+    "message": "書きかけの下書き: w"
+  },
+  "draftLeftover": {
+    "message": "elecxmail が更新されました。この文は Gmail に書き写せていません。コピーしてから、タブを再読み込みしてください (` で Gmail の画面と切り替え)"
+  },
+  "draftFailed": {
+    "message": "できませんでした"
+  },
+  "draftWorking": {
+    "message": "Gmail に書き写しています..."
+  },
+  "draftTabBusy": {
+    "message": "Gmail のタブが別の操作中です。終わってからもう一度押してください"
+  },
+  "draftNoReply": {
+    "message": "Gmail のタブから返事がありません。文はここに残っています"
+  },
+  "draftLost": {
+    "message": "Gmail とのつながりが切れました。送信はできません。C-x h M-w で全文をコピーできます"
+  },
+  "draftDisconnected": {
+    "message": "切断"
+  },
+  "draftNotSent": {
+    "message": "Gmail とのつながりが切れました。メールは送っていません"
+  },
+  "draftMaybeSent": {
+    "message": "Gmail とのつながりが切れました。送れたか分かりません。Gmail の送信済みを確かめてください"
+  },
+  "pushChanged": {
+    "message": "Gmail の作成ウィンドウの本文が変わっているので、書き写していません。w の下書きで C-x C-s を押すと上書きできます。もう一度 ` (下書きでは C-c `) で、書き写さずに Gmail の画面に戻ります"
+  },
+  "askOverwrite": {
+    "message": "Gmail の下書きの本文が変わっています。この文で上書きしますか?"
+  },
   "markSet": {
     "message": "マークを設定しました (Mark set)"
   },
@@ -864,14 +918,8 @@
   "endOfBuffer": {
     "message": "バッファの末尾です (End of buffer)"
   },
-  "ownWindowOn": {
-    "message": "専用ウィンドウに移しました。C-n や C-w も使えます。C-c w でもとのウィンドウに戻します"
-  },
-  "ownWindowOff": {
-    "message": "ふつうのウィンドウに戻しました"
-  },
-  "ownWindowFailed": {
-    "message": "ウィンドウを移せませんでした"
+  "notYank": {
+    "message": "直前のコマンドが C-y ではありません (Previous command was not a yank)"
   },
   "help_editMove": {
     "message": "行頭 / 行末 / 1 文字右 / 1 文字左 / 次の行 / 前の行"
@@ -892,18 +940,54 @@
     "message": "リージョンをコピー"
   },
   "help_editYank": {
-    "message": "切り取った文やコピーした文を貼る / 直後に押すと 1 つ前のものに入れ替える (ほかのアプリの文は C-v)"
+    "message": "切り取った文やコピーした文を貼る / 直後に押すと 1 つ前のものに入れ替える"
   },
   "help_editDelete": {
     "message": "1 文字消す / 改行を入れる (カーソルは動かさない) / 改行"
   },
   "help_editUndo": {
-    "message": "元に戻す (やり直しは Ctrl+Shift+Z)"
+    "message": "元に戻す"
   },
-  "help_ownWindow": {
-    "message": "専用ウィンドウに移す / 戻す (Windows などのタブでは、C-n と C-w をブラウザが先に取るため)"
+  "optDraftWindow": {
+    "message": "下書きを専用ウィンドウで開き、Emacs の編集キーを使う"
   },
-  "notYank": {
-    "message": "直前のコマンドが C-y ではありません (Previous command was not a yank)"
+  "optDraftWindowHint": {
+    "message": "C-n や C-w も使えるように、タブのないウィンドウで開きます。オフなら画面内の下書きのままで、文字の編集はブラウザの操作です。次に書くメールから変わります。"
+  },
+  "optClipboard": {
+    "message": "C-y で、ほかのアプリでコピーした文も貼るには、クリップボードの読み取りの許可が要ります (C-y を押したときだけ読みます)。"
+  },
+  "optClipboardAllow": {
+    "message": "クリップボードの読み取りを許可"
+  },
+  "draftWindowHelp": {
+    "message": "C-c C-c で送信、C-c C-k で破棄、C-c C-z で保存して閉じる、C-x C-s で保存。C-? でキーの一覧。"
+  },
+  "sendFailedWindow": {
+    "message": "送信できませんでした。Gmail の表示を確かめてください。下書きは専用ウィンドウに残っています (w)"
+  },
+  "draftCannotQuit": {
+    "message": "途中ではやめられません。Gmail の処理が終わるのを待っています..."
+  },
+  "killRingNoClipboard": {
+    "message": "kill ring は空です。ほかのアプリの文は C-v で貼れます (設定で許可すると C-y でも貼れます)"
+  },
+  "regionCopied": {
+    "message": "リージョンをコピーしました"
+  },
+  "help_editPara": {
+    "message": "前の段落 / 次の段落 / 字下げの後ろ"
+  },
+  "help_editFix": {
+    "message": "前後の文字を入れ替える / 前後の空白を消す / 前の行とつなぐ"
+  },
+  "help_editCase": {
+    "message": "単語を大文字 / 小文字 / 先頭だけ大文字にする"
+  },
+  "help_editRedo": {
+    "message": "やり直す"
+  },
+  "help_editCenter": {
+    "message": "カーソルの行を中央に出す"
   }
 }

@@ -1,6 +1,6 @@
 // キーマップとキーの一覧。? の画面 (content.js)、C-? の別ウィンドウ (content.js)、別ウィンドウを開けないときのページ (help.html) で共有する。
 //
-// EXM_KEYMAP は Emacs のキーマップと同じ木。キーの名前 → コマンドの名前 (content.js の COMMANDS)、または続きのキーマップ (C-x や m のように、
+// EXM_KEYMAP は Emacs のキーマップと同じ木。キーの名前 → コマンドの名前 (content.js と draft.js の COMMANDS)、または続きのキーマップ (C-x や m のように、
 // 次のキーを待つもの)。何段でも重ねられる。キーの名前は exmKeyName の形 (j、C-x、C-O、Space、S-Space、↓ など)。
 // 一覧 (EXM_HELP) にはキーを書かず、コマンドの名前からキーマップを引いて作る (割り当てを変えると一覧も変わる)
 const EXM_KEYMAP = {
@@ -12,8 +12,6 @@ const EXM_KEYMAP = {
     p: 'prev',
     '↑': 'up',
     '↓': 'down',
-    'C-n': 'down',
-    'C-p': 'up',
     N: 'next-unread',
     P: 'prev-unread',
     Space: 'space',
@@ -62,65 +60,96 @@ const EXM_KEYMAP = {
     '`': 'hide',
     Q: 'hide',
     'C-O': 'gmail-settings',
-    'C-c': { o: 'options', w: 'own-window' },
+    'C-c': { o: 'options' },
     'C-x': { '}': 'widen', '{': 'narrow', '^': 'taller' },
     'C-g': 'quit',
   },
-  // 下書きバッファ。ここにないキーは、ふつうに文字を打つのに使う。
-  // C-a などの編集のキーは Emacs と同じ (C-n と C-w は、Windows / Linux のふつうのタブではブラウザが先に取る。C-c w の専用ウィンドウで使える)
+  // 下書きバッファ。ここにないキーは、ふつうに文字を打つのに使う
   draft: {
     Tab: 'complete',
     'S-Tab': 'ignore',
     'C-?': 'help-window',
-    'C-a': 'beginning-of-line',
-    'C-e': 'end-of-line',
-    'C-f': 'forward-char',
-    'C-b': 'backward-char',
-    'C-n': 'next-line',
-    'C-p': 'previous-line',
-    'M-f': 'forward-word',
-    'M-b': 'backward-word',
-    'M-<': 'beginning-of-buffer',
-    'M->': 'end-of-buffer',
-    'C-Space': 'set-mark',
-    'C-@': 'set-mark',
-    'C-w': 'kill-region',
-    'M-w': 'copy-region',
-    'C-k': 'kill-line',
-    'M-d': 'kill-word',
-    'M-Backspace': 'backward-kill-word',
-    'C-y': 'yank',
-    'M-y': 'yank-pop',
-    'C-d': 'delete-char',
-    'C-o': 'open-line',
-    'C-j': 'newline',
-    'C-/': 'undo-edit',
-    'C-_': 'undo-edit',
-    'C-u': 'universal-argument',
-    'C-c': { 'C-c': 'send', 'C-k': 'kill', 'C-z': 'save-exit', '`': 'back-to-gmail', w: 'own-window' },
-    'C-x': { 'C-s': 'save', 'C-x': 'exchange-point-and-mark', h: 'mark-whole-buffer', u: 'undo-edit', '}': 'widen', '{': 'narrow', '^': 'taller' },
+    'C-c': { 'C-c': 'send', 'C-k': 'kill', 'C-z': 'save-exit', '`': 'back-to-gmail' },
+    'C-x': { 'C-s': 'save', '}': 'widen', '{': 'narrow', '^': 'taller' },
     'C-g': 'quit',
   },
 };
 
+// 専用ウィンドウの下書き (draft.js)。画面内の下書きのキーに、Emacs の編集キーを足したもの (欄の大きさを変える C-x { } ^ は除く)
+// 続きのあるキー (C-x) は最後に書く (一覧は、ここに書いた順に出る)
+const { 'C-x': _paneOnly, ...exmDraftKeys } = EXM_KEYMAP.draft;
+EXM_KEYMAP.draftWindow = {
+  ...exmDraftKeys,
+  'C-i': 'complete',
+  'C-a': 'beginning-of-line',
+  'C-e': 'end-of-line',
+  'C-f': 'forward-char',
+  'C-b': 'backward-char',
+  'C-n': 'next-line',
+  'C-p': 'previous-line',
+  'M-f': 'forward-word',
+  'M-b': 'backward-word',
+  'M-<': 'beginning-of-buffer',
+  'M->': 'end-of-buffer',
+  'C-Space': 'set-mark',
+  'C-@': 'set-mark',
+  'M-m': 'back-to-indentation',
+  'M-{': 'backward-paragraph',
+  'M-}': 'forward-paragraph',
+  'C-l': 'recenter',
+  'C-k': 'kill-line',
+  'M-d': 'kill-word',
+  'M-Backspace': 'backward-kill-word',
+  'C-w': 'kill-region',
+  'M-w': 'copy-region',
+  'C-y': 'yank',
+  'M-y': 'yank-pop',
+  'C-d': 'delete-char',
+  'C-o': 'open-line',
+  'C-j': 'newline',
+  'C-m': 'newline',
+  'C-t': 'transpose-chars',
+  'M-\\': 'delete-horizontal-space',
+  'M-^': 'join-line',
+  'M-u': 'upcase-word',
+  'M-l': 'downcase-word',
+  'M-c': 'capitalize-word',
+  'C-/': 'undo-edit',
+  'C-_': 'undo-edit',
+  'C-z': 'undo-edit',
+  'C-Z': 'redo-edit',
+  'C-u': 'universal-argument',
+  'C-x': { 'C-s': 'save', 'C-x': 'exchange-point-and-mark', h: 'mark-whole-buffer', u: 'undo-edit' },
+};
+
 // 押したキーをキーマップの名前にする。Ctrl は C-、Alt は M-、Command は s- を付ける。
 // Ctrl と一緒の文字は、Shift を押したときだけ大文字 (CapsLock がオンでも C-u のように効く)。C-? は配列によって e.key が ? にならないので位置でも見る
-function exmKeyName(e) {
+// ime は専用ウィンドウだけで真にする (Gmail のタブで行うと、キーの解釈が変わってしまう):
+//  日本語入力がオンのときの Ctrl / Alt とキーは e.key が Process になることがあり、Mac の Option+Shift+, (M-<) は e.key が ¯ になる。
+//  どちらもキーの位置から決める。Mac の方は、e.key が ASCII の記号なら使わない (< が別のキーの配列で、別の文字を M-< にしない)
+const EXM_IME_CODES = { Space: 'Space', Slash: '/', Minus: '-', Equal: '=', Comma: ',', Period: '.' };
+const EXM_IME_SHIFTED = { Minus: '_', Comma: '<', Period: '>' };
+function exmImeKey(e) {
+  if (e.key !== 'Process' || !(e.ctrlKey || e.altKey)) return e.key;
+  const c = e.code || '';
+  if (/^Key[A-Z]$/.test(c)) return e.shiftKey ? c.slice(3) : c.slice(3).toLowerCase();
+  if (/^Digit[0-9]$/.test(c) && !e.shiftKey) return c.slice(5);
+  return (e.shiftKey && EXM_IME_SHIFTED[c]) || EXM_IME_CODES[c] || e.key;
+}
+function exmKeyName(e, { ime = false } = {}) {
   if (exmHelpWindowKey(e)) return 'C-?';
-  let k = { ' ': 'Space', ArrowUp: '↑', ArrowDown: '↓' }[e.key] ?? e.key;
+  let k = { ' ': 'Space', ArrowUp: '↑', ArrowDown: '↓' }[e.key] ?? (ime ? exmImeKey(e) : e.key);
   // Mac の Option+o は e.key が ø になるので、Alt のときは英字でなければ e.code (キーの場所) から文字を決める
-  // 日本語入力がオンのときの Ctrl / Alt とキーは、e.key が Process になることがあるので、これも位置から決める
-  if ((e.altKey || (e.ctrlKey && k === 'Process')) && !/^[a-z]$/i.test(k) && /^Key[A-Z]$/.test(e.code || '')) k = e.code.slice(3);
-  else if ((e.ctrlKey || e.altKey) && k === 'Process') k = { Space: 'Space', Slash: '/' }[e.code] ?? k;
-  // Mac の Option+Shift+, (M-<) は e.key が ¯ になるので、同じく位置から決める (< が別のキーの配列では、e.key が ASCII の記号なので使わない)
-  else if (e.altKey && e.shiftKey && !/^[\x20-\x7e]$/.test(k) && (e.code === 'Comma' || e.code === 'Period')) k = e.code === 'Comma' ? '<' : '>';
+  if (e.altKey && !/^[a-z]$/i.test(k) && /^Key[A-Z]$/.test(e.code || '')) k = e.code.slice(3);
+  if (ime && e.altKey && e.shiftKey && !/^[\x20-\x7e]$/.test(k)) k = { Comma: '<', Period: '>' }[e.code] ?? k;
   if (/^[a-z]$/i.test(k) && (e.ctrlKey || e.altKey || e.metaKey)) k = e.shiftKey ? k.toUpperCase() : k.toLowerCase();
   else if (e.shiftKey && (k === 'Space' || k === 'Tab')) k = `S-${k}`;
   // Command は s- (どのキーマップにもない。Cmd+O などはブラウザに任せる)
   return `${e.metaKey ? 's-' : ''}${e.altKey ? 'M-' : ''}${e.ctrlKey ? 'C-' : ''}${k}`;
 }
 
-// 一覧の行。[説明の文言のキー, [コマンドの名前, ...]]。{ keys } はキーマップにない書き方 (C-u a のような引数付き)。見出しは [見出しの文言のキー]
+// 一覧の行。[説明の文言のキー, [コマンドの名前, ...]]。{ keys } はキーマップにない書き方 (C-u a のような引数付き)。見出しは [見出しの文言のキー]。
+// 3 つ目の 'draftWindow' は、専用ウィンドウの下書きを使う設定のときだけ出す行
 const EXM_HELP = [
   ['helpSec_view'],
   ['help_move', ['down', 'up', 'next', 'prev']],
@@ -157,16 +186,20 @@ const EXM_HELP = [
   ['help_save', ['save']],
   ['help_back', ['back-to-gmail']],
   ['help_complete', ['complete']],
-  ['help_editMove', ['beginning-of-line', 'end-of-line', 'forward-char', 'backward-char', 'next-line', 'previous-line']],
-  ['help_editWord', ['forward-word', 'backward-word']],
-  ['help_editBuffer', ['beginning-of-buffer', 'end-of-buffer']],
-  ['help_editMark', ['set-mark', 'exchange-point-and-mark', 'mark-whole-buffer']],
-  ['help_editKill', ['kill-line', 'kill-word', 'backward-kill-word', 'kill-region']],
-  ['help_editCopy', ['copy-region']],
-  ['help_editYank', ['yank', 'yank-pop']],
-  ['help_editDelete', ['delete-char', 'open-line', 'newline']],
-  ['help_editUndo', ['undo-edit']],
-  ['help_ownWindow', ['own-window']],
+  ['help_editMove', ['beginning-of-line', 'end-of-line', 'forward-char', 'backward-char', 'next-line', 'previous-line'], 'draftWindow'],
+  ['help_editWord', ['forward-word', 'backward-word'], 'draftWindow'],
+  ['help_editPara', ['backward-paragraph', 'forward-paragraph', 'back-to-indentation'], 'draftWindow'],
+  ['help_editBuffer', ['beginning-of-buffer', 'end-of-buffer'], 'draftWindow'],
+  ['help_editMark', ['set-mark', 'exchange-point-and-mark', 'mark-whole-buffer'], 'draftWindow'],
+  ['help_editKill', ['kill-line', 'kill-word', 'backward-kill-word', 'kill-region'], 'draftWindow'],
+  ['help_editCopy', ['copy-region'], 'draftWindow'],
+  ['help_editYank', ['yank', 'yank-pop'], 'draftWindow'],
+  ['help_editDelete', ['delete-char', 'open-line', 'newline'], 'draftWindow'],
+  ['help_editFix', ['transpose-chars', 'delete-horizontal-space', 'join-line'], 'draftWindow'],
+  ['help_editCase', ['upcase-word', 'downcase-word', 'capitalize-word'], 'draftWindow'],
+  ['help_editUndo', ['undo-edit'], 'draftWindow'],
+  ['help_editRedo', ['redo-edit'], 'draftWindow'],
+  ['help_editCenter', ['recenter'], 'draftWindow'],
   ['helpSec_other'],
   ['help_arg', ['universal-argument']],
   ['help_help', ['help']],
@@ -177,9 +210,14 @@ const EXM_HELP = [
   ['help_resize', ['widen', 'narrow', 'taller']],
 ];
 
+// 一覧の行 [説明の文言のキー, キーの並び (見出しは undefined)]。draftWindow は、専用ウィンドウの下書きを使う設定か
+const exmHelpRows = (draftWindow) =>
+  EXM_HELP.filter((row) => !row[2] || draftWindow).map(([key, cmds]) => [key, cmds && exmHelpKeys(cmds, draftWindow)]);
+
 // 一覧の 1 行のキー。続いて並ぶコマンドのまとまりごとに、キーマップ (サマリ、下書きの順) をキーマップの順にたどって、
 // そのどれかになるキーの並びを集める (j k n p ↑ ↓ のように、キーマップに書いた順に出る)。{ keys } はその位置にそのまま入れる
-function exmHelpKeys(items) {
+function exmHelpKeys(items, draftWindow) {
+  const maps = Object.entries(EXM_KEYMAP).filter(([name]) => name !== 'draftWindow' || draftWindow);
   const keys = [];
   const walk = (map, cmds, pre) => {
     for (const [k, v] of Object.entries(map)) {
@@ -190,7 +228,7 @@ function exmHelpKeys(items) {
   };
   let group = [];
   const flush = () => {
-    if (group.length) for (const map of Object.values(EXM_KEYMAP)) walk(map, new Set(group), '');
+    if (group.length) for (const [, map] of maps) walk(map, new Set(group), '');
     group = [];
   };
   for (const item of items) {
@@ -247,8 +285,8 @@ function exmKeyChips(doc, keys) {
   });
 }
 
-// キーの一覧を doc の中に作る (innerHTML は使わない)。t は文言を返す関数
-function exmHelpDoc(doc, t) {
+// キーの一覧を doc の中に作る (innerHTML は使わない)。t は文言を返す関数、draftWindow は exmHelpRows と同じ
+function exmHelpDoc(doc, t, draftWindow) {
   const el = (tag, cls, text) => {
     const e = doc.createElement(tag);
     if (cls) e.className = cls;
@@ -257,9 +295,8 @@ function exmHelpDoc(doc, t) {
   };
   const table = el('table');
   const sections = []; // [見出しの行, [キーの行と、絞り込みに使う文字]]
-  for (const [key, cmds] of EXM_HELP) {
+  for (const [key, keys] of exmHelpRows(draftWindow)) {
     const tr = el('tr');
-    const keys = cmds && exmHelpKeys(cmds);
     if (keys == null) {
       const th = el('th', '', t(key));
       th.colSpan = 2;

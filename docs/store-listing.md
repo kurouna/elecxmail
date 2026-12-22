@@ -58,6 +58,9 @@ z を押して 9:00 や 12/24 0900 のように日時を入力すると、その
 ・端末風の下書き
 新規作成・返信・転送は、ヘッダーと本文をテキストとして書く下書きバッファで書きます。C-c C-c で送信、C-c C-k で破棄、C-c C-z で保存して閉じます。宛先は TAB で補完できます。
 
+・Emacs の編集キー (設定でオンにしたとき)
+下書きを専用ウィンドウで開き、C-a / C-e / C-n / C-p / C-k / C-w / C-y / C-SPC などで編集できます。
+
 ・ミニバッファ
 フォルダの移動や検索は、いちばん下のエコー欄で入力します。フォルダ名は Tab で補完できます。
 
@@ -96,6 +99,7 @@ FEATURES
 - Snooze: press z and type a time like 9:00 or 12/24 0900 to snooze the mail at once, or mark lines with Z and snooze them together with x. Gmail's own error is shown for a time in the past.
 - HTML mail too: formatted mail is shown as HTML, and M switches to plain text and back. HTML is shown on a light background, so it stays readable in the dark theme.
 - Terminal-style drafts: new mail, replies and forwards are written as plain-text headers and body in a draft buffer. C-c C-c sends, C-c C-k discards, C-c C-z saves and closes. TAB completes addresses.
+- Emacs editing keys (opt-in): open drafts in their own window and edit with C-a / C-e / C-n / C-p / C-k / C-w / C-y / C-SPC and more.
 - Minibuffer: type folder names and searches in the echo area at the bottom. Tab completes folder names.
 - Resizable panes: drag the borders, or use C-x } / C-x { / C-x ^.
 - Themes: dark (Emacs-like), light, or follow the system.
@@ -140,6 +144,7 @@ Shows the Gmail web app in a keyboard-driven, terminal-style screen for reading 
 | 権限 | 理由 (日本語) | Justification (English) |
 |---|---|---|
 | `storage` | 設定 (テーマ、文字の大きさ、欄の幅と高さ、メッセージの表示のしかたなど) を保存するために使います。 | Used to store the settings (theme, font size, pane sizes, message view and so on). |
+| `clipboardRead` (任意の権限) | 下書きの専用ウィンドウをオンにした利用者にだけ許可を求めます。Emacs の C-y (貼り付け) を押したときにだけクリップボードの文を読み、下書きに貼るために使います。 | Optional. Requested only when the user turns on the draft window. The clipboard is read only when the user presses C-y (the Emacs paste key), to insert its text into the draft. |
 | ホスト権限 `https://mail.google.com/*` (content script) | Gmail の画面の上に端末風の画面を表示し、開いている Gmail の画面からフォルダ、メールの一覧、本文を読み取って表示するため、および返信や送信などで Gmail のボタンを押すために使います。Gmail 以外のサイトにはアクセスしません。 | Used to draw the terminal-style screen over Gmail, to read the folders, message list and message bodies from the open Gmail page to display them, and to press Gmail's own buttons for actions such as reply and send. No other site is accessed. |
 
 ### リモートコード

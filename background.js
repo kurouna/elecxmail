@@ -14,51 +14,65 @@ chrome.action.onClicked.addListener(async (tab) => {
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-  if (msg?.type === 'exm-own-window') {
-    toggleOwnWindow(sender).then(reply, () => reply(null));
+  if (msg?.type === 'exm-sleep') {
+    // 隠れたタブの待ち (content.js の sleep)。Chrome は隠れたタブのタイマーを遅くするが、メッセージは遅くしない
+    setTimeout(() => reply(true), Math.min(msg.ms, 20000));
     return true; // reply は後で呼ぶ
   }
+  if (msg?.type === 'exm-draft-open') {
+    openDraftWindow(sender, msg.key).then(
+      () => reply({ ok: true }),
+      () => {
+        reply({ ok: false });
+        keepTab(sender.tab, false);
+      },
+    );
+    return true;
+  }
+  if (msg?.type === 'exm-draft-end') keepTab(sender.tab, false);
   if (msg?.type === 'exm-options') chrome.runtime.openOptionsPage();
   else if (msg?.type === 'exm-help-window') toggleHelpWindow(sender).catch(() => {});
   return false;
 });
 
-// 専用ウィンドウ (C-c w)。拡張機能が開くポップアップのウィンドウは、Chrome ではアプリのウィンドウ扱いで、
-// ブラウザが先に取るキー (Ctrl+N、Ctrl+W など) がない。だから C-n / C-w が下書きバッファに届く。
-// ふつうのウィンドウのタブなら専用ウィンドウへ移し、専用ウィンドウのタブならもとのウィンドウへ戻す。
-// タブごと移すので、書きかけの下書きも消えない。結果は 'popup' / 'normal' (移したあとの種類)。
-// アプリとして開いたウィンドウ (type 'app') は、もとからキーを予約しないので何もしない (null)
-async function toggleOwnWindow(sender) {
-  const tab = sender?.tab;
-  if (!tab?.id) return null;
-  const win = await chrome.windows.get(tab.windowId);
-  const { ownWindowFrom = {} } = await chrome.storage.session.get('ownWindowFrom');
-  if (win.type === 'normal') {
-    const opts = { tabId: tab.id, type: 'popup', focused: true, incognito: !!tab.incognito };
-    if (win.state === 'normal') Object.assign(opts, { left: win.left, top: win.top, width: win.width, height: win.height });
-    const made = await chrome.windows.create(opts);
-    if (win.state === 'maximized' || win.state === 'fullscreen') await chrome.windows.update(made.id, { state: win.state });
-    // 戻すときのために、もとのウィンドウと位置を覚えておく (Service Worker が止まっても忘れないように storage.session に)
-    await chrome.storage.session.set({ ownWindowFrom: { ...ownWindowFrom, [tab.id]: { windowId: win.id, index: tab.index } } });
-    return 'popup';
+// 下書きの専用ウィンドウ (draft.html)。拡張機能が開くポップアップのウィンドウは、Chrome ではアプリのウィンドウ扱いで、
+// ブラウザが先に取るキー (Ctrl+N、Ctrl+W など) がない。だから Emacs のキーがそのまま届く。
+// URL に付けるのはタブの ID と合言葉だけ (メールの文や宛先は付けない)
+async function openDraftWindow(sender, key) {
+  const { tab } = sender;
+  // 拡張機能のページはシークレットのウィンドウでは開けず、ふつうのウィンドウに文が出てしまう
+  if (!tab || tab.incognito) throw new Error('not available');
+  // ウィンドウより先に行う (開くのが遅く、先に exm-draft-end が来ても、元に戻せるように)
+  keepTab(tab, true);
+  const { draftWindowPlace: place } = await chrome.storage.local.get('draftWindowPlace');
+  const opts = { url: chrome.runtime.getURL(`draft.html?tab=${tab.id}&key=${key}`), type: 'popup', focused: true, width: 760, height: 720, ...place };
+  const base = place ? null : await chrome.windows.get(tab.windowId).catch(() => null);
+  // 初めては、Gmail のウィンドウの右下に重ねる
+  if (base?.left != null && base.width) {
+    opts.left = Math.max(base.left, base.left + base.width - opts.width - 24);
+    opts.top = Math.max(base.top, base.top + base.height - opts.height - 24);
   }
-  if (win.type !== 'popup') return null;
-  const from = ownWindowFrom[tab.id];
-  delete ownWindowFrom[tab.id];
-  await chrome.storage.session.set({ ownWindowFrom });
-  // タブはポップアップから直接ふつうのウィンドウへは移せない (tabs.move は normal 同士だけ) ので、
-  // いったん新しいふつうのウィンドウにしてから、もとのウィンドウへ移す (空になった新しいウィンドウは閉じる)
-  await chrome.windows.create({ tabId: tab.id, type: 'normal', focused: true, incognito: !!tab.incognito });
-  if (from) {
-    try {
-      await chrome.tabs.move(tab.id, { windowId: from.windowId, index: from.index });
-      await chrome.tabs.update(tab.id, { active: true });
-      await chrome.windows.update(from.windowId, { focused: true });
-    } catch {
-      // もとのウィンドウが閉じられていた: 新しいウィンドウのまま
-    }
+  try {
+    await chrome.windows.create(opts);
+  } catch {
+    // 覚えた場所が画面の外 (モニターを外した後など)
+    const { left, top, ...rest } = opts;
+    await chrome.windows.create(rest);
   }
-  return 'normal';
+}
+
+// 書いている間は、Gmail のタブがメモリの節約で破棄されないようにする。もとから破棄しない設定なら触らない
+// 読み書きが重ならないように、頼まれた順に 1 つずつ行う
+let keeping = Promise.resolve();
+const keepTab = (tab, on) => (keeping = keeping.then(() => setKeepTab(tab, on)).catch(() => {}));
+async function setKeepTab(tab, on) {
+  if (!tab) return;
+  const name = `keepTab-${tab.id}`;
+  const { [name]: kept } = await chrome.storage.session.get(name);
+  if (on === !!kept || (on && tab.autoDiscardable === false)) return;
+  if (on) await chrome.storage.session.set({ [name]: true });
+  else await chrome.storage.session.remove(name);
+  await chrome.tabs.update(tab.id, { autoDiscardable: !on });
 }
 
 // キーの一覧のウィンドウ (C-?)。Gmail のタブで Picture-in-Picture のウィンドウを開けないときに使う。

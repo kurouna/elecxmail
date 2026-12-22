@@ -1,5 +1,7 @@
 # 下書きバッファの Emacs 風の編集キー 設計
 
+> 編集キーは専用ウィンドウの中だけで使う形に変えた (`C-c w` でタブごと移す方法と、エコー欄やサマリの編集キーは外した)。[draft-window-design.md](draft-window-design.md) を参照。
+
 状態: 実装済み。Opus 5.5 と Fable 5.2 の設計レビュー、Fable 5.2・Opus 5.5・Sonnet 5.5 のコードレビューを反映した。
 
 ## 1. 目的と範囲

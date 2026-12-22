@@ -85,6 +85,7 @@
         flex: none;
       }
       input[type='number'],
+      button,
       select {
         font: inherit;
         color: inherit;
@@ -92,6 +93,9 @@
         border: 1px solid var(--line);
         border-radius: 4px;
         padding: 2px 6px;
+      }
+      label.row:has(:disabled) {
+        opacity: 0.5;
       }
       input[type='number'] {
         width: 5em;
@@ -139,6 +143,14 @@
           <span><span data-i18n="optDraft"></span><small data-i18n="optDraftHint"></small></span>
           <input type="checkbox" id="draftBuffer" />
         </label>
+        <label class="row">
+          <span><span data-i18n="optDraftWindow"></span><small data-i18n="optDraftWindowHint"></small></span>
+          <input type="checkbox" id="draftWindow" />
+        </label>
+        <p id="clipboard" class="note" hidden>
+          <span data-i18n="optClipboard"></span>
+          <button type="button" id="clipboardAllow" data-i18n="optClipboardAllow"></button>
+        </p>
         <label class="row">
           <span><span data-i18n="optFormat"></span><small data-i18n="optFormatHint"></small></span>
           <select id="messageFormat">

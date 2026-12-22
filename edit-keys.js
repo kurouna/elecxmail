@@ -1,4 +1,4 @@
-// 下書きバッファ (textarea) の Emacs 風の編集の部品。content.js の下書きの COMMANDS から呼ぶ。
+// 下書きの専用ウィンドウ (textarea) の Emacs 風の編集の部品。draft.js の COMMANDS から呼ぶ。
 // 位置の計算 (論理行の端、C-k の範囲、単語の端) は DOM を使わない。
 // C-n / C-p だけは getSelection().modify に任せる (textarea の中でも効き、折り返した見た目の行で動く。
 // Emacs の line-move-visual と同じ。続けて押す間の横の位置も Chrome が覚えている)
@@ -46,6 +46,23 @@ const exmEdit = (() => {
     return p;
   }
 
+  // 段落 (空行で区切る)。M-}: 次の空行の始まり (なければ末尾)、M-{: 段落の前の空行の始まり (なければ先頭)
+  const blank = (v, i) => /^[ \t]*$/.test(v.slice(i, lineEnd(v, i)));
+  function forwardParagraph(v, p) {
+    let i = lineStart(v, p);
+    const next = () => (i = lineEnd(v, i) + 1);
+    while (i < v.length && blank(v, i)) next();
+    while (i < v.length && !blank(v, i)) next();
+    return Math.min(i, v.length);
+  }
+  function backwardParagraph(v, p) {
+    let i = p > 0 ? lineStart(v, p - 1) : 0;
+    const prev = () => (i = i > 1 ? lineStart(v, i - 1) : 0);
+    while (i > 0 && blank(v, i)) prev();
+    while (i > 0 && !blank(v, i)) prev();
+    return i;
+  }
+
   // point (選択の動く側の端)
   const point = (ta) => (ta.selectionDirection === 'backward' ? ta.selectionStart : ta.selectionEnd);
 
@@ -61,7 +78,8 @@ const exmEdit = (() => {
   // point までの文字を入れて、point の行の高さの位置を測る。
   // 測る要素は毎回新しく作り、中身と書式をページの外で整えてから textarea の隣に置き、測ったらすぐ外す
   // (ページの中の要素を書き換えると、Gmail の画面の変化として content.js の読み直しが走る)
-  function reveal(ta) {
+  // center なら、見えていても point の行を中央に出す (C-l)
+  function reveal(ta, center = false) {
     const cs = getComputedStyle(ta);
     const mirror = document.createElement('div');
     mirror.setAttribute('aria-hidden', 'true');
@@ -80,7 +98,8 @@ const exmEdit = (() => {
     // 文字の箱は行の箱より少し下から始まるので、行の高さの倍数に丸めて行の上端にする
     const top = pad + Math.floor((mark.getBoundingClientRect().top - mirror.getBoundingClientRect().top - pad + 1) / h) * h;
     mirror.remove();
-    if (top - pad < ta.scrollTop) ta.scrollTop = Math.max(0, top - pad);
+    if (center) ta.scrollTop = Math.max(0, top + h / 2 - ta.clientHeight / 2);
+    else if (top - pad < ta.scrollTop) ta.scrollTop = Math.max(0, top - pad);
     else if (top + h > ta.scrollTop + ta.clientHeight) ta.scrollTop = top + h - ta.clientHeight + (parseFloat(cs.paddingBottom) || 0);
   }
 
@@ -97,5 +116,5 @@ const exmEdit = (() => {
     return a;
   }
 
-  return { lineStart, lineEnd, killLineEnd, nextChar, prevChar, forwardWord, backwardWord, point, select, reveal, shift };
+  return { lineStart, lineEnd, killLineEnd, nextChar, prevChar, forwardWord, backwardWord, forwardParagraph, backwardParagraph, point, select, reveal, shift };
 })();

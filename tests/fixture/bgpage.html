@@ -4,11 +4,12 @@
 <body>
 <!-- background.js を偽の chrome オブジェクトで読み込む。window.__bg に、作ったウィンドウなどを残す -->
 <script>
-  const bg = (window.__bg = { created: [], closed: [], session: {}, onMessage: null, base: { left: 0, top: 0, width: 1280 } });
+  const bg = (window.__bg = { created: [], closed: [], session: {}, local: {}, onMessage: null, base: { left: 0, top: 0, width: 1280 } });
   window.chrome = {
     action: { onClicked: { addListener() {} } },
     runtime: { getURL: (p) => `chrome-extension://x/${p}`, openOptionsPage() {}, onMessage: { addListener: (fn) => (bg.onMessage = fn) } },
     storage: {
+      local: { get: async (k) => ({ [k]: bg.local[k] }) },
       session: {
         get: async (k) => ({ [k]: bg.session[k] }),
         set: async (v) => Object.assign(bg.session, v),

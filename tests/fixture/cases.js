@@ -74,11 +74,73 @@
   }
   const tmarks = () => $$('.exm-summary-buf .exm-tmark').map((e) => e.textContent);
 
+  // ---- 下書きの専用ウィンドウ (dw=1。ページの中の iframe) ----
+  const W = () => window.FX.win;
+  const w$ = (s) => W()?.document.querySelector(s);
+  const wta = () => w$('.exm-draft');
+  const wecho = () => w$('.exm-echo')?.textContent || '';
+  const winReady = () => until(() => wta() && !wta().readOnly && wta(), 5000, 'draft window');
+  // 新しいメールを専用ウィンドウで開いて、To を入れる
+  async function winDraft(to = 'alice@example.com', open = 'w') {
+    keys(open);
+    const area = await winReady();
+    setLine(area, 0, `To: ${to}`);
+    return area;
+  }
+  function setLine(area, i, text) {
+    const v = area.value.split('\n');
+    v[i] = text;
+    setText(area, v.join('\n'));
+  }
+  function setText(area, text) {
+    area.value = text;
+    area.dispatchEvent(new Event('input'));
+  }
+  const cc = (k, area = wta()) => {
+    key('c', { ctrlKey: true, code: 'KeyC' }, area);
+    k === '`' ? key(k, {}, area) : key(k, { ctrlKey: true, code: `Key${k.toUpperCase()}` }, area);
+  };
+  const wprompt = () => until(() => w$('.exm-echo input'), 2000, () => `window prompt (${wecho()})`);
+  const wanswer = async (k) => key(k, { code: `Key${k.toUpperCase()}` }, await wprompt());
+  // 作成ウィンドウの宛先。最後の 1 件は、決めずに入力欄に残る (Gmail が送るときに決める)
+  const recipients = () => [...$$('.compose [name=to] [data-hovercard-id]').map((c) => c.getAttribute('data-hovercard-id')), $('.compose [name=to] input').value].filter(Boolean);
+  const composeBody = () => $('.compose .Am');
+  const winClosed = (f = window.FX.wins.at(-1)) => until(() => f.closed, 6000, () => `window closed (${wecho()})`);
+
+  // background.js を偽の chrome で読み込む。send は返事を待つ
+  async function background() {
+    const f = window.FX.el('iframe', { src: '/bgpage.html' });
+    document.body.append(f);
+    const bg = await until(() => f.contentWindow?.__bg?.onMessage && f.contentWindow.__bg, 3000, 'background');
+    return { bg, c: f.contentWindow.chrome, send: (m, sender) => new Promise((r) => bg.onMessage(m, sender, r) || r()) };
+  }
+  // 設定画面 (options.html) を偽の chrome で読み込む。log は許可を求めた順と保存した順
+  async function optionsPage(stored, { grant }) {
+    const o = { log: [], saved: {}, grant };
+    const src = await (await fetch('/ext/options.html')).text();
+    const f = window.FX.el('iframe', {});
+    document.body.append(f);
+    o.doc = f.contentDocument;
+    window.__optionsChrome = {
+      i18n: { getMessage: (k, subs) => t(k, ...[subs || []].flat()) },
+      storage: {
+        sync: { get: (d, cb) => void Promise.resolve().then(() => cb({ ...d, ...stored })), set: async (v) => (o.log.push('set'), void Object.assign(o.saved, v)) },
+        onChanged: { addListener() {} },
+      },
+      permissions: { contains: async () => o.grant, request: async () => (o.log.push('request'), o.grant), remove: async () => void o.log.push('remove') },
+    };
+    o.doc.open();
+    o.doc.write(src.replace('<head>', '<head><base href="/ext/"><script>window.chrome = parent.__optionsChrome;</script>'));
+    o.doc.close();
+    await until(() => o.doc.readyState === 'complete' && o.doc.getElementById('fontSize')?.value, 3000, 'options page');
+    return o;
+  }
+
   // 下書きの Emacs 風の編集: 中身を text にして、| の位置にカーソルを置く
   const SEP = '--text follows this line--';
   const HEAD = `To: a@example.com\nSubject: hi\n${SEP}\n`;
   async function editDraft(text) {
-    const area = await newDraft();
+    const area = await winDraft();
     const pos = text.indexOf('|');
     area.value = text.replace('|', '');
     area.dispatchEvent(new Event('input'));
@@ -92,7 +154,7 @@
   const at = (area) => JSON.stringify([area.selectionStart, area.selectionEnd]);
   const b0 = (area) => area.value.indexOf(SEP) + SEP.length + 1; // 本文の先頭
   // 選んでいる範囲を text にする (ふつうの入力と同じく input が起きる)
-  const replaceAll = (area, text) => document.execCommand(text ? 'insertText' : 'delete', false, text);
+  const replaceAll = (area, text) => W().document.execCommand(text ? 'insertText' : 'delete', false, text);
 
   // ラベル: Gmail もどきのラベルの名前 (仕事、仕事/報告、旅行)
   const LB = () => (window.FX.lang === 'ja' ? { work: '仕事', reports: '仕事/報告', travel: '旅行', tr: '旅', family: '家族' } : { work: 'Work', reports: 'Work/Reports', travel: 'Travel', tr: 'Tr', family: 'Family' });
@@ -1430,7 +1492,7 @@
       name: 'keymap: the key list keeps the order of the keymap in each row',
       async run() {
         keys('?');
-        eq(chipsOf(document, 'help_move'), 'j|k|n|p|↑|↓|C-n|C-p', 'move');
+        eq(chipsOf(document, 'help_move'), 'j|k|n|p|↑|↓', 'move');
         eq(chipsOf(document, 'help_scroll'), 'Space|C-v|Backspace|S-Space|<|>', 'scroll');
         eq(chipsOf(document, 'help_reply'), 'a|A|C-u a|f', 'reply');
         eq(chipsOf(document, 'help_folder'), 'q|Tab|S-Tab|g', 'folder');
@@ -1476,32 +1538,1282 @@
         await until(() => $('.exm-summary-buf .exm-shown'), 2000, 'shown again');
       },
     },
-    // 割り当てのない Ctrl キーも、ブラウザの画面を開くものは止める (C-w / C-n は専用ウィンドウで、ウィンドウを閉じる・開く)。
-    // 割り当てのあるもの (サマリの C-u C-p C-n、下書きの C-u C-p C-o C-d C-w C-n C-j) は、それぞれのコマンドになる
-    ...['u', 's', 'p', 'o', 'd', 'h', 'j', 'w', 'n'].map((k) => ({
+    ...['u', 's', 'p', 'o', 'd', 'h', 'j'].map((k) => ({
       name: `keys: C-${k} does not reach the browser (summary and draft)`,
       async run() {
         const e1 = key(k, { ctrlKey: true, code: `Key${k.toUpperCase()}` });
         ok(e1.defaultPrevented, 'summary');
-        if (!'upn'.includes(k)) eq(echo(), t('undefinedKey', `C-${k}`), 'echo');
+        if (k !== 'u') eq(echo(), t('undefinedKey', `C-${k}`), 'echo');
         key('g', { ctrlKey: true });
         const area = await newDraft();
         const e2 = key(k, { ctrlKey: true, code: `Key${k.toUpperCase()}` }, area);
         ok(e2.defaultPrevented, 'draft');
-        if (!'upodwnj'.includes(k)) eq(echo(), t('undefinedKey', `C-${k}`), 'draft echo');
+        eq(echo(), t('undefinedKey', `C-${k}`), 'draft echo');
       },
     })),
     {
-      name: 'keys: editing keys in the draft still work (C-c C-v C-z are not blocked)',
+      name: 'keys: editing keys in the draft still work (C-a C-c C-v are not blocked)',
       async run() {
         const area = await newDraft();
-        for (const k of ['v', 'z']) ok(!key(k, { ctrlKey: true }, area).defaultPrevented, `C-${k}`);
+        for (const k of ['a', 'v', 'z']) ok(!key(k, { ctrlKey: true }, area).defaultPrevented, `C-${k}`);
       },
     },
 
-    // ---------- 下書きの Emacs 風の編集 (edit-keys.js) ----------
+    // ---------- 下書きの専用ウィンドウ (draft.js、draft-link.js) ----------
+    {
+      name: 'pane: by default the draft stays on the screen and Emacs editing keys are the browser\'s',
+      async run() {
+        const area = await newDraft();
+        area.focus();
+        area.setSelectionRange(3, 3);
+        ok(!window.FX.messages.some((m) => m.type === 'exm-draft-open'), 'no window asked for');
+        for (const k of ['a', 'e', 'f', 'b', 'k', 'y', 'w', 'n']) ok(!key(k, { ctrlKey: true, code: `Key${k.toUpperCase()}` }, area).defaultPrevented, `C-${k}`);
+        ok(!key('Process', { ctrlKey: true, code: 'KeyX' }, area).defaultPrevented, 'Process is not decoded in the tab');
+        ok(!key(' ', { ctrlKey: true, code: 'Space' }, area).defaultPrevented, 'C-SPC');
+        eq(area.selectionStart, 3, 'the cursor did not move');
+        const e = new Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(e);
+        ok(!e.defaultPrevented, 'leaving is not asked');
+      },
+    },
+    {
+      name: 'pane: two new recipients are both copied to Gmail',
+      async run() {
+        const area = await newDraft('a@example.com, b@example.com');
+        key('x', { ctrlKey: true }, area);
+        key('s', { ctrlKey: true }, area);
+        await until(() => echo() === t('draftSaved') || echo() === t('pushMismatch'), 4000, 'saved');
+        eq(echo(), t('draftSaved'), 'result');
+        eq(recipients().join(), 'a@example.com,b@example.com', 'recipients');
+      },
+    },
+    {
+      name: 'win: w opens the draft in its own window and the tab stays usable',
+      query: 'dw=1',
+      async run() {
+        keys('w');
+        const area = await winReady();
+        ok(!ta(), 'no draft on the screen');
+        ok(area.value.includes(SEP), 'draft text');
+        eq(area.selectionStart, area.value.indexOf('\n'), 'cursor at the end of To:');
+        eq(W().document.title, '*draft* - elecxmail', 'the subject is not in the title');
+        eq(W().location.search.replace(/[0-9a-f-]{36}$/, 'KEY'), '?tab=1&key=KEY', 'only the tab and the key in the URL');
+        ok($('.exm-message .exm-mode').textContent.includes(t('draftWindowMode')), 'mode line');
+        ok(!$('.compose').contains(document.activeElement), 'focus is not left in the compose window');
+        const cur = () => $('.exm-summary-buf .exm-cur').dataset.i;
+        const before = cur();
+        keys('j');
+        ok(cur() !== before, 'the summary moves');
+        keys('w');
+        await until(() => window.FX.fronted.includes('win'), 1000, 'w brings the window to the front');
+        eq(window.FX.wins.length, 1, 'one window');
+      },
+    },
+    {
+      name: 'win: w w while opening asks for one window, C-g stops and a late window is refused',
+      query: 'dw=1',
+      async run() {
+        window.FX.wire = (who, m) => m.type === 'hello'; // つながらない
+        keys('w');
+        await until(() => window.FX.wins.length === 1, 4000, 'asked');
+        keys('w');
+        key('g', { ctrlKey: true });
+        await until(() => echo() === t('quit') && !html.classList.contains('exm-drafting'), 2000, 'stopped');
+        eq(window.FX.wins.length, 1, 'one window');
+        await until(() => wta(), 2000, 'late window loaded');
+        window.FX.wire = null;
+        W().chrome.tabs.connect().postMessage({ type: 'hello', key: new URLSearchParams(W().location.search).get('key') });
+        await sleep(200);
+        ok(!ta() && wta().readOnly, 'the late window got no text');
+        ok($('.compose'), 'the compose window is left in Gmail');
+      },
+    },
+    {
+      name: 'win: other keys and a second connection are rejected',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        const good = new URLSearchParams(W().location.search).get('key');
+        const first = W();
+        const f1 = window.FX.wins[0];
+        window.FX.openWindow('wrong');
+        await winClosed(window.FX.wins[1]);
+        window.FX.openWindow(good);
+        await winClosed(window.FX.wins[2]);
+        ok(!f1.closed, 'the first window stays');
+        eq(first.document.querySelector('.exm-draft'), area, 'same draft');
+      },
+    },
+    {
+      name: 'win: C-x C-s copies to Gmail, keeps the window and takes the focus out of the compose window',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft('a@example.com, b@example.com');
+        setText(area, `${area.value}hello body\n`);
+        ok(w$('.exm-mode').textContent !== '', 'mode line');
+        key('x', { ctrlKey: true }, area);
+        key('s', { ctrlKey: true }, area);
+        ok(area.readOnly, 'read only while copying');
+        await until(() => wecho() === t('draftSaved'), 5000, () => `saved (${wecho()})`);
+        ok(!area.readOnly, 'can type again');
+        ok(composeBody().innerText.includes('hello body'), 'body copied');
+        eq(recipients().join(), 'a@example.com,b@example.com', 'recipients copied');
+        eq(window.FX.fronted.join(), '', 'done in the background');
+        ok(w$('.exm-mode').textContent.startsWith('-:--'), 'not modified any more');
+        ok(!$('.compose').contains(document.activeElement), 'focus left the compose window');
+        // それでもフォーカスが残っていたら、打ったキーを本文に入れずに戻す
+        const body = composeBody().innerText;
+        composeBody().focus();
+        ok(key('n', {}, composeBody()).defaultPrevented, 'the key does not reach the mail');
+        eq(document.activeElement.id, 'exm', 'focus back on the screen');
+        eq(composeBody().innerText, body, 'same body');
+      },
+    },
+    {
+      name: 'win: C-c C-c brings the tab to the front, sends and closes the window',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}to be sent`);
+        cc('c');
+        await wanswer('y');
+        await winClosed();
+        eq(window.FX.sent, 1, 'sent once');
+        eq(window.FX.fronted.join(), 'tab', 'the tab came to the front');
+        eq(echo(), t('sending') + t('done'), 'result in the tab');
+        ok(!html.classList.contains('exm-drafting'), 'over');
+        await sleep(300);
+        eq(echo(), t('sending') + t('done'), 'not "the draft is kept"');
+        ok(window.FX.messages.some((m) => m.type === 'exm-draft-end'), 'background told');
+      },
+    },
+    {
+      name: 'win: C-c C-c without a recipient or with n sends nothing',
+      query: 'dw=1',
+      async run() {
+        await winDraft('');
+        cc('c');
+        eq(wecho(), t('noRecipient'), 'no recipient');
+        setLine(wta(), 0, 'To: Somebody');
+        cc('c');
+        eq(wecho(), t('needAddress', 'Somebody'), 'only a name');
+        setLine(wta(), 0, 'To: a@example.com');
+        cc('c');
+        await wanswer('n');
+        eq(wecho(), t('quit'), 'n');
+        await sleep(200);
+        eq(window.FX.sent, 0, 'not sent');
+      },
+    },
+    {
+      name: 'win: when Gmail refuses to send, the tab stays in front and the text stays in the window',
+      query: 'dw=1&deaf=1',
+      async run() {
+        const area = await winDraft();
+        const text = area.value;
+        cc('c');
+        await wanswer('y');
+        await until(() => wecho() === t('sendFailedWindow'), 14000, () => `failure (${wecho()})`);
+        eq(window.FX.fronted.join(), 'tab', 'the window did not cover the Gmail dialog');
+        eq(echo(), t('sendFailedWindow'), 'told in the tab too');
+        eq(area.value, text, 'text kept');
+        ok(!area.readOnly, 'can edit');
+        eq(window.FX.sent, 1, 'pressed once');
+      },
+    },
+    {
+      name: 'win: C-c C-k yes discards, C-c C-z saves and closes, both leave the read message alone',
+      query: 'dw=1',
+      async run() {
+        keys('SPC');
+        await until(() => $('.exm-message-buf .exm-text'), 3000, 'message');
+        const shown = $('.exm-message-buf').textContent;
+        await winDraft();
+        cc('k');
+        const input = await wprompt();
+        input.value = 'yes';
+        key('Enter', {}, input);
+        await winClosed();
+        eq(window.FX.discarded, 1, 'discarded');
+        eq(echo(), t('draftKilled'), 'told');
+        eq($('.exm-message-buf').textContent, shown, 'the message is still shown');
+        const area = await winDraft();
+        setText(area, `${area.value}keep me`);
+        cc('z');
+        await winClosed();
+        eq(window.FX.closed, 1, 'compose closed');
+        eq(echo(), t('draftSaved'), 'saved');
+      },
+    },
+    {
+      name: 'win: a failed C-c C-z brings the window back',
+      query: 'dw=1',
+      async run() {
+        await winDraft();
+        $('.compose').remove();
+        cc('z');
+        await until(() => wecho() === t('composeGone'), 4000, () => `gone (${wecho()})`);
+        eq(window.FX.fronted.join(), 'tab,win', 'tab, then the window again');
+        ok(!wta().readOnly, 'can copy the text');
+      },
+    },
+    {
+      name: 'win: C-c ` copies, goes back to Gmail and closes the window; Gmail edits are read on return',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}first`);
+        cc('`');
+        await winClosed();
+        await until(() => !html.classList.contains('exm-on'), 2000, 'Gmail screen');
+        ok(composeBody().innerText.includes('first'), 'copied');
+        composeBody().append('second');
+        await sleep(300);
+        eq(composeBody().innerText.includes('second'), true, 'the closed window did not copy again');
+        window.FX.listener({ type: 'exm-toggle' }, {}, () => {});
+        await until(() => html.classList.contains('exm-on'), 2000, 'terminal');
+        ok($('.exm-message .exm-mode').textContent.includes(t('draftWindowKept')), 'mode line');
+        keys('w');
+        const next = await winReady();
+        ok(next.value.includes('second'), 'Gmail edits are in the new window');
+      },
+    },
+    {
+      name: 'win: closing the window copies the text, w opens it again with the same text',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}unsaved text`);
+        await sleep(50);
+        window.FX.closeWindow();
+        await until(() => echo() === t('draftWindowClosed'), 5000, () => `kept (${echo()})`);
+        ok(composeBody().innerText.includes('unsaved text'), 'copied to Gmail');
+        ok(!$('.compose').contains(document.activeElement), 'focus');
+        keys('w');
+        await until(() => window.FX.wins.length === 2, 3000, 'second window');
+        const again = await winReady();
+        ok(again.value.includes('unsaved text'), 'same text');
+      },
+    },
+    {
+      name: 'win: closing the window while the tab runs x waits, then copies',
+      query: 'dw=1&slow=600',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}later`);
+        await sleep(50);
+        keys('d x');
+        cc('c');
+        await wanswer('y');
+        await until(() => wecho() === t('draftTabBusy'), 1000, () => `busy (${wecho()})`);
+        window.FX.closeWindow();
+        ok(!composeBody().innerText.includes('later'), 'not in the middle of x');
+        await until(() => composeBody().innerText.includes('later'), 6000, 'copied after x');
+        eq(window.FX.sent, 0, 'not sent');
+      },
+    },
+    {
+      name: 'win: a changed Gmail body is not overwritten without asking',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        composeBody().append('typed in Gmail');
+        cc('c');
+        await wanswer('y');
+        await until(() => w$('.exm-prompt')?.textContent.startsWith(t('askOverwrite')), 4000, () => `asks (${wecho()})`);
+        eq(window.FX.sent, 0, 'not sent');
+        await wanswer('n');
+        eq(wecho(), t('pushChanged'), 'n');
+        ok(composeBody().innerText.includes('typed in Gmail'), 'Gmail text is untouched');
+        cc('c');
+        await wanswer('y');
+        await until(() => w$('.exm-prompt')?.textContent.startsWith(t('askOverwrite')), 4000, 'asks again');
+        // 本文を変えていなくても、y なら専用ウィンドウの文になる
+        ok(!area.value.includes('typed in Gmail'), 'not in the window');
+        const body = composeBody();
+        await wanswer('y');
+        await winClosed();
+        eq(window.FX.sent, 1, 'sent');
+        ok(!body.innerText.includes('typed in Gmail'), 'the text of the window was sent');
+      },
+    },
+    {
+      name: 'win: ` in the tab takes the latest text, copies it and closes the window',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        window.FX.wire = (who, m) => m.type === 'text'; // 打った文がまだ届いていない
+        setText(area, `${area.value}latest`);
+        keys('`');
+        await winClosed();
+        await until(() => !html.classList.contains('exm-on'), 2000, 'Gmail screen');
+        ok(composeBody().innerText.includes('latest'), 'the latest text');
+      },
+    },
+    {
+      name: 'win: ` in the tab stops when Gmail has other text, ` again leaves it and keeps ours',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}ours`);
+        composeBody().append('theirs');
+        await sleep(50);
+        keys('`');
+        await until(() => echo() === t('pushChanged'), 3000, () => `stopped (${echo()})`);
+        await until(() => !area.readOnly, 1000, 'unlocked');
+        ok(html.classList.contains('exm-on') && !window.FX.wins[0].closed, 'nothing closed');
+        keys('`');
+        await winClosed();
+        await until(() => !html.classList.contains('exm-on'), 2000, 'Gmail screen');
+        ok(composeBody().innerText.includes('theirs') && !composeBody().innerText.includes('ours'), 'Gmail text untouched');
+        window.FX.listener({ type: 'exm-toggle' }, {}, () => {});
+        await sleep(100);
+        keys('w');
+        ok((await winReady()).value.includes('ours'), 'our text is still there');
+      },
+    },
+    {
+      name: 'win: an op that crosses the lock of the tab is refused and typing stays blocked until the close',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}x`);
+        await sleep(50);
+        keys('`');
+        key('x', { ctrlKey: true }, area);
+        key('s', { ctrlKey: true }, area);
+        const f = window.FX.wins[0];
+        while (!f.closed) {
+          ok(area.readOnly, 'read only until closed');
+          await sleep(10);
+        }
+      },
+    },
+    {
+      name: 'win: closing before go sends nothing and keeps the text',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}not yet`);
+        window.FX.wire = (who, m) => m.type === 'go';
+        cc('c');
+        await wanswer('y');
+        await until(() => window.FX.fronted.includes('tab'), 2000, 'waiting for go');
+        await sleep(50);
+        window.FX.closeWindow();
+        await until(() => echo() === t('draftWindowClosed'), 5000, () => `kept (${echo()})`);
+        eq(window.FX.sent, 0, 'not sent');
+        ok(composeBody().innerText.includes('not yet'), 'copied');
+      },
+    },
+    {
+      name: 'win: closing after go still sends once and does not say the draft is kept',
+      query: 'dw=1',
+      async run() {
+        await winDraft();
+        cc('c');
+        await wanswer('y');
+        await until(() => echo() === t('sending'), 2000, 'running');
+        window.FX.closeWindow();
+        await until(() => echo() === t('sending') + t('done'), 5000, () => `sent (${echo()})`);
+        await sleep(600);
+        eq(window.FX.sent, 1, 'once');
+        eq(echo(), t('sending') + t('done'), 'last word');
+      },
+    },
+    {
+      name: 'win: closing during C-x C-s still copies the text',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}saving`);
+        key('x', { ctrlKey: true }, area);
+        key('s', { ctrlKey: true }, area);
+        await sleep(30);
+        window.FX.closeWindow();
+        await until(() => echo() === t('draftWindowClosed'), 5000, () => `kept (${echo()})`);
+        ok(composeBody().innerText.includes('saving'), 'copied');
+      },
+    },
+    {
+      name: 'win: no answer from the tab: tries with the tab in front, then gives up without sending',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        window.FX.wire = (who, m) => m.type === 'ack';
+        cc('c');
+        await wanswer('y');
+        await until(() => wecho() === t('draftNoReply'), 8000, () => `gave up (${wecho()})`);
+        eq(window.FX.fronted.join(), 'tab,win', 'tab in front, then back');
+        ok(!area.readOnly, 'can type');
+        window.FX.wire = null;
+        await sleep(200);
+        eq(window.FX.sent, 0, 'not sent');
+        // 取り消した後の操作はできる
+        cc('c');
+        await wanswer('y');
+        await winClosed();
+        eq(window.FX.sent, 1, 'sent the second time');
+      },
+    },
+    {
+      name: 'win: go that never comes times out, a late go runs nothing',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        window.FX.wire = (who, m) => m.type === 'go';
+        cc('c');
+        await wanswer('y');
+        await until(() => wecho() === t('draftNoReply'), 13000, () => `timeout (${wecho()})`);
+        ok(!area.readOnly, 'can type');
+        window.FX.wire = null;
+        const got = [];
+        window.FX.wire = (who, m) => void (who === 'tab' && got.push(m));
+        window.FX.wins[0].ports[0].postMessage({ type: 'go', id: 1 });
+        await until(() => got.length, 1000, 'answer');
+        eq(JSON.stringify(got[0]), JSON.stringify({ type: 'result', id: 1, ok: false, reason: 'timeout' }), 'refused');
+        await sleep(300);
+        eq(window.FX.sent, 0, 'not sent');
+      },
+    },
+    {
+      name: 'win: C-g stops waiting for a save',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        window.FX.wire = (who, m) => m.type === 'result';
+        key('x', { ctrlKey: true }, area);
+        key('s', { ctrlKey: true }, area);
+        await sleep(50);
+        ok(area.readOnly, 'waiting');
+        key('g', { ctrlKey: true, code: 'KeyG' }, area);
+        await until(() => !area.readOnly, 1000, 'can type');
+        eq(wecho(), t('quit'), 'quit');
+      },
+    },
+    {
+      name: 'win: when the Gmail tab goes away the text stays, can be copied, and closing asks',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}only here`);
+        await sleep(50);
+        const leaving = () => {
+          const e = new Event('beforeunload', { cancelable: true });
+          W().dispatchEvent(e);
+          return e.defaultPrevented;
+        };
+        ok(!leaving(), 'not asked while the tab has the text');
+        window.FX.tabPort.disconnect();
+        await until(() => wecho() === t('draftLost'), 1000, 'told');
+        ok(w$('.exm-mode').textContent.includes(t('draftDisconnected')), 'mode line');
+        ok(leaving(), 'asked');
+        ok(C('w', area).defaultPrevented, 'C-w does not close it');
+        key('x', { ctrlKey: true }, area);
+        key('s', { ctrlKey: true }, area);
+        await until(() => wecho() === t('draftLost'), 1000, 'save says so');
+        ok(!area.readOnly, 'still editable');
+        key('x', { ctrlKey: true }, area);
+        key('h', {}, area);
+        M('w', area);
+        C('e', area);
+        C('y', area);
+        eq(area.value.split('only here').length, 3, 'copied');
+      },
+    },
+    {
+      name: 'win: the tab going away in the middle of a send says what is known',
+      query: 'dw=1',
+      async run() {
+        await winDraft();
+        window.FX.wire = (who, m) => m.type === 'go';
+        cc('c');
+        await wanswer('y');
+        await until(() => window.FX.fronted.includes('tab'), 2000, 'go sent');
+        await sleep(50);
+        window.FX.tabPort.disconnect();
+        await until(() => wecho() === t('draftMaybeSent'), 2000, () => `unknown (${wecho()})`);
+      },
+    },
+    {
+      name: 'win: falls back to the draft on the screen when the window cannot open',
+      query: 'dw=1&nowin=1',
+      async run() {
+        const area = await newDraft();
+        eq(echo(), t('draftWindowFailed'), 'told');
+        ok(!key('a', { ctrlKey: true, code: 'KeyA' }, area).defaultPrevented, 'browser keys');
+        eq(area.selectionStart, area.value.length, 'after setting the value');
+        key('x', { ctrlKey: true }, area);
+        key('s', { ctrlKey: true }, area);
+        await until(() => echo() === t('draftSaved'), 4000, 'save works');
+      },
+    },
+    {
+      name: 'win: a window that never connects falls back after 3 seconds',
+      query: 'dw=1',
+      async run() {
+        window.FX.wire = (who, m) => m.type === 'hello';
+        keys('w');
+        await until(() => ta(), 9000, 'draft on the screen');
+        eq(echo(), t('draftWindowFailed'), 'told');
+      },
+    },
+    ...['incognito=1', 'inline=1'].map((q) => ({
+      name: `win: ${q} uses the draft on the screen without asking for a window`,
+      query: `dw=1&${q}`,
+      async run() {
+        keys('SPC');
+        await sleep(300);
+        keys('a');
+        await until(() => ta(), 9000, 'draft');
+        ok(!window.FX.messages.some((m) => m.type === 'exm-draft-open'), 'no window');
+      },
+    })),
+    {
+      name: 'win: the tab asks before leaving only while text is not copied',
+      query: 'dw=1',
+      async run() {
+        const leaving = () => {
+          const e = new Event('beforeunload', { cancelable: true });
+          window.dispatchEvent(e);
+          return e.defaultPrevented;
+        };
+        ok(!leaving(), 'no draft');
+        const area = await winDraft();
+        await sleep(50);
+        ok(leaving(), 'not copied yet');
+        key('x', { ctrlKey: true }, area);
+        key('s', { ctrlKey: true }, area);
+        await until(() => wecho() === t('draftSaved'), 5000, 'saved');
+        ok(!leaving(), 'copied');
+      },
+    },
+    {
+      name: 'win: after the extension is updated, the text is copied to Gmail and the screen goes away',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}survives`);
+        await sleep(50);
+        window.FX.chrome.runtime.id = undefined;
+        await until(() => !html.classList.contains('exm-on'), 5000, 'cleaned up');
+        ok(composeBody().innerText.includes('survives'), 'copied');
+      },
+    },
+    {
+      name: 'win: after the extension is updated, text that cannot be copied is shown',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}rescue me`);
+        await sleep(50);
+        $('.compose').remove();
+        window.FX.chrome.runtime.id = undefined;
+        await until(() => ta()?.value.includes('rescue me'), 5000, 'shown');
+        eq(echo(), t('draftLeftover'), 'told');
+        const e = new Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(e);
+        ok(e.defaultPrevented, 'closing asks');
+        let gmail = 0;
+        document.addEventListener('keydown', () => gmail++);
+        key('e', {}, document.body);
+        eq(gmail, 0, 'keys do not reach Gmail');
+      },
+    },
+    {
+      name: 'win: the hidden tab waits with the help of the background',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        const asked = () => window.FX.messages.filter((m) => m.type === 'exm-sleep').length;
+        eq(asked(), 0, 'not while the tab is visible');
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        key('x', { ctrlKey: true }, area);
+        key('s', { ctrlKey: true }, area);
+        await until(() => wecho() === t('draftSaved'), 5000, 'saved');
+        ok(asked() > 0, 'asked');
+      },
+    },
+    {
+      name: 'win: TAB completes an address through Gmail, C-g puts the letters back, a click picks',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft('佐');
+        const end = () => area.setSelectionRange(area.value.indexOf('\n'), area.value.indexOf('\n'));
+        const line = () => area.value.split('\n')[0];
+        const items = () => [...W().document.querySelectorAll('.exm-list-buf:not([hidden]) [data-ci]')];
+        end();
+        key('Tab', {}, area);
+        await until(() => items().length > 1, 4000, () => `list (${wecho()})`);
+        key('Tab', {}, area);
+        ok(line().includes('@'), 'first candidate');
+        key('g', { ctrlKey: true, code: 'KeyG' }, area);
+        eq(line(), 'To: 佐', 'put back');
+        eq(items().length, 0, 'list closed');
+        end();
+        key('Tab', {}, area);
+        await until(() => items().length > 1, 4000, 'list again');
+        const want = items()[1].textContent.replace(/^\s*\d+ /, '');
+        items()[1].click();
+        eq(line(), `To: ${want}`, 'clicked one');
+        eq($('.compose [name=to] input').value, '', 'nothing left in the Gmail field');
+      },
+    },
+    {
+      name: 'win: no key reaches the browser that would close or leave the window',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        const stopped = (where, target) => {
+          for (const k of ['w', 'n', 't', 'r', 'p', 's', 'q']) ok(key(k, { ctrlKey: true, code: keyCode(k) }, target).defaultPrevented, `${where}: C-${k}`);
+          key('g', { ctrlKey: true, code: 'KeyG' }, target);
+          ok(key('W', { ctrlKey: true, shiftKey: true, code: 'KeyW' }, target).defaultPrevented, `${where}: C-S-w`);
+          ok(key('F4', { ctrlKey: true }, target).defaultPrevented, `${where}: Ctrl+F4`);
+          ok(key('F5', {}, target).defaultPrevented, `${where}: F5`);
+          ok(key('ArrowLeft', { altKey: true }, target).defaultPrevented, `${where}: Alt+left`);
+        };
+        stopped('draft', area);
+        stopped('outside the draft', W().document.body);
+        cc('k');
+        const input = await wprompt();
+        for (const k of ['w', 'n']) ok(key(k, { ctrlKey: true, code: keyCode(k) }, input).defaultPrevented, `minibuffer: C-${k}`);
+        key('g', { ctrlKey: true }, input);
+        window.FX.wire = (who, m) => m.type === 'ack';
+        key('x', { ctrlKey: true }, area);
+        key('s', { ctrlKey: true }, area);
+        ok(area.readOnly, 'waiting');
+        for (const k of ['w', 'n']) ok(key(k, { ctrlKey: true, code: keyCode(k) }, area).defaultPrevented, `while waiting: C-${k}`);
+        ok(key('x', {}, area).defaultPrevented, 'no typing while waiting');
+        window.FX.wire = null;
+        key('g', { ctrlKey: true }, area);
+        await until(() => !area.readOnly, 1000, 'stopped waiting');
+        window.FX.tabPort.disconnect();
+        await until(() => wecho() === t('draftLost'), 1000, 'lost');
+        stopped('lost', area);
+      },
+    },
+    {
+      name: 'win: keys that belong to the browser, the system or the input method are passed',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        const passes = (k, o, label) => ok(!key(k, o, area).defaultPrevented, label);
+        for (const k of ['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Backspace', 'Delete', 'Insert', 'v', '0', '+', '-']) passes(k, { ctrlKey: true }, `Ctrl+${k}`);
+        passes('V', { ctrlKey: true, shiftKey: true }, 'Ctrl+Shift+V');
+        passes('@', { ctrlKey: true, altKey: true }, 'AltGr');
+        passes('c', { metaKey: true }, 'Command+C');
+        passes('F4', { altKey: true }, 'Alt+F4');
+        passes('x', {}, 'letters');
+        // 変換中: 入力ソフトが取ったキーは触らず、コマンドも動かさない。使わない Ctrl のキーは止める
+        area.setSelectionRange(2, 2);
+        passes('Process', { ctrlKey: true, code: 'KeyA', isComposing: true }, 'Process while composing');
+        passes('Process', { code: 'KeyA', isComposing: true }, 'letters while composing');
+        for (const k of ['w', 'a']) ok(key(k, { ctrlKey: true, code: keyCode(k), isComposing: true }, area).defaultPrevented, `C-${k} while composing`);
+        eq(area.selectionStart, 2, 'no command while composing');
+        ok(key('Process', { ctrlKey: true, code: 'KeyA' }, area).defaultPrevented, 'Process while not composing is C-a');
+        eq(area.selectionStart, 0, 'C-a');
+      },
+    },
+    {
+      name: 'win: C-y takes text copied in other apps, and the kill ring when it cannot be read',
+      query: 'dw=1',
+      async run() {
+        const area = await editDraft(`${HEAD}|one two`);
+        const doc = W().document;
+        const real = doc.execCommand.bind(doc);
+        let clip = null; // null: 許可がない
+        doc.execCommand = (cmd, ...rest) => {
+          if (cmd === 'copy') return real(cmd, ...rest);
+          if (cmd !== 'paste') return real(cmd, ...rest);
+          if (clip == null) return false;
+          const dt = new DataTransfer();
+          dt.setData('text/plain', clip);
+          const e = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+          area.dispatchEvent(e);
+          ok(e.defaultPrevented, 'the browser does not paste by itself');
+          return true;
+        };
+        const body = () => area.value.slice(HEAD.length);
+        M('d', area);
+        C('y', area);
+        eq(body(), 'one two', 'kill ring without the permission');
+        clip = 'a\r\nb ';
+        C('a', area);
+        C('y', area);
+        eq(body(), 'a\nb one two', 'text of another app, LF');
+        M('y', area);
+        eq(body(), 'oneone two', 'M-y goes back to the kill');
+        // 自分で切り取った文がクリップボードにあっても、二重に入れない
+        clip = 'one';
+        C('e', area);
+        area.setSelectionRange(HEAD.length, HEAD.length);
+        M('d', area);
+        eq(body(), ' two', 'killed');
+        clip = 'oneone';
+        C('y', area);
+        eq(body(), 'oneone two', 'yanked once');
+        M('y', area);
+        eq(body(), 'a\nb  two', 'the one before is the other app');
+      },
+    },
+    {
+      name: 'win: C-z undoes, C-S-z redoes',
+      query: 'dw=1',
+      async run() {
+        const area = await editDraft(`${HEAD}|abc`);
+        C('k', area);
+        eq(area.value, HEAD, 'killed');
+        C('z', area);
+        eq(area.value, `${HEAD}abc`, 'undone');
+        key('Z', { ctrlKey: true, shiftKey: true, code: 'KeyZ' }, area);
+        eq(area.value, HEAD, 'redone');
+      },
+    },
+    {
+      name: 'win: the place of the window is remembered',
+      query: 'dw=1',
+      async run() {
+        await winDraft();
+        const b = { left: 1, top: 2, width: 300, height: 400 };
+        window.FX.onBounds({ id: 5, state: 'normal', ...b });
+        window.FX.onBounds({ id: 9, state: 'maximized', ...b });
+        ok(!window.FX.place, 'other windows and maximized are not');
+        window.FX.onBounds({ id: 9, state: 'normal', ...b });
+        eq(JSON.stringify(window.FX.place), JSON.stringify({ draftWindowPlace: b }), 'saved');
+      },
+    },
+    {
+      name: 'win: C-? in the draft window opens the key list, which has the editing keys',
+      query: 'dw=1',
+      async run() {
+        await winDraft();
+        key('?', { ctrlKey: true, shiftKey: true, code: 'Slash' }, wta());
+        ok(window.FX.messages.some((m) => m.type === 'exm-help-window'), 'asked');
+        keys('?');
+        eq(chipsOf(document, 'help_editKill'), 'C-k|M-d|M-Backspace|C-w', 'editing keys in the list');
+        eq(chipsOf(document, 'help_resize'), 'C-x }|C-x {|C-x ^', 'resize keys');
+      },
+    },
+    {
+      name: 'pane: the key list has no editing keys by default',
+      async run() {
+        keys('?');
+        eq(chipsOf(document, 'help_editKill'), '(no row)', 'no row');
+        ok(!$('.exm-message-buf').textContent.includes('C-k '), 'no C-k');
+      },
+    },
+    {
+      name: 'win: background opens the window at the remembered place, or where it can',
+      async run() {
+        const { bg, c, send } = await background();
+        c.tabs = { update: async (id, o) => bg.tabs.push([id, o]) };
+        bg.tabs = [];
+        const tab = { id: 5, windowId: 1, autoDiscardable: true };
+        bg.base = { left: 100, top: 50, width: 1200, height: 900 };
+        eq((await send({ type: 'exm-draft-open', key: 'K' }, { tab })).ok, true, 'opened');
+        eq(JSON.stringify(bg.created[0]), JSON.stringify({ url: 'chrome-extension://x/draft.html?tab=5&key=K', type: 'popup', focused: true, width: 760, height: 720, left: 516, top: 206 }), 'bottom right of the Gmail window');
+        eq(JSON.stringify(bg.tabs), '[[5,{"autoDiscardable":false}]]', 'the tab is kept');
+        await send({ type: 'exm-draft-open', key: 'K2' }, { tab: { ...tab, autoDiscardable: false } });
+        await send({ type: 'exm-draft-end' }, { tab: { ...tab, autoDiscardable: false } });
+        await until(() => bg.tabs.length === 2, 1000, 'restored');
+        eq(JSON.stringify(bg.tabs[1]), '[5,{"autoDiscardable":true}]', 'as before');
+        // 覚えた場所が画面の外
+        bg.local.draftWindowPlace = { left: 9000, top: 9000, width: 500, height: 400 };
+        const create = c.windows.create;
+        c.windows.create = async (o) => {
+          if (o.left > 5000) throw new Error('Invalid value for bounds');
+          return create(o);
+        };
+        eq((await send({ type: 'exm-draft-open', key: 'K3' }, { tab })).ok, true, 'opened anyway');
+        const last = bg.created.at(-1);
+        eq([last.left, last.width, last.height].join(), ',500,400', 'without the position');
+        eq((await send({ type: 'exm-draft-open', key: 'K4' }, { tab: { ...tab, incognito: true } })).ok, false, 'not for incognito');
+        const t0 = Date.now();
+        eq(await send({ type: 'exm-sleep', ms: 100 }, { tab }), true, 'sleep');
+        ok(Date.now() - t0 >= 95, 'after the time');
+        eq(bg.onMessage({ type: 'exm-options' }, {}, () => {}), false, 'no reply kept open for other messages');
+      },
+    },
+    {
+      name: 'win: background leaves a tab alone that is never discarded',
+      async run() {
+        const { bg, c, send } = await background();
+        bg.tabs = [];
+        c.tabs = { update: async (id, o) => bg.tabs.push([id, o]) };
+        const tab = { id: 5, windowId: 1, autoDiscardable: false };
+        await send({ type: 'exm-draft-open', key: 'K' }, { tab });
+        bg.onMessage({ type: 'exm-draft-end' }, { tab }, () => {});
+        await sleep(50);
+        eq(bg.tabs.length, 0, 'not touched');
+      },
+    },
+    {
+      name: 'options: the window setting asks for the clipboard first and shows a button without it',
+      async run() {
+        const o = await optionsPage({ draftWindow: false }, { grant: false });
+        const box = o.doc.getElementById('draftWindow');
+        const note = o.doc.getElementById('clipboard');
+        ok(note.hidden && !box.disabled, 'off');
+        box.click();
+        eq(o.log.join(), 'request,set', 'asked before anything else');
+        await until(() => !note.hidden, 1000, 'button shown when refused');
+        eq(o.saved.draftWindow, true, 'the setting is on anyway');
+        o.grant = true;
+        o.doc.getElementById('clipboardAllow').click();
+        await until(() => note.hidden, 1000, 'button gone');
+        o.doc.getElementById('draftBuffer').click();
+        await until(() => box.disabled, 1000, 'cannot be chosen without the draft buffer');
+      },
+    },
+    {
+      name: 'options: the window setting that came from another computer shows the clipboard button',
+      async run() {
+        const o = await optionsPage({ draftWindow: true }, { grant: false });
+        await until(() => !o.doc.getElementById('clipboard').hidden, 1000, 'button');
+        eq(o.log.length, 0, 'nothing asked by itself');
+      },
+    },
+
+    // ---------- コードレビューで見つかったもの ----------
+    {
+      name: 'fix: without the draft buffer, mail is written in the Gmail window, also with the window setting on',
+      query: 'dw=1&nobuf=1',
+      async run() {
+        keys('w');
+        await until(() => composeBody(), 3000, 'compose');
+        await sleep(300);
+        ok(!ta() && !window.FX.messages.some((m) => m.type === 'exm-draft-open'), 'no draft, no window');
+        composeBody().focus();
+        ok(!key('n', {}, composeBody()).defaultPrevented, 'typed into Gmail');
+      },
+    },
+    {
+      name: 'fix: after a mismatch our own body is not taken for a change in Gmail',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value.replace('Subject: ', 'Subject: S')}mybody`);
+        const subj = $('.compose input[name=subjectbox]');
+        const revert = () => (subj.value = 'reverted');
+        subj.addEventListener('input', revert);
+        cc('c');
+        await wanswer('y');
+        await until(() => wecho() === t('pushMismatch'), 5000, () => `mismatch (${wecho()})`);
+        subj.removeEventListener('input', revert);
+        setText(area, `${area.value} and more`);
+        await sleep(50);
+        window.FX.closeWindow();
+        await until(() => echo() === t('draftWindowClosed'), 5000, () => `kept (${echo()})`);
+        ok(composeBody().innerText.includes('mybody and more'), 'the rest is copied');
+      },
+    },
+    {
+      name: 'fix: updating the extension on the Gmail screen does not overwrite what was fixed there, and shows our text',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        const subj = $('.compose input[name=subjectbox]');
+        const revert = () => (subj.value = 'reverted');
+        subj.addEventListener('input', revert);
+        setLine(area, 2, 'Subject: ours');
+        await sleep(50);
+        keys('`');
+        await until(() => echo() === t('pushMismatch'), 4000, () => echo());
+        await until(() => !area.readOnly, 1000, 'unlocked');
+        keys('`');
+        await until(() => !html.classList.contains('exm-on'), 4000, 'Gmail screen');
+        subj.removeEventListener('input', revert);
+        subj.value = 'fixed in Gmail';
+        window.FX.chrome.runtime.id = undefined;
+        await until(() => ta()?.getClientRects().length, 4000, 'our text can be seen');
+        eq(subj.value, 'fixed in Gmail', 'Gmail is untouched');
+        ok(ta().value.includes('Subject: ours'), 'our text');
+        eq(echo(), t('draftLeftover'), 'told');
+        keys('`', ta());
+        ok(!html.classList.contains('exm-on'), '` shows Gmail');
+        keys('`');
+        ok(html.classList.contains('exm-on'), '` shows our text again');
+      },
+    },
+    {
+      name: 'fix: keys typed while the text is rescued do not go into the mail',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft('a@example.com, b@example.com, c@example.com');
+        setText(area, `${area.value}x`);
+        await sleep(50);
+        window.FX.chrome.runtime.id = undefined;
+        await until(() => $('.compose').contains(document.activeElement), 4000, 'copying');
+        ok(key('n', {}, document.activeElement).defaultPrevented, 'stopped');
+      },
+    },
+    {
+      name: 'fix: go is refused when the tab got busy in the meantime',
+      query: 'dw=1&slow=800',
+      async run() {
+        await winDraft();
+        let held;
+        window.FX.wire = (who, m) => m.type === 'go' && !!(held = m);
+        cc('c');
+        await wanswer('y');
+        await until(() => held, 3000, 'go');
+        window.FX.wire = null;
+        keys('d x');
+        window.FX.wins[0].ports[0].postMessage(held);
+        await until(() => wecho() === t('draftTabBusy'), 3000, () => `refused (${wecho()})`);
+        eq(window.FX.sent, 0, 'not sent');
+        ok(!wta().readOnly, 'can go on');
+      },
+    },
+    {
+      name: 'fix: a new failure after overwriting is told before going back to Gmail',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setLine(area, 2, 'Subject: S');
+        const subj = $('.compose input[name=subjectbox]');
+        subj.addEventListener('input', () => (subj.value = 'reverted'));
+        composeBody().append('theirs');
+        cc('`');
+        await until(() => w$('.exm-prompt'), 4000, () => wecho());
+        await wanswer('y');
+        await until(() => wecho() === t('pushMismatch'), 4000, () => `told (${wecho()})`);
+        ok(html.classList.contains('exm-on') && !window.FX.wins[0].closed, 'nothing closed');
+      },
+    },
+    {
+      name: 'fix: an exception while leaving does not leave the tab and the window locked',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        const root = $('.compose');
+        root.querySelector = () => {
+          throw new Error('Gmail changed');
+        };
+        keys('`');
+        await until(() => echo() === t('draftFailed'), 3000, () => `told (${echo()})`);
+        await until(() => !area.readOnly, 1000, 'window unlocked');
+        ok(html.classList.contains('exm-on'), 'still on the screen');
+      },
+    },
+    {
+      name: 'fix: closing the window while the tab takes its text, with a failing copy, is noted at the next open',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}ours`);
+        composeBody().append('theirs');
+        await sleep(50);
+        window.FX.wire = (who, m) => m.type === 'locked';
+        keys('`');
+        await sleep(50);
+        window.FX.closeWindow();
+        await until(() => echo() === t('pushChanged'), 4000, () => `told (${echo()})`);
+        await until(() => $('.exm-message .exm-mode').textContent.includes(t('draftWindowKept')), 2000, 'mode line');
+        window.FX.wire = null;
+        await sleep(900);
+        keys('w');
+        await until(() => window.FX.wins.length === 2, 3000, 'opened again');
+        await winReady();
+        eq(wecho(), t('pushChanged'), 'told in the window too');
+      },
+    },
+    {
+      name: 'fix: dragging a pane border with the draft window open works',
+      query: 'dw=1',
+      async run() {
+        await winDraft();
+        const bad = [];
+        const note = (e) => bad.push(e.message);
+        window.addEventListener('error', note);
+        const bar = $('.exm-split-h');
+        bar.setPointerCapture = () => {};
+        for (const type of ['pointerdown', 'pointerup']) bar.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, button: 0, clientX: 300, clientY: 300 }));
+        window.removeEventListener('error', note);
+        eq(bad.join(), '', 'errors');
+        eq(document.activeElement.id, 'exm', 'focus');
+      },
+    },
+    {
+      name: 'fix: a draft that ends while its window is still opening does not leave the tab undiscardable',
+      async run() {
+        const { bg, c, send } = await background();
+        bg.tabs = [];
+        c.tabs = { update: async (id, o) => bg.tabs.push(o.autoDiscardable) };
+        const create = c.windows.create;
+        c.windows.create = async (o) => (await sleep(150), create(o));
+        const tab = { id: 5, windowId: 1, autoDiscardable: true };
+        const opened = send({ type: 'exm-draft-open', key: 'K' }, { tab });
+        await sleep(50);
+        bg.onMessage({ type: 'exm-draft-end' }, { tab }, () => {});
+        await opened;
+        await sleep(50);
+        eq(bg.tabs.join(), 'false,true', 'kept, then as before');
+        c.windows.create = async () => {
+          throw new Error('no');
+        };
+        eq((await send({ type: 'exm-draft-open', key: 'K' }, { tab })).ok, false, 'failed');
+        await sleep(50);
+        eq(bg.tabs.join(), 'false,true,false,true', 'a window that cannot open keeps nothing');
+      },
+    },
+    {
+      name: 'fix: the key list shows keys in the order of the explanation',
+      query: 'dw=1',
+      async run() {
+        keys('?');
+        eq(chipsOf(document, 'help_editMark'), 'C-Space|C-@|C-x C-x|C-x h', 'mark');
+        eq(chipsOf(document, 'help_editKill'), 'C-k|M-d|M-Backspace|C-w', 'kill');
+        eq(chipsOf(document, 'help_editUndo'), 'C-/|C-_|C-z|C-x u', 'undo');
+        eq(chipsOf(document, 'help_editRedo'), 'C-Z', 'redo');
+      },
+    },
+    {
+      name: 'fix: with Japanese input on, browser keys are passed and M-< works; the next key of C-x and C-u is typed without it',
+      query: 'dw=1',
+      async run() {
+        const area = await editDraft(`${HEAD}one two|`);
+        const p = (code, o) => key('Process', { code, ...o }, area).defaultPrevented;
+        for (const code of ['KeyV', 'Digit0']) ok(!p(code, { ctrlKey: true }), `Ctrl ${code}`);
+        ok(!p('KeyV', { ctrlKey: true, shiftKey: true }), 'Ctrl+Shift+V');
+        area.setSelectionRange(0, 2);
+        ok(!p('KeyC', { ctrlKey: true }), 'Ctrl+C with a mouse selection');
+        area.setSelectionRange(9, 9);
+        ok(p('Comma', { altKey: true, shiftKey: true }), 'M-<');
+        eq(area.selectionStart, 0, 'moved to the start');
+        // 続きを待つ間は読み取り専用にして、日本語入力の変換を始めさせない
+        C('x', area);
+        ok(area.readOnly, 'C-x-');
+        key('h', {}, area);
+        ok(!area.readOnly, 'after C-x h');
+        eq(area.selectionEnd, area.value.length, 'selected');
+        C('u', area);
+        ok(area.readOnly, 'C-u-');
+        C('g', area);
+        ok(!area.readOnly, 'after C-g');
+        ok(!key('F4', { altKey: true }, area).defaultPrevented, 'Alt+F4');
+        C('x', area);
+        ok(!key('F4', { altKey: true }, area).defaultPrevented, 'Alt+F4 after C-x');
+      },
+    },
+    {
+      name: 'fix: text typed without a key (emoji panel, dead keys) does not replace the shown region',
+      query: 'dw=1',
+      async run() {
+        const area = await editDraft(`${HEAD}one two|`);
+        key(' ', { ctrlKey: true, code: 'Space' }, area);
+        C('a', area);
+        ok(area.selectionStart !== area.selectionEnd, 'region shown');
+        area.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: '😀', bubbles: true, cancelable: true }));
+        eq(area.selectionStart, area.selectionEnd, 'collapsed');
+        eq(area.selectionStart, HEAD.length, 'at point');
+      },
+    },
+    {
+      name: 'fix: C-c C-k closes a window that lost its tab, C-g during a send says it cannot stop',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        window.FX.wire = (who, m) => m.type === 'go';
+        cc('c');
+        await wanswer('y');
+        await until(() => window.FX.fronted.length, 2000, 'running');
+        C('g', area);
+        eq(wecho(), t('draftCannotQuit'), 'C-g');
+        window.FX.tabPort.disconnect();
+        await until(() => !area.readOnly, 2000, 'lost');
+        cc('k');
+        const input = await wprompt();
+        input.value = 'yes';
+        key('Enter', {}, input);
+        await winClosed();
+      },
+    },
+    {
+      name: 'fix: moving the cursor is remembered when the window is closed',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        area.focus();
+        area.setSelectionRange(2, 2);
+        await sleep(600);
+        window.FX.closeWindow();
+        await until(() => echo() === t('draftWindowClosed'), 5000, 'closed');
+        keys('w');
+        await until(() => window.FX.wins.length === 2, 3000, 'again');
+        eq((await winReady()).selectionStart, 2, 'same place');
+      },
+    },
+    {
+      name: 'fix: a send that fails after the window was closed is told, and w opens the draft again',
+      query: 'dw=1&deaf=1',
+      async run() {
+        const area = await winDraft();
+        const text = area.value;
+        cc('c');
+        await wanswer('y');
+        await until(() => window.FX.sent, 4000, 'pressed');
+        window.FX.closeWindow();
+        await until(() => echo() === t('sendFailedWindow'), 13000, () => `told (${echo()})`);
+        keys('w');
+        await until(() => window.FX.wins.length === 2, 3000, 'again');
+        eq((await winReady()).value, text, 'same text');
+        eq(window.FX.sent, 1, 'once');
+      },
+    },
+    {
+      name: 'fix: while a prompt is open in the tab, the window is told that the tab is busy',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        keys('/');
+        await until(() => $('.exm-echo input'), 1000, 'prompt');
+        key('x', { ctrlKey: true }, area);
+        key('s', { ctrlKey: true }, area);
+        await until(() => wecho() === t('draftTabBusy'), 2000, () => `busy (${wecho()})`);
+        ok($('.exm-echo input'), 'the prompt stays');
+      },
+    },
+    {
+      name: 'fix: the draft on the screen copies over Gmail changes without asking, as before',
+      async run() {
+        const area = await newDraft();
+        area.value += 'ours';
+        area.dispatchEvent(new Event('input'));
+        composeBody().append('theirs');
+        key('x', { ctrlKey: true }, area);
+        key('s', { ctrlKey: true }, area);
+        await until(() => echo() === t('draftSaved'), 4000, () => echo());
+        ok(!composeBody().innerText.includes('theirs'), 'as v0.10.0');
+      },
+    },
+    {
+      name: 'fix: draftpage.html loads the same scripts as draft.html, and drafts text files are in the manifest',
+      async run() {
+        const scripts = async (u) => [...(await (await fetch(u)).text()).matchAll(/src="(?:\/ext\/)?([^"]+)"/g)].map((m) => m[1]).join();
+        eq(await scripts('/draftpage.html'), await scripts('/ext/draft.html'), 'scripts');
+      },
+    },
+    {
+      name: 'options: turning the window setting off gives the clipboard permission back',
+      async run() {
+        const o = await optionsPage({ draftWindow: true }, { grant: true });
+        o.doc.getElementById('draftWindow').click();
+        await until(() => o.log.includes('remove'), 1000, 'removed');
+      },
+    },
+    {
+      name: 'edit: C-t, M-u M-l M-c, M-m, M-\\\\, M-^, M-{ M-}, C-l',
+      query: 'dw=1',
+      async run() {
+        const area = await editDraft(`${HEAD}ab|cd`);
+        const body = () => area.value.slice(HEAD.length);
+        const put = (s) => {
+          const i = s.indexOf('|');
+          area.value = HEAD + s.replace('|', '');
+          area.dispatchEvent(new Event('input'));
+          area.setSelectionRange(HEAD.length + i, HEAD.length + i);
+        };
+        const now = () => `${body().slice(0, area.selectionStart - HEAD.length)}|${body().slice(area.selectionStart - HEAD.length)}`;
+        C('t', area);
+        eq(now(), 'acb|d', 'C-t');
+        put('ab|');
+        C('t', area);
+        eq(now(), 'ba|', 'C-t at the end of a line swaps the two before');
+        put('|hello WORLD foo');
+        M('u', area);
+        eq(now(), 'HELLO| WORLD foo', 'M-u');
+        M('l', area);
+        eq(now(), 'HELLO world| foo', 'M-l');
+        M('c', area);
+        eq(now(), 'HELLO world Foo|', 'M-c');
+        put('  foo|');
+        M('m', area);
+        eq(now(), '  |foo', 'M-m');
+        put('a  | \tb');
+        key('\\', { altKey: true }, area);
+        eq(now(), 'a|b', 'M-\\');
+        put('one  \n   tw|o');
+        key('^', { altKey: true, shiftKey: true }, area);
+        eq(now(), 'one| two', 'M-^');
+        put('|a\nb\n\n\nc\nd');
+        key('}', { altKey: true, shiftKey: true }, area);
+        eq(now(), 'a\nb\n|\n\nc\nd', 'M-}');
+        key('}', { altKey: true, shiftKey: true }, area);
+        eq(now(), 'a\nb\n\n\nc\nd|', 'M-} to the end');
+        key('{', { altKey: true, shiftKey: true }, area);
+        eq(now(), 'a\nb\n\n|\nc\nd', 'M-{');
+        // 区切り行は壊さない
+        const v = area.value;
+        area.setSelectionRange(HEAD.length, HEAD.length);
+        key('^', { altKey: true, shiftKey: true }, area);
+        eq(area.value, v, 'M-^ does not join the separator');
+        eq(wecho(), t('readOnly'), 'told');
+        put(`${'x\n'.repeat(100)}|${'x\n'.repeat(100)}`);
+        area.scrollTop = 0;
+        C('l', area);
+        ok(area.scrollTop > area.clientHeight, 'C-l shows the cursor');
+        const mid = area.scrollTop;
+        area.scrollTop = mid + area.clientHeight / 3;
+        C('l', area);
+        ok(Math.abs(area.scrollTop - mid) < 2, 'in the middle');
+      },
+    },
+    {
+      name: 'edit: C-m and C-i, C-u with Enter, arrows and Backspace, C-u C-SPC, C-u 0 C-k',
+      query: 'dw=1',
+      async run() {
+        const area = await editDraft(`${HEAD}|abcdef`);
+        const body = () => area.value.slice(HEAD.length);
+        const at = () => area.selectionStart - HEAD.length;
+        C('m', area);
+        eq(body(), '\nabcdef', 'C-m');
+        C('i', area);
+        eq(body(), '\n\tabcdef', 'C-i');
+        C('u', area);
+        key('ArrowRight', {}, area);
+        eq(at(), 6, 'C-u right');
+        C('u', area);
+        key('2', {}, area);
+        key('Backspace', {}, area);
+        eq(body(), '\n\tabef', 'C-u 2 Backspace');
+        C('u', area);
+        key('0', {}, area);
+        C('k', area);
+        eq(body(), '\nef', 'C-u 0 C-k');
+        C('u', area);
+        key('2', {}, area);
+        key('Enter', {}, area);
+        eq(body(), '\n\n\nef', 'C-u 2 Enter');
+        key(' ', { ctrlKey: true, code: 'Space' }, area);
+        C('e', area);
+        C('u', area);
+        key(' ', { ctrlKey: true, code: 'Space' }, area);
+        eq(at(), 3, 'C-u C-SPC goes to the mark');
+      },
+    },
+    {
+      name: 'edit: C-w from the end of the region joins in front when the cursor is before the mark, M-w says it copied',
+      query: 'dw=1',
+      async run() {
+        const area = await editDraft(`${HEAD}one two three|`);
+        key(' ', { ctrlKey: true, code: 'Space' }, area);
+        M('b', area);
+        M('Backspace', area);
+        C('w', area);
+        C('y', area);
+        eq(area.value.slice(HEAD.length), 'one threetwo ', 'in front, as Emacs does');
+        key(' ', { ctrlKey: true, code: 'Space' }, area);
+        C('a', area);
+        M('w', area);
+        eq(wecho(), t('regionCopied'), 'told');
+      },
+    },
+
+    // ---------- 下書きの Emacs 風の編集 (draft.js、edit-keys.js) ----------
     {
       name: 'edit: C-a C-e go to the ends of the logical line, C-f C-b move by a character',
+      query: 'dw=1',
       async run() {
         const long = 'word '.repeat(60).trim();
         const area = await editDraft(`${HEAD}ab|c 😀d\n${long}\n`);
@@ -1526,6 +2838,7 @@
     },
     {
       name: 'edit: C-n C-p move by line, M-< M-> go to the ends and set the mark',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}ab|c\ndef\nghi`);
         const b = HEAD.length;
@@ -1535,7 +2848,7 @@
         eq(area.selectionStart, b + 2, 'C-p');
         M('>', area, { shiftKey: true, code: 'Period' });
         eq(area.selectionStart, area.value.length, 'M->');
-        eq(echo(), t('markSet'), 'M-> sets the mark');
+        eq(wecho(), t('markSet'), 'M-> sets the mark');
         M('<', area, { shiftKey: true, code: 'Comma' });
         eq(area.selectionStart, 0, 'M-<');
         // マークは M-< の前の位置 (末尾)
@@ -1546,6 +2859,7 @@
     },
     {
       name: 'edit: Mac Option+Shift+, is M-<',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}abc|`);
         key('¯', { altKey: true, shiftKey: true, code: 'Comma' }, area);
@@ -1554,11 +2868,12 @@
     },
     {
       name: 'edit: C-SPC then moves extend the region, C-g clears it, typing does not replace it',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}|abcdef`);
         const b = HEAD.length;
         key(' ', { ctrlKey: true }, area);
-        eq(echo(), t('markSet'), 'mark set');
+        eq(wecho(), t('markSet'), 'mark set');
         C('f', area);
         C('f', area);
         eq(at(area), JSON.stringify([b, b + 2]), 'region by C-f');
@@ -1580,6 +2895,7 @@
     },
     {
       name: 'edit: C-SPC twice deactivates, arrows extend while the mark is shown',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}|abc\ndef`);
         const b = HEAD.length;
@@ -1591,13 +2907,14 @@
         eq(at(area), JSON.stringify([b, b + 7]), 'End extends to the end of the line');
         key(' ', { ctrlKey: true }, area);
         key(' ', { ctrlKey: true }, area);
-        eq(echo(), t('markDeactivated'), 'second C-SPC');
+        eq(wecho(), t('markDeactivated'), 'second C-SPC');
         eq(at(area), JSON.stringify([b + 7, b + 7]), 'no region');
         ok(!key('ArrowLeft', {}, area).defaultPrevented, 'arrows are the browser\'s again');
       },
     },
     {
       name: 'edit: C-k kills to the end of the line, C-k C-k joins, C-y yanks it back',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}|abc\ndef\n  \nghi`);
         const b = HEAD.length;
@@ -1624,7 +2941,7 @@
         C('k', area);
         C('k', area);
         C('k', area);
-        eq(echo(), t('endOfBuffer'), 'C-k at the end');
+        eq(wecho(), t('endOfBuffer'), 'C-k at the end');
         area.setSelectionRange(b, b);
         C('y', area);
         ok(area.value.slice(b).startsWith('\n  \ndef'), 'C-k at the end did not add an empty kill');
@@ -1632,6 +2949,7 @@
     },
     {
       name: 'edit: C-u 2 C-k, C-u 3 C-f, C-u 4 a',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}|a1\na2\na3`);
         const b = HEAD.length;
@@ -1651,11 +2969,12 @@
     },
     {
       name: 'edit: C-w kills the region, M-w copies it, both need a mark',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}|one two`);
         const b = HEAD.length;
         C('w', area);
-        eq(echo(), t('noMark'), 'no mark');
+        eq(wecho(), t('noMark'), 'no mark');
         key(' ', { ctrlKey: true }, area);
         M('f', area);
         M('w', area, { code: 'KeyW' });
@@ -1671,6 +2990,7 @@
     },
     {
       name: 'edit: a mouse selection is the region for C-w even with an old mark',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}|abcdef`);
         const b = HEAD.length;
@@ -1684,13 +3004,14 @@
     },
     {
       name: 'edit: the mark moves with edits before it',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}ab|cd`);
         const b = HEAD.length;
         key(' ', { ctrlKey: true }, area);
         key('g', { ctrlKey: true }, area);
         area.setSelectionRange(b, b);
-        document.execCommand('insertText', false, 'XYZ');
+        W().document.execCommand('insertText', false, 'XYZ');
         C('e', area);
         key('x', { ctrlKey: true }, area);
         key('x', { ctrlKey: true }, area);
@@ -1699,38 +3020,40 @@
     },
     {
       name: 'edit: kills and yanks that would break the separator are refused',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`To: a@example.com\nSubject: hi|\n${SEP}\nbody`);
         const before = area.value;
         C('k', area);
-        eq(echo(), t('readOnly'), 'C-k into the separator');
+        eq(wecho(), t('readOnly'), 'C-k into the separator');
         eq(area.value, before, 'unchanged');
         key(' ', { ctrlKey: true }, area);
         C('n', area);
         C('n', area);
         C('w', area);
-        eq(echo(), t('readOnly'), 'C-w over the separator');
+        eq(wecho(), t('readOnly'), 'C-w over the separator');
         eq(area.value, before, 'unchanged');
         C('y', area);
-        eq(echo(), t('killRingEmpty'), 'nothing was killed');
+        eq(wecho(), t('killRingNoClipboard'), 'nothing was killed');
         const s = before.indexOf(SEP) + 4;
         area.setSelectionRange(b0(area), b0(area));
         M('d', area, { code: 'KeyD' });
         area.setSelectionRange(s, s);
         C('y', area);
-        eq(echo(), t('readOnly'), 'C-y inside the separator');
+        eq(wecho(), t('readOnly'), 'C-y inside the separator');
         C('d', area);
-        eq(echo(), t('readOnly'), 'C-d inside the separator');
+        eq(wecho(), t('readOnly'), 'C-d inside the separator');
         eq(area.value, before.replace('body', ''), 'only M-d deleted');
       },
     },
     {
       name: 'edit: C-y with a region shown puts the text at point and keeps the region text',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}|abc`);
         const b = HEAD.length;
         C('k', area);
-        document.execCommand('insertText', false, 'xyz');
+        W().document.execCommand('insertText', false, 'xyz');
         C('a', area);
         key(' ', { ctrlKey: true }, area);
         C('f', area);
@@ -1741,6 +3064,7 @@
     },
     {
       name: 'edit: M-f M-b M-d move and kill by words (Japanese too)',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}|hello, world 日本語の文`);
         const b = HEAD.length;
@@ -1757,6 +3081,7 @@
     },
     {
       name: 'edit: C-d deletes, C-o opens a line, C-/ undoes',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}a|bc`);
         const b = HEAD.length;
@@ -1769,11 +3094,12 @@
         eq(area.value.slice(b), 'ac', 'C-/ undoes C-o');
         C('e', area);
         C('d', area);
-        eq(echo(), t('endOfBuffer'), 'C-d at the end');
+        eq(wecho(), t('endOfBuffer'), 'C-d at the end');
       },
     },
     {
       name: 'edit: C-x h selects all, then C-x C-s is still a prefix (not the browser cut)',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}|abc`);
         key('x', { ctrlKey: true }, area);
@@ -1781,7 +3107,7 @@
         eq(at(area), JSON.stringify([0, area.value.length]), 'all');
         const e = key('x', { ctrlKey: true }, area);
         ok(e.defaultPrevented, 'C-x is ours while the mark is shown');
-        eq(echo(), 'C-x-', 'prefix');
+        eq(wecho(), 'C-x-', 'prefix');
         key('g', { ctrlKey: true }, area);
         // マウスで選んだときは、今までどおりブラウザの切り取り
         area.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
@@ -1791,6 +3117,7 @@
     },
     {
       name: 'edit: C-e with Japanese input on (Process) still moves',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}|abc`);
         key('Process', { ctrlKey: true, code: 'KeyE' }, area);
@@ -1799,6 +3126,7 @@
     },
     {
       name: 'edit: M-> scrolls the draft to the cursor',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}|${'line\n'.repeat(200)}end`);
         area.scrollTop = 0;
@@ -1810,57 +3138,16 @@
       },
     },
     {
-      name: 'edit: text copied in the page goes to the kill ring',
-      async run() {
-        keys('SPC');
-        await until(() => $('.exm-message-buf .exm-text'), 3000, 'message');
-        const node = $('.exm-message-buf .exm-text');
-        const r = document.createRange();
-        r.selectNodeContents(node);
-        getSelection().removeAllRanges();
-        getSelection().addRange(r);
-        const text = String(getSelection());
-        document.dispatchEvent(new ClipboardEvent('copy', { bubbles: true }));
-        const area = await editDraft(`${HEAD}|`);
-        C('y', area);
-        eq(area.value.slice(HEAD.length), text, 'yanked the copied text');
-      },
-    },
-    {
-      name: 'edit: C-c w asks to move the tab to its own window',
-      async run() {
-        const fake = window.FX.chrome.runtime;
-        const orig = fake.sendMessage;
-        fake.sendMessage = (m) => {
-          window.FX.messages.push(m);
-          return Promise.resolve(m.type === 'exm-own-window' ? 'popup' : undefined);
-        };
-        try {
-          const area = await editDraft(`${HEAD}|`);
-          key('c', { ctrlKey: true }, area);
-          key('w', {}, area);
-          await until(() => echo() === t('ownWindowOn'), 2000, 'moved');
-          ok(window.FX.messages.some((m) => m.type === 'exm-own-window'), 'message sent');
-          eq(document.activeElement, area, 'focus back in the draft');
-          fake.sendMessage = orig;
-          key('c', { ctrlKey: true }, area);
-          key('w', {}, area);
-          await until(() => echo() === t('ownWindowFailed'), 2000, 'failure shown');
-        } finally {
-          fake.sendMessage = orig;
-        }
-      },
-    },
-    {
       name: 'edit: C-x C-x needs a mark, C-@ sets it, C-_ and C-x u undo',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}|abc`);
         const b = HEAD.length;
         key('x', { ctrlKey: true }, area);
         key('x', { ctrlKey: true }, area);
-        eq(echo(), t('noMark'), 'no mark yet');
+        eq(wecho(), t('noMark'), 'no mark yet');
         key('@', { ctrlKey: true, shiftKey: true, code: 'Digit2' }, area);
-        eq(echo(), t('markSet'), 'C-@');
+        eq(wecho(), t('markSet'), 'C-@');
         C('e', area);
         eq(at(area), JSON.stringify([b, b + 3]), 'region from C-@');
         key('g', { ctrlKey: true }, area);
@@ -1875,16 +3162,18 @@
     },
     {
       name: 'edit: C-SPC with Japanese input on (Process) sets the mark',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}|abc`);
         key('Process', { ctrlKey: true, code: 'Space' }, area);
-        eq(echo(), t('markSet'), 'mark set');
+        eq(wecho(), t('markSet'), 'mark set');
         C('f', area);
         eq(area.selectionEnd - area.selectionStart, 1, 'region');
       },
     },
     {
       name: 'edit: Alt+Shift+, on a layout where it types ; is not M-<',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}abc|`);
         const p = area.selectionStart;
@@ -1894,6 +3183,7 @@
     },
     {
       name: 'edit: C-n with the mark shown extends the region',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}|abc\ndef`);
         const b = HEAD.length;
@@ -1904,6 +3194,7 @@
     },
     {
       name: 'edit: Ctrl+arrow and PageDown stop showing the region',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}|abc def`);
         const b = HEAD.length;
@@ -1917,6 +3208,7 @@
     },
     {
       name: 'edit: Tab and paste with the region shown do not replace it; pasted text goes to the kill ring',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}|abc`);
         const b = HEAD.length;
@@ -1936,28 +3228,8 @@
       },
     },
     {
-      name: 'edit: text cut in the page goes to the kill ring, password fields do not',
-      async run() {
-        const pw = document.createElement('input');
-        pw.type = 'password';
-        pw.value = 'secret';
-        document.body.append(pw);
-        pw.setSelectionRange(0, 6);
-        pw.dispatchEvent(new ClipboardEvent('cut', { bubbles: true }));
-        const area = await editDraft(`${HEAD}|`);
-        C('y', area);
-        eq(echo(), t('killRingEmpty'), 'password not taken');
-        area.value = `${HEAD}cut me`;
-        area.dispatchEvent(new Event('input'));
-        area.setSelectionRange(HEAD.length, HEAD.length + 3);
-        area.dispatchEvent(new ClipboardEvent('cut', { bubbles: true }));
-        area.setSelectionRange(area.value.length, area.value.length);
-        C('y', area);
-        ok(area.value.endsWith('cut mecut'), 'cut text yanked');
-      },
-    },
-    {
       name: 'edit: kills chain only after kills that killed',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}|one two three\nfour`);
         const b = HEAD.length;
@@ -1980,7 +3252,7 @@
         area.setSelectionRange(area.value.length, area.value.length);
         M('Backspace', area);
         C('k', area);
-        eq(echo(), t('endOfBuffer'), 'refused');
+        eq(wecho(), t('endOfBuffer'), 'refused');
         M('Backspace', area);
         eq(area.value.slice(b), '', 'all killed');
         C('y', area);
@@ -1989,6 +3261,7 @@
     },
     {
       name: 'edit: M-DEL kills the word before (joined in front), C-j breaks the line',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}one two|`);
         const b = HEAD.length;
@@ -2003,11 +3276,12 @@
     },
     {
       name: 'edit: M-y right after C-y swaps in the kill before',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}|aa bb`);
         const b = HEAD.length;
         M('y', area, { code: 'KeyY' });
-        eq(echo(), t('notYank'), 'M-y needs a C-y first');
+        eq(wecho(), t('notYank'), 'M-y needs a C-y first');
         M('d', area);
         C('f', area);
         M('d', area);
@@ -2026,6 +3300,7 @@
     },
     {
       name: 'edit: CRLF from a paste is yanked as LF, and M-y replaces just that text',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}|xyz`);
         const b = HEAD.length;
@@ -2051,6 +3326,7 @@
     },
     {
       name: 'edit: C-u 3 C-d and C-u 2 C-o',
+      query: 'dw=1',
       async run() {
         const area = await editDraft(`${HEAD}|abcdef`);
         const b = HEAD.length;
@@ -2074,66 +3350,8 @@
       },
     },
     {
-      name: 'edit: moving does not touch the page outside the overlay (no Gmail re-read)',
-      async run() {
-        const area = await editDraft(`${HEAD}|${'line\n'.repeat(50)}`);
-        const seen = [];
-        const mo = new MutationObserver((ms) => seen.push(...ms.filter((m) => !$('#exm')?.contains(m.target))));
-        mo.observe(document.body, { childList: true, subtree: true });
-        for (let i = 0; i < 5; i++) C('n', area);
-        M('>', area, { shiftKey: true, code: 'Period' });
-        await sleep(50);
-        mo.disconnect();
-        eq(seen.length, 0, 'changes outside the overlay');
-      },
-    },
-    {
-      name: 'edit: the minibuffer takes C-a C-e C-k C-y and stops C-w',
-      async run() {
-        keys('/');
-        const input = await until(() => $('.exm-echo input'), 2000, 'prompt');
-        input.value = 'abc';
-        input.setSelectionRange(3, 3);
-        const k2 = (k, o = {}) => key(k, { code: keyCode(k), ...o }, input);
-        k2('a', { ctrlKey: true });
-        eq(input.selectionStart, 0, 'C-a');
-        k2('e', { ctrlKey: true });
-        eq(input.selectionStart, 3, 'C-e');
-        k2('b', { ctrlKey: true });
-        k2('k', { ctrlKey: true });
-        eq(input.value, 'ab', 'C-k');
-        k2('y', { ctrlKey: true });
-        eq(input.value, 'abc', 'C-y gives the last kill (c)');
-        k2('e', { ctrlKey: true });
-        k2('k', { ctrlKey: true });
-        k2('d', { ctrlKey: true });
-        eq(input.value, 'abc', 'C-k and C-d at the end change nothing');
-        ok(k2('w', { ctrlKey: true }).defaultPrevented, 'C-w does not close the window');
-        ok(k2('n', { ctrlKey: true }).defaultPrevented, 'C-n does not open a window');
-        k2('g', { ctrlKey: true });
-      },
-    },
-    {
-      name: 'edit: C-n and C-p move in the summary too',
-      async run() {
-        const row = () => Number($('.exm-summary-buf .exm-cur').dataset.i);
-        const start = row();
-        key('n', { ctrlKey: true, code: 'KeyN' });
-        eq(row(), start + 1, 'C-n');
-        key('p', { ctrlKey: true, code: 'KeyP' });
-        eq(row(), start, 'C-p');
-      },
-    },
-    {
-      name: 'edit: leaving without a changed draft does not ask',
-      async run() {
-        const e = new Event('beforeunload', { cancelable: true });
-        window.dispatchEvent(e);
-        ok(!e.defaultPrevented, 'no draft');
-      },
-    },
-    {
       name: 'edit: pure helpers (C-k range, characters, words, the mark after edits)',
+      query: 'dw=1',
       async run() {
         const E = window.FX.exmEdit;
         eq(E.killLineEnd('ab\ncd', 1, null), 2, 'to the end of the line');
@@ -2149,39 +3367,6 @@
         eq(E.shift('abc', 'aXbc', 2), 3, 'insert before the mark');
         eq(E.shift('abc', 'abXc', 1), 1, 'insert after the mark');
         eq(E.shift('abcdef', 'af', 3), 1, 'the mark inside a deletion');
-      },
-    },
-    {
-      name: 'edit: background moves the tab to its own window and back to where it was',
-      async run() {
-        const f = window.FX.el('iframe', { src: '/bgpage.html' });
-        document.body.append(f);
-        const bg = await until(() => f.contentWindow?.__bg?.onMessage && f.contentWindow.__bg, 3000, 'background');
-        const c = f.contentWindow.chrome;
-        const moved = [];
-        let type = 'normal';
-        c.windows.get = async (id) => ({ id, type, state: 'normal', left: 10, top: 20, width: 800, height: 600 });
-        c.windows.update = async () => {};
-        c.tabs = { move: async (id, o) => moved.push([id, o]), update: async () => {} };
-        const ask = (tab) => new Promise((r) => bg.onMessage({ type: 'exm-own-window' }, { tab }, r) || r('sync'));
-        eq(await ask({ id: 5, windowId: 1, index: 3 }), 'popup', 'moved to its own window');
-        eq(JSON.stringify(bg.created[0]), JSON.stringify({ tabId: 5, type: 'popup', focused: true, incognito: false, left: 10, top: 20, width: 800, height: 600 }), 'popup with the same place');
-        type = 'popup';
-        eq(await ask({ id: 5, windowId: 7, index: 0 }), 'normal', 'moved back');
-        eq(bg.created[1].type, 'normal', 'through a normal window');
-        eq(JSON.stringify(moved[0]), JSON.stringify([5, { windowId: 1, index: 3 }]), 'into the window it came from');
-        type = 'app';
-        eq(await ask({ id: 6, windowId: 9, index: 0 }), null, 'an app window is left alone');
-        eq(await new Promise((r) => r(bg.onMessage({ type: 'exm-options' }, {}, () => {}))), false, 'no reply kept open for other messages');
-      },
-    },
-    {
-      name: 'edit: leaving with an unsaved draft asks first',
-      async run() {
-        await editDraft(`${HEAD}|x`);
-        const e = new Event('beforeunload', { cancelable: true });
-        window.dispatchEvent(e);
-        ok(e.defaultPrevented, 'asks');
       },
     },
 

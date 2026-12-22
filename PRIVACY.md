@@ -6,7 +6,7 @@
 
 ## 日本語
 
-最終更新日: 2026 年 12 月 20 日
+最終更新日: 2026 年 12 月 22 日
 
 Chrome 拡張機能「elecxmail for Gmail」(以下「本拡張機能」) が扱う情報と、その取り扱いについて説明します。
 
@@ -26,15 +26,20 @@ Chrome 拡張機能「elecxmail for Gmail」(以下「本拡張機能」) が扱
 
 Gmail が長いメールを途中で切ったときに、利用者が `.` キーを押すか「メッセージ全体を表示」をクリックした場合だけ、本拡張機能はそのリンク先 (Gmail の印刷用の画面、mail.google.com) をブラウザ内で読み込み、メールの全体を表示します。これは Gmail の画面のリンクを開くのと同じ通信で、読み込む先は Gmail だけです。それ以外に Google のサーバーと直接通信することはありません。
 
+設定で下書きの専用ウィンドウをオンにしたときは、下書きの内容を、Gmail のタブと本拡張機能のウィンドウの間でブラウザ内だけで受け渡します。切り取った文は、そのウィンドウを開いている間だけ覚えます。切り取り・コピーのキーを使うと、その文は OS のクリップボードにも入ります (ふつうの切り取り・コピーと同じです)。
+
 これらの処理はすべて利用者のブラウザの中で行われ、情報を保存したり外部に送信したりすることはありません。
 
 #### 2. ブラウザ内に保存する情報
 
 本拡張機能の設定 (表示のオン・オフ、テーマ、文字の大きさなど) を `chrome.storage.sync` に保存します。Chrome の同期をオンにしている場合、この設定は Google アカウントを通じて利用者の他の端末の Chrome と同期されます。メールの内容は保存しません。
 
+下書きの専用ウィンドウの位置と大きさを `chrome.storage.local` に保存します。
+
 ### 権限
 
 - `storage`: 設定を保存するために使います。
+- `clipboardRead` (任意): 下書きの専用ウィンドウをオンにしたときだけ、許可を求めます。利用者が `C-y` を押したときにだけクリップボードの文を読み、下書きに貼るために使います。許可しなくても使えます。
 - `https://mail.google.com/*` (コンテンツ スクリプト): Gmail の画面に端末風の画面を重ねるために使います。
 
 ### お問い合わせ
@@ -45,7 +50,7 @@ GitHub の [Issues](https://github.com/kurouna/elecxmail/issues) からご連絡
 
 ## English
 
-Last updated: December 20, 2026
+Last updated: December 22, 2026
 
 This policy explains what information the Chrome extension "elecxmail for Gmail" (the "extension") handles and how.
 
@@ -65,15 +70,20 @@ Actions such as marking as read, starring and moving to trash are done by pressi
 
 Only when Gmail clips a long message and the user presses `.` or clicks "View entire message" does the extension load that link (Gmail's print view on mail.google.com) in the browser to show the whole message. This is the same request as opening the link in Gmail, and it only goes to Gmail. Otherwise the extension never talks to Google's servers directly.
 
+If you turn on the draft window in the settings, the draft is passed between the Gmail tab and the extension's window, inside your browser only. Killed text is remembered only while that window is open. The cut and copy keys also put the text on the system clipboard, as an ordinary cut or copy does.
+
 All of this happens inside your browser. Nothing is stored or sent anywhere.
 
 #### 2. Data stored in the browser
 
 The extension's settings (on/off, theme, font size and so on) are stored in `chrome.storage.sync`. If Chrome sync is on, these settings are synced to Chrome on your other devices through your Google account. Mail content is not stored.
 
+The position and size of the draft window are stored in `chrome.storage.local`.
+
 ### Permissions
 
 - `storage`: to save the settings.
+- `clipboardRead` (optional): asked for only when you turn on the draft window. The clipboard is read only when you press `C-y`, to insert its text into the draft. The extension works without it.
 - `https://mail.google.com/*` (content script): to draw the terminal-style screen over the Gmail page.
 
 ### Contact
