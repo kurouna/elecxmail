@@ -2957,6 +2957,37 @@
         eq(lost.join(), '', 'no unhandled rejection');
       },
     },
+    ...[false, true].map((refused) => ({
+      name: `fix3: a stopped save that brings the tab to the front late ${refused ? 'does not leave the window behind when the next send is refused' : 'does not cover the tab during the next send'}`,
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        let go;
+        window.FX.wire = (who, m) => m.type === 'ack';
+        window.FX.frontGate = () => new Promise((resolve) => (go = resolve));
+        C('x', area);
+        C('s', area);
+        await until(() => go, 5000, 'bringing the tab to the front');
+        C('g', area);
+        await until(() => !area.readOnly, 1000, 'stopped');
+        await sleep(600); // タブの側の保存が終わるまで
+        window.FX.frontGate = null;
+        // 送信を途中で止めておく: 断られるときは返事 (ack) の前、そうでなければタブを手前に出した後
+        window.FX.wire = (who, m) => m.type === (refused ? 'ack' : 'go');
+        cc('c');
+        await wanswer('y');
+        if (!refused) await until(() => window.FX.fronted.length, 2000, 'the tab is in front for the send');
+        await sleep(100);
+        go();
+        await sleep(100);
+        ok(!window.FX.fronted.includes('win'), `the tab stays in front (${window.FX.fronted})`);
+        if (!refused) return;
+        window.FX.wire = null;
+        window.FX.tabPort.postMessage({ type: 'ack', id: 2, busy: true });
+        await until(() => wecho() === t('draftTabBusy'), 1000, () => `refused (${wecho()})`);
+        eq(window.FX.fronted.join(), 'tab,win', 'the window is in front again');
+      },
+    })),
     {
       name: 'fix2: C-u 2 C-d and C-u 2 Backspace count characters also with a region; without a number the region goes',
       query: 'dw=1',

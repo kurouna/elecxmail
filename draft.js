@@ -45,7 +45,8 @@
 
   let phase = 'connecting'; // connecting | live | lost (Gmail のタブとのつながりが切れた)
   let dirty = false; // まだ Gmail に書き写していない文があるか
-  let running = null; // 頼んでいる操作 { id, front: タブを手前に出すか, abort(): 待つのをやめる }
+  // 頼んでいる操作 { id, front: タブを手前に出す操作か, fronted: 手前に出したか, went: 始めてよいと伝えたか, abort(): 待つのをやめる }
+  let running = null;
   let tabLock = false; // タブが最新の文を受け取って書き写している (unlock か close まで打てない)
   let mini = null; // ミニバッファで入力中のしるし
 
@@ -194,20 +195,19 @@
   async function run(kind, extra = {}) {
     if (locked()) return { ok: false, reason: 'busy' };
     if (phase === 'lost') return { ok: false, reason: 'lost' };
-    const op = (running = { id: ++opSeq, front: FRONT.has(kind) });
+    const op = (running = { id: ++opSeq, front: FRONT.has(kind), fronted: false, went: false });
     applyLock();
     const { front } = op;
-    const state = { fronted: false, went: false }; // タブを手前に出したか、始めてよいと伝えたか
     let r;
     try {
-      const request = requestOp(op, kind, extra, state);
+      const request = requestOp(op, kind, extra);
       // 裏のまま行う操作は、C-g で待つのをやめられる
       const aborted = new Promise((resolve) => (op.abort = () => resolve({ ok: false, reason: 'aborted' })));
       r = await (front ? request : Promise.race([request, aborted]));
     } catch {
       r = { ok: false, reason: 'noReply' }; // タブを手前に出せない (閉じられたなど)
     }
-    if (phase === 'lost' && !r.ok && !r.pressed) r = { ok: false, reason: kind === 'send' ? (state.went ? 'maybeSent' : 'notSent') : 'lost' };
+    if (phase === 'lost' && !r.ok && !r.pressed) r = { ok: false, reason: kind === 'send' ? (op.went ? 'maybeSent' : 'notSent') : 'lost' };
     if (['noReply', 'aborted'].includes(r.reason)) {
       for (const type of ['ack', 'result']) waits.delete(`${type}:${op.id}`);
       cancelled.add(op.id);
@@ -217,12 +217,12 @@
     running = null;
     applyLock();
     // 送信ボタンを押した後の失敗は、Gmail のダイアログが見えるように、タブを手前のままにする
-    if (state.fronted && !r.pressed) await frontSelf().catch(() => {});
+    if (op.fronted && !r.pressed) await frontSelf().catch(() => {});
     if (!mini) ta.focus({ preventScroll: true });
     return r;
   }
 
-  async function requestOp(op, kind, extra, state) {
+  async function requestOp(op, kind, extra) {
     const { front } = op;
     const lost = { ok: false, reason: 'lost' };
     const ack = reply('ack', op.id);
@@ -234,18 +234,23 @@
     if (!got && phase !== 'lost' && running === op) {
       // 省エネで止まったタブは、手前に出すと動きだす
       await frontTab();
-      // 手前に出している間に C-g でやめた。このウィンドウを手前に戻す
-      if (running !== op) return frontSelf();
-      state.fronted = true;
+      if (running !== op) {
+        // 手前に出している間に C-g でやめた。このウィンドウを手前に戻す。
+        // 次に頼んだ操作もタブを手前に出すものなら、そのままにして任せる (できなければ、その操作の終わりに戻す)
+        if (!running?.front) return frontSelf();
+        running.fronted = true;
+        return;
+      }
+      op.fronted = true;
       got = await ackSoon();
     }
     if (!got) return { ok: false, reason: 'noReply' };
     if (got.busy) return { ok: false, reason: 'busy' };
     if (front) {
-      if (!state.fronted) await frontTab();
-      state.fronted = true;
+      if (!op.fronted) await frontTab();
+      op.fronted = true;
       if (phase === 'lost') return lost;
-      state.went = true;
+      op.went = true;
       post({ type: 'go', id: op.id });
     }
     return (await result) || lost;
