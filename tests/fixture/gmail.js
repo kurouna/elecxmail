@@ -720,6 +720,7 @@
     const ed = reply
       ? el('div', { class: 'Am', role: 'textbox', contenteditable: 'true' }, el('div', { text: '\u00a0' }), el('div', { class: 'gmail_quote', style: 'display:none' }, el('div', { class: 'gmail_attr', text: `${reply.attr}:` }), el('blockquote', { class: 'gmail_quote' }, ...reply.quote.split('\n').map((l) => el('div', { text: l || '\u00a0' })))))
       : el('div', { class: 'Am', role: 'textbox', contenteditable: 'true', text: `\n\n-- \n${D.me.name}` });
+    if (!reply) window.FX.composeHtml?.(ed); // テストが、本文の HTML を決める
     // Gmail と同じく、貼り付けは選んだ範囲を置き換える (合成した paste でも入るように、自分で入れる)
     ed.addEventListener('paste', (e) => {
       e.preventDefault();

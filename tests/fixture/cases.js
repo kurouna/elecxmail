@@ -1830,6 +1830,49 @@
       },
     },
     {
+      name: 'fix3: blank lines of the Gmail body are counted as they look, also before a signature',
+      async run() {
+        const html = window.FX.composeHtml;
+        window.FX.composeHtml = (ed) => {
+          const el = window.FX.el;
+          const p = (...a) => el('p', {}, ...a);
+          ed.style.whiteSpace = 'normal';
+          ed.replaceChildren(
+            el('div', { text: 'one' }), el('div', {}, el('br')), el('div', {}, 'two', el('br')), el('div', {}, el('div', { text: ' three  x\n y ' })),
+            p('para'), p('next'),
+            el('div', { style: 'display:none', text: 'hidden' }),
+            el('div', {}, el('br')),
+            el('span', { class: 'gmail_signature_prefix', text: '-- ' }), el('br'), el('div', { class: 'gmail_signature' }, el('a', { text: 'me@example.com' })),
+          );
+        };
+        try {
+          keys('w');
+          await until(() => ta(), 3000, 'draft');
+          const text = ta().value;
+          eq(text.slice(text.indexOf(SEP) + SEP.length + 1).trimEnd(), 'one\n\ntwo\nthree x y\n\npara\n\nnext\n\n\n--\nme@example.com', 'as it looks');
+        } finally {
+          window.FX.composeHtml = html;
+        }
+      },
+    },
+    {
+      name: 'win: C-x C-s tells Gmail about a subject changed alone, so that it is saved',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        const subj = $('.compose input[name=subjectbox]');
+        const noticed = []; // Gmail は、本文の欄の input で保存を始める
+        composeBody().addEventListener('input', () => noticed.push(subj.value));
+        area.value = area.value.replace(/^Subject:.*$/m, 'Subject: only this');
+        area.dispatchEvent(new Event('input', { bubbles: true }));
+        C('x', area);
+        C('s', area);
+        await until(() => wecho() === t('draftSaved'), 3000, 'saved');
+        eq(noticed.at(-1), 'only this', 'Gmail noticed');
+        ok(document.activeElement !== subj, 'the focus is not left there');
+      },
+    },
+    {
       name: 'pane: with the window setting off the draft stays on the screen and Emacs editing keys are the browser\'s',
       async run() {
         const area = await newDraft();

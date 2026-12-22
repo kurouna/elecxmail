@@ -293,7 +293,7 @@ Start your screen recording, then click the window to start (about 70 seconds). 
 
 ## Changelog
 
-- **Unreleased**: drafts open in their own window with the Emacs editing keys (turn it off in the options to write on the screen as before), and `C-u A` to reply to all with citation. Two or more new recipients are now copied to Gmail correctly, and a click drops a pending `C-x` or `m`. Marking a mail unread with `!` no longer clears it from the screen.
+- **1.0.0** (2026-12-23): drafts open in their own window with the Emacs editing keys (turn it off in the options to write on the screen as before), and `C-u A` to reply to all with citation. Two or more new recipients are now copied to Gmail correctly, and a click drops a pending `C-x` or `m`. Marking a mail unread with `!` no longer clears it from the screen. A draft is now saved also when only its subject changed, and no extra blank lines appear around the signature.
 - **0.10.0** (2026-12-22): Labels: `o` refiles to a label, `O` adds a label, `F` edits labels, `e` in a label view removes that label, `M-o` / `M-O` reuse the previous destination, missing labels are created after a y/n question, and messages show `X-Gmail-Labels:`. Gmail menus and dialogs stay hidden while elecxmail drives them.
 - **0.9.0** (2026-12-21): First public version: the three-pane terminal screen, Wanderlust-style marks, `z` / `Z` snooze, terminal-style drafts, the `C-?` key list window with a filter box, `C-O` for the Gmail settings, and the tests.
 

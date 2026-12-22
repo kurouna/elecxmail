@@ -2526,47 +2526,90 @@
     return `${headers.join('\n')}\n${exmDraft.SEP}\n${body}\n`;
   }
 
-  // 引用 (blockquote) の中の各行に "> " を付ける。入れ子の引用は ">> " のように重ねる
-  // text の中の引用の文字を、後ろから順に "> " 付きのものに置き換える (引用は本文の後ろにあるので、
-  // 自分で書いた文に同じ文があっても引用の方を置き換える)
-  function quoteInside(text, quotes) {
-    let end = text.length;
-    for (const bq of [...quotes].reverse()) {
-      const q = bq.innerText.replace(/\n+$/, '');
-      if (!q) continue;
-      const at = text.lastIndexOf(q, end - q.length);
-      if (at < 0) continue;
-      text = text.slice(0, at) + quoteText(bq) + text.slice(at + q.length);
-      end = at;
-    }
-    return text;
+  // 本文の要素を、見えているとおりの行にする。innerText は、ブロックの直前や最後の <br> (見た目では行が増えない) も
+  // 改行に数えるので、署名の前などに空行が増えてしまう。
+  // 引用 (blockquote) の中の各行には "> " を付ける。入れ子の引用は ">> " のように重ねる
+  const NOT_TEXT = '[contenteditable="false"], [aria-hidden="true"], [data-placeholder]'; // 空のときに出る案内など
+  function visibleLines(root) {
+    const lines = [];
+    let cur = '';
+    let open = false; // 書きかけの行がある
+    let gap = false; // 段落 (P) の前後。次の行との間に空行を入れる
+    const start = () => {
+      if (gap && !open && lines.length && lines.at(-1) !== '') lines.push('');
+      gap = false;
+      open = true;
+    };
+    const end = () => {
+      if (open) lines.push(cur);
+      cur = '';
+      open = false;
+    };
+    const walk = (n) => {
+      if (n.nodeType === Node.TEXT_NODE) {
+        const style = getComputedStyle(n.parentElement);
+        if (style.visibility === 'hidden') return;
+        if (/^(pre|break-spaces)/.test(style.whiteSpace)) {
+          n.data.split('\n').forEach((l, i) => {
+            if (i) {
+              start();
+              end();
+            }
+            if (!l) return;
+            start();
+            cur += l;
+          });
+          return;
+        }
+        let text = n.data.replace(/[ \t\n\r\f]+/g, ' ');
+        if (!cur || cur.endsWith(' ')) text = text.replace(/^ /, '');
+        if (!text) return;
+        start();
+        cur += text;
+        return;
+      }
+      if (n.nodeType !== Node.ELEMENT_NODE || n.matches(NOT_TEXT)) return;
+      if (n.tagName === 'BR') {
+        start();
+        cur = cur.replace(/ $/, '');
+        return end();
+      }
+      const { display } = getComputedStyle(n);
+      if (display === 'none') return;
+      const block = !/^(inline|contents|table-cell|ruby)/.test(display);
+      if (block) {
+        cur = cur.replace(/ $/, '');
+        end();
+        if (n.tagName === 'P') gap = true;
+      }
+      if (n.tagName === 'BLOCKQUOTE') {
+        const quoted = visibleLines(n);
+        while (quoted.length && !quoted.at(-1).trim()) quoted.pop();
+        for (const l of quoted) {
+          start();
+          cur = l.startsWith('>') ? `>${l}` : l.trim() ? `> ${l}` : '>';
+          end();
+        }
+        return;
+      }
+      if (display === 'table-cell' && n.previousElementSibling) cur += '\t';
+      for (const c of n.childNodes) walk(c);
+      if (block) {
+        cur = cur.replace(/ $/, '');
+        end();
+        if (n.tagName === 'P') gap = true;
+      }
+    };
+    for (const c of root.childNodes) walk(c);
+    end();
+    return lines;
   }
-
-  function quoteText(bq) {
-    const text = quoteInside(bq.innerText.replace(/\n+$/, ''), topQuotes(bq));
-    return text
-      .split('\n')
-      .map((l) => (l.startsWith('>') ? `>${l}` : l.trim() ? `> ${l}` : '>'))
-      .join('\n');
-  }
-  // el の中の、いちばん外側の引用
-  const topQuotes = (el) =>
-    [...el.querySelectorAll('blockquote')].filter((b) => {
-      const outer = b.parentElement.closest('blockquote');
-      return !outer || outer === el || !el.contains(outer);
-    });
 
   // 本文の入力欄の文字。空のときに出る案内 (「/ を押して文書作成サポートを利用する」など) は除く。
   // 引用は、Wanderlust の引用と同じく行の頭に "> " を付けて見せる
   function editorText(editor) {
-    let text = editor.innerText;
-    for (const el of editor.querySelectorAll('[contenteditable="false"], [aria-hidden="true"], [data-placeholder]')) {
-      const s = el.innerText?.trim();
-      if (s) text = text.replace(s, '');
-    }
-    text = quoteInside(text, topQuotes(editor));
-    if (!editor.textContent.trim()) text = '';
-    return text.replace(/\n+$/, '');
+    if (!editor.textContent.trim()) return '';
+    return visibleLines(editor).join('\n').replace(/\n+$/, '');
   }
 
   // 宛先の欄を、バッファに書いたとおりにそろえる
@@ -2681,6 +2724,8 @@
         subj.dispatchEvent(new Event('change', { bubbles: true }));
       }
       if (bodyPushed) setBody(d.editor, body);
+      // Gmail が自動で保存するのは、本文が変わったと知ったとき。件名や宛先だけでも保存されるように、本文の欄で知らせる
+      else d.editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
       await sleep(150);
       if (!d.editor.isConnected) return 'gone';
       d.seenBody = editorText(d.editor); // 宛先などを書き写せなくても、本文は自分で入れたもの
