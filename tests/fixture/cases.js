@@ -79,6 +79,21 @@
   const w$ = (s) => W()?.document.querySelector(s);
   const wta = () => w$('.exm-draft');
   const wecho = () => w$('.exm-echo')?.textContent || '';
+  // カーソルの行の、Gmail の一覧での状態
+  const shownRow = () => {
+    const tr = $$('[role=main] tr.zA')[$$('.exm-summary-buf [data-i]').findIndex((e) => e.classList.contains('exm-cur'))];
+    return { unread: tr.classList.contains('zE') };
+  };
+  // カーソルの行のメールを出してから、! で未読にして、Gmail がスレッドを閉じるのを待つ
+  async function showThenUnread() {
+    keys('SPC');
+    await until(() => $('.exm-message-buf .exm-hdr'), 3000, 'shown');
+    await sleep(300);
+    keys('!');
+    await until(() => !$('.thread h2'), 2000, 'closed by Gmail');
+    await sleep(500);
+    ok(shownRow().unread, 'unread');
+  }
   const winReady = () => until(() => wta() && !wta().readOnly && wta(), 5000, 'draft window');
   // 新しいメールを専用ウィンドウで開いて、To を入れる
   async function winDraft(to = 'alice@example.com', open = 'w') {
@@ -898,6 +913,96 @@
         keys('m a');
         keys('m d');
         ok($$('.exm-summary-buf .exm-tmark').every((e) => e.textContent === 'd'), 'all d');
+      },
+    },
+    ...['', 'lang=en'].map((query) => ({
+      name: `unread: ! keeps the message on the screen, and it stays unread${query ? ` (${query})` : ''}`,
+      query,
+      async run() {
+        await showThenUnread();
+        const buf = $('.exm-message-buf');
+        ok(!buf.textContent.includes(t('noThread')), 'no guide text');
+        ok($('.exm-message .exm-mode').textContent.includes('Re: ') || $('.exm-message .exm-mode').textContent.length > 20, 'mode line');
+        ok($('.exm-summary-buf .exm-cur').classList.contains('exm-shown'), 'the row is still the shown one');
+        keys('!');
+        await until(() => !shownRow().unread, 2000, 'read again');
+        await sleep(500);
+        ok(!buf.textContent.includes(t('noThread')), 'still there after ! again');
+        eq(window.FX.opened, 1, 'the thread was not opened again');
+      },
+    })),
+    {
+      name: 'unread: after !, the text and the reading position do not move, and Space reads on without opening it',
+      async run() {
+        const buf = $('.exm-message-buf');
+        buf.style.maxHeight = '60px';
+        buf.style.overflow = 'auto';
+        keys('SPC');
+        await until(() => buf.querySelector('.exm-text'), 3000, 'shown');
+        await sleep(300);
+        buf.scrollTop = 10;
+        const first = buf.firstChild;
+        keys('!');
+        await until(() => !document.querySelector('.thread h2'), 2000, 'closed by Gmail');
+        await sleep(500);
+        eq(buf.firstChild, first, 'not drawn again');
+        eq(buf.scrollTop, 10, 'same position');
+        keys('SPC');
+        await sleep(400);
+        ok(buf.scrollTop > 10, 'scrolled');
+        eq(window.FX.opened, 1, 'not opened again');
+        ok(shownRow().unread, 'still unread');
+      },
+    },
+    {
+      name: 'unread: after !, M still switches the format',
+      async run() {
+        await showThenUnread();
+        const buf = $('.exm-message-buf');
+        for (let i = 0; i < 2; i++) {
+          keys('M');
+          await sleep(200);
+          ok(!buf.textContent.includes(t('noThread')) && buf.querySelector('.exm-hdr'), `M ${i}`);
+        }
+      },
+    },
+    {
+      name: 'unread: after !, a opens the thread and starts the reply',
+      async run() {
+        await showThenUnread();
+        keys('a');
+        await until(() => ta(), 8000, () => `draft (${echo()})`);
+        ok(ta().value.includes('Subject: Re: '), 'reply');
+      },
+    },
+    {
+      name: 'unread: after !, another mail replaces the kept text, and leaving the folder clears it',
+      async run() {
+        const buf = $('.exm-message-buf');
+        await showThenUnread();
+        const was = buf.textContent;
+        keys('j');
+        keys('SPC');
+        await until(() => buf.textContent !== was && !buf.textContent.includes(t('noThread')), 3000, 'the other mail');
+        keys('!');
+        await sleep(600);
+        ok(!buf.textContent.includes(t('noThread')), 'kept');
+        location.hash = '#starred';
+        await until(() => buf.textContent.includes(t('noThread')), 3000, 'cleared in another folder');
+      },
+    },
+    {
+      name: 'unread: ! on another row leaves the open mail alone',
+      async run() {
+        const buf = $('.exm-message-buf');
+        keys('SPC');
+        await until(() => buf.querySelector('.exm-hdr'), 3000, 'shown');
+        await sleep(300);
+        const was = buf.textContent;
+        keys('j');
+        keys('!');
+        await sleep(600);
+        eq(buf.textContent, was, 'same mail');
       },
     },
     {

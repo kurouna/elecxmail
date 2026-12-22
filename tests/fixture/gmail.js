@@ -73,8 +73,8 @@
   // スレッドの中の日時 (.g3 の title)。日本語の Gmail では 2026/12/20 9:13 の形で、曜日がない
   const threadTitle = (at) => (lang === 'ja' ? `2026/${String(at[0]).padStart(2, '0')}/${String(at[1]).padStart(2, '0')} ${at[2]}:${String(at[3]).padStart(2, '0')}` : title(at));
   const L = lang === 'ja'
-    ? { archive: 'アーカイブ', trash: '削除', snooze: 'スヌーズ', reply: '返信', replyAll: '全員に返信', forward: '転送', clip: '[メッセージの一部が表示されています]', clipLink: 'メッセージ全体を表示' }
-    : { archive: 'Archive', trash: 'Delete', snooze: 'Snooze', reply: 'Reply', replyAll: 'Reply all', forward: 'Forward', clip: '[Message clipped]', clipLink: 'View entire message' };
+    ? { unread: '未読にする', read: '既読にする', archive: 'アーカイブ', trash: '削除', snooze: 'スヌーズ', reply: '返信', replyAll: '全員に返信', forward: '転送', clip: '[メッセージの一部が表示されています]', clipLink: 'メッセージ全体を表示' }
+    : { unread: 'Mark as unread', read: 'Mark as read', archive: 'Archive', trash: 'Delete', snooze: 'Snooze', reply: 'Reply', replyAll: 'Reply all', forward: 'Forward', clip: '[Message clipped]', clipLink: 'View entire message' };
 
   // ---- フォルダ ----
   const nav = el('div', { class: 'aeN' });
@@ -107,11 +107,21 @@
         r.attach ? el('span', { class: 'brd' }) : null,
       ),
       el('td', { class: 'xW' }, noDate ? el('span', { text: '' }) : el('span', { title: title(r.at), text: '' })),
-      el('td', { class: 'bq4' }, el('ul', {}, el('li', { class: 'brq', 'data-tooltip': L.archive }), el('li', { class: 'bru', 'data-tooltip': L.trash }), el('li', { class: 'brv', 'data-tooltip': L.snooze }))),
+      el('td', { class: 'bq4' }, el('ul', {}, el('li', { class: 'brq', 'data-tooltip': L.archive }), el('li', { class: 'bru', 'data-tooltip': L.trash }), el('li', { class: 'brv', 'data-tooltip': L.snooze }), el('li', { class: 'brr', 'data-tooltip': r.unread ? L.read : L.unread }))),
     );
     for (const li of tr.querySelectorAll('td.bq4 li')) {
       li.addEventListener('click', (ev) => {
         ev.stopPropagation();
+        if (li.classList.contains('brr')) {
+          setUnread(r, tr, !r.unread);
+          // Gmail と同じく、開いているスレッドを未読にすると、そのスレッドを閉じる (少し遅れて)
+          if (r.unread && openRow?.r === r)
+            setTimeout(() => {
+              threadPane.replaceChildren();
+              openRow = null;
+            }, 100);
+          return;
+        }
         if (li.classList.contains('brv')) return openSnooze(r, tr);
         fx.acted.push(`${li.className}:${r.id}`);
         if (slow) setTimeout(() => tr.remove(), slow);
@@ -556,9 +566,14 @@
     );
   }
 
+  function setUnread(r, tr, on) {
+    r.unread = on;
+    tr.classList.toggle('zE', on);
+    tr.querySelector('li.brr').setAttribute('data-tooltip', on ? L.read : L.unread);
+  }
   function openThread(r, tr) {
-    tr.classList.remove('zE');
-    r.unread = false;
+    fx.opened = (fx.opened || 0) + 1;
+    setUnread(r, tr, false);
     const th = D.threads[r.thread] || {
       subject: r.subject,
       messages: [{ from: [r.from, 'someone@example.com'], to: [[D.me.name, D.me.email]], at: r.at, body: r.snippet }],

@@ -308,6 +308,30 @@
     return { subject: h2.textContent.trim(), tid: h2.getAttribute('data-legacy-thread-id') || '', messages, labels };
   }
 
+  // ! で未読にすると、Gmail はそのスレッドを閉じる (開き直すとまた既読になる)。
+  // 選んでいる行は変わらないので、別のメールを出すかフォルダを移るまで、閉じる前に読んだ内容を出しておく
+  function holdThread() {
+    const th = readThread();
+    // 本文の要素は、Gmail が片づけても M で描き直せるように複製しておく
+    state.held = th && { id: state.shownId, list: state.listFolder, th: { ...th, messages: th.messages.map((m) => ({ ...m, el: m.el?.cloneNode(true) || null })) } };
+  }
+  function heldThread() {
+    const k = state.held;
+    if (!k || k.id !== state.shownId || k.list !== state.listFolder) return null;
+    const messages = k.th.messages.map((m) => {
+      const full = m.clip && state.full.get(m.clip); // . で読み込んだ全体
+      return full ? { ...m, full: true, body: full.text, el: full.el } : m;
+    });
+    return { ...k.th, messages };
+  }
+  // メッセージ欄に出すスレッド
+  function paneThread() {
+    const th = readThread();
+    if (th && state.held?.closed) state.held = null; // 開き直したので、前の内容は要らない
+    if (!th && state.held) state.held.closed = true;
+    return th || heldThread();
+  }
+
   // ---------- 画面 ----------
 
   const state = {
@@ -322,6 +346,7 @@
     listFolder: '', // サマリに出している一覧のフォルダ
     shownId: '', // メッセージ欄に出しているスレッド
     threadKey: '',
+    held: null, // ! で Gmail が閉じた後も出しておくスレッド (holdThread)
     view: 'message', // message | help | draft
     format: null, // メッセージの表示: html | text。M で切り替える (null は設定の既定)
     htmlShown: false, // メッセージ欄に HTML のメールを出しているか (モード行に出す)
@@ -922,7 +947,7 @@
   // .: 途中で切られたメールの全体を表示する
   async function showFull() {
     if (state.fullLoading) return;
-    const clips = (readThread()?.messages || []).filter((m) => m.clip && !m.full).map((m) => m.clip);
+    const clips = (paneThread()?.messages || []).filter((m) => m.clip && !m.full).map((m) => m.clip);
     if (!clips.length) return echo(t('notClipped'));
     state.fullLoading = true;
     echo(t('loadingFull'));
@@ -1113,7 +1138,7 @@
       }
     }
 
-    const th = state.view === 'message' ? readThread() : null;
+    const th = state.view === 'message' ? paneThread() : null;
     const tkey = th ? th.subject + th.messages.map((m) => m.from + m.date + (m.body == null ? 'c' : m.body.length)).join('|') + `#${th.labels.join(',')}` : '';
     // メッセージ欄は、中身が変わったときだけ描き直す (描き直す側の操作は threadKey を空にする)。
     // 描き直すと HTML の複製や選んでいる文字が消えるので、欄の切り替えなどでは描き直さない
@@ -1229,10 +1254,13 @@
     return state.view === 'message' && !!state.shownId && state.shownId === r?.id && threadIs(r);
   };
 
+  // カーソルの行のメールを、メッセージ欄で読めるか (! で Gmail が閉じた後も、出してあれば読める)
+  const isReadable = () => isShown() || (state.view === 'message' && !readThread() && state.rows[state.rowCur]?.id === state.shownId && !!heldThread());
+
   // Space: まだ出していなければ出す。出していればスクロールし、最後まで読んだら次のメールへ
   function space() {
     if (state.view === 'help' && scrollMessage(1)) return;
-    if (!isShown()) return displayCurrent();
+    if (!isReadable()) return displayCurrent();
     if (!scrollMessage(1)) nextMessage(1, false);
   }
 
@@ -2423,6 +2451,7 @@
     else if (kind === 'toggleUnread')
       btn = [...el.querySelectorAll('td.bq4 li')].find((li) => isLabel(li, 'unread') || isLabel(li, 'read'));
     if (!btn) return echo(t('noButton'), 'exm-warn');
+    if (kind === 'toggleUnread' && !r.unread && isShown()) holdThread();
     press(btn);
     setTimeout(() => refresh(), 300);
   }
@@ -3441,7 +3470,7 @@
     'next-unread': () => (state.focus === 'folder' ? moveCursor(1) : nextMessage(1, true)),
     'prev-unread': () => (state.focus === 'folder' ? moveCursor(-1) : nextMessage(-1, true)),
     space: () => (state.focus === 'folder' ? openFolder() : space()),
-    enter: () => (state.focus === 'folder' ? openFolder() : isShown() ? ui.message.buf.scrollBy({ top: lineHeight() }) : displayCurrent()),
+    enter: () => (state.focus === 'folder' ? openFolder() : isReadable() ? ui.message.buf.scrollBy({ top: lineHeight() }) : displayCurrent()),
     scroll: () => scrollMessage(1),
     'scroll-back': () => scrollMessage(-1),
     top: () => (ui.message.buf.scrollTop = 0),

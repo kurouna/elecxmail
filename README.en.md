@@ -63,7 +63,7 @@ Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), 
 | `u` / `U` | Unmark this line / unmark lines by mark |
 | `m d` `m o` `m O` `m z` | Turn `*` lines into `d` / `o` / `O` / `z` |
 | `m a` / `m u` | Mark all lines with `*` / remove all marks |
-| `!` | Toggle read / unread |
+| `!` | Toggle read / unread (the mail on the screen stays readable) |
 | `$` | Toggle star |
 | `C-/` (`C-_`) | Undo the last action (Gmail's Undo) |
 | `E` | Expand all messages in the thread |
@@ -289,7 +289,7 @@ Start your screen recording, then click the window to start (about 70 seconds). 
 
 ## Changelog
 
-- **Unreleased**: a setting (off by default) that opens drafts in their own window with the Emacs editing keys, and `C-u A` to reply to all with citation. Two or more new recipients are now copied to Gmail correctly, and a click drops a pending `C-x` or `m`.
+- **Unreleased**: a setting (off by default) that opens drafts in their own window with the Emacs editing keys, and `C-u A` to reply to all with citation. Two or more new recipients are now copied to Gmail correctly, and a click drops a pending `C-x` or `m`. Marking a mail unread with `!` no longer clears it from the screen.
 - **0.10.0** (2026-12-22): Labels: `o` refiles to a label, `O` adds a label, `F` edits labels, `e` in a label view removes that label, `M-o` / `M-O` reuse the previous destination, missing labels are created after a y/n question, and messages show `X-Gmail-Labels:`. Gmail menus and dialogs stay hidden while elecxmail drives them.
 - **0.9.0** (2026-12-21): First public version: the three-pane terminal screen, Wanderlust-style marks, `z` / `Z` snooze, terminal-style drafts, the `C-?` key list window with a filter box, `C-O` for the Gmail settings, and the tests.
 
