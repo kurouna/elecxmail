@@ -1921,6 +1921,69 @@
         ok(!window.FX.lastReply, 'no reply started');
       },
     })),
+    ...['a', 'A', 'w', 'f'].map((k) => ({
+      name: `win: a long draft opened with ${k} is shown from the headers`,
+      query: 'dw=1',
+      async run() {
+        keys('SPC');
+        await sleep(300);
+        window.FX.wire = (who, m) => {
+          if (m.type === 'init') m.text += '\nline'.repeat(200);
+          return false;
+        };
+        keys(k);
+        const area = await winReady();
+        await sleep(200);
+        ok(area.scrollHeight > area.clientHeight * 2, 'long enough');
+        eq(area.scrollTop, 0, 'from the top');
+        const line = area.value.slice(0, area.selectionStart).split('\n').length;
+        eq(line, 'aA'.includes(k) ? 5 : 1, 'line of the cursor');
+      },
+    })),
+    {
+      name: 'win: a draft opened again is scrolled only as far as its cursor needs',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, area.value + '\nline'.repeat(200));
+        area.focus();
+        const at = area.value.length - 5 * 100;
+        area.setSelectionRange(at, at);
+        composeBody().append('theirs'); // 保存できないので、w で開き直せる
+        await sleep(600);
+        window.FX.closeWindow();
+        await until(() => echo() === t('pushChanged'), 5000, () => `kept (${echo()})`);
+        keys('w');
+        await until(() => window.FX.wins.length === 2, 5000, 'again');
+        const again = await winReady();
+        await sleep(200);
+        eq(again.selectionStart, at, 'same place');
+        const line = parseFloat(getComputedStyle(again).lineHeight);
+        const top = (again.value.slice(0, at).split('\n').length - 1) * line;
+        ok(again.scrollTop > 0 && top + line <= again.scrollTop + again.clientHeight, 'the cursor is on the screen');
+        ok(top > again.scrollTop + again.clientHeight - line * 3, 'at the bottom of it');
+      },
+    },
+    {
+      name: 'edit: moving down a very long draft keeps the line of the cursor on the screen',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, area.value + '\nline'.repeat(3000));
+        area.focus();
+        const rows = area.value.split('\n').length;
+        const pitch = (area.scrollHeight - 4) / rows; // 4: 上下の余白。行の高さの端数は切り捨てられる
+        for (const back of [2500, 1500, 500]) {
+          const at = area.value.length - 5 * back;
+          area.setSelectionRange(at, at);
+          area.scrollTop = 0;
+          key('f', { ctrlKey: true }, area);
+          const top = (area.value.slice(0, area.selectionStart).split('\n').length - 1) * pitch;
+          ok(top + pitch <= area.scrollTop + area.clientHeight + 1, `${back}: not below`);
+          ok(top >= area.scrollTop, `${back}: not above`);
+        }
+      },
+    },
     {
       name: 'win: closing the window after C-x C-s also saves, closes and tells',
       query: 'dw=1',
@@ -2418,6 +2481,7 @@
         $('.compose').remove();
         window.FX.chrome.runtime.id = undefined;
         await until(() => ta()?.value.includes('rescue me'), 5000, 'shown');
+        eq(ta().selectionStart, 0, 'shown from the top');
         eq(echo(), t('draftLeftover'), 'told');
         const e = new Event('beforeunload', { cancelable: true });
         window.dispatchEvent(e);

@@ -154,12 +154,16 @@
     exmDraft.protect(ta, () => warn('readOnly'));
     ta.addEventListener('input', onInput);
     applyLock();
-    ta.focus();
+    // 文を入れるとカーソルは末尾に移り、そのままフォーカスすると末尾まで下がる。宛先と件名が見えるように先頭から出し、
+    // カーソルが収まらないとき (書きかけを開き直したとき) だけ下げる
     ta.setSelectionRange(m.pos, m.pos);
-    exmEdit.reveal(ta);
+    ta.focus({ preventScroll: true });
     renderMode();
     if (m.note) warn(REASONS[m.note] || m.note);
     else echo(t('draftWindowHelp'));
+    // エコー欄に文が出ると下書きの欄が縮むので、その後で合わせる
+    ta.scrollTop = 0;
+    exmEdit.reveal(ta);
   }
 
   function onInput() {

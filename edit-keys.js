@@ -112,8 +112,10 @@ const exmEdit = (() => {
     ta.parentNode.append(mirror);
     const pad = parseFloat(cs.paddingTop) || 0;
     const h = parseFloat(cs.lineHeight) || mark.offsetHeight || 16;
-    // 文字の箱は行の箱より少し下から始まるので、行の高さの倍数に丸めて行の上端にする
-    const top = pad + Math.floor((mark.getBoundingClientRect().top - mirror.getBoundingClientRect().top - pad + 1) / h) * h;
+    // 文字の箱は行の箱の真ん中にあるので、その中心から行の上端を出す
+    // (行の高さの倍数に丸めると、実際の行の高さとの端数の差が長い文でたまり、1 行ずれる)
+    const box = mark.getBoundingClientRect();
+    const top = (box.top + box.bottom) / 2 - h / 2 - mirror.getBoundingClientRect().top;
     mirror.remove();
     if (center) ta.scrollTop = Math.max(0, top + h / 2 - ta.clientHeight / 2);
     else if (top - pad < ta.scrollTop) ta.scrollTop = Math.max(0, top - pad);

@@ -3055,6 +3055,7 @@
       leftover = true;
       showLeftover(true);
       echo(leftoverText, 'exm-warn');
+      ta.setSelectionRange(0, 0); // 末尾ではなく先頭から見せる
       return ta.focus();
     }
     removeEventListener('beforeunload', askLeave);
