@@ -1308,8 +1308,10 @@
       async run() {
         location.hash = hash === '#label/x' ? `#label/${encodeURIComponent(LB().work)}` : hash;
         await sleep(400);
-        await refile('%inbox');
-        eq(echo(), t('inboxFromTrashOnly'), 'echo');
+        for (const v of ['%inbox', '受信トレイ', 'Inbox']) {
+          await refile(v);
+          eq(echo(), t('inboxFromTrashOnly'), v);
+        }
         ok(tmarks().every((m) => !m.trim()), 'no marks');
       },
     })),
@@ -4998,10 +5000,11 @@
       name: 'label: Gmail system folders are refused as destinations',
       async run() {
         const local = window.FX.lang === 'ja' ? ['%迷惑メール', '%ゴミ箱', '%受信トレイ', '%ソーシャル', '%プロモーション'] : ['%Spam', '%Trash', '%Inbox', '%Social', '%Promotions'];
-        for (const v of ['%spam', '%inbox', '%sent', '%starred', '%category/social', ...local]) {
+        for (const v of ['%spam', '%inbox', '%sent', '%starred', '%category/social', '% social', '% inbox', '%INBOX', ...local]) {
           await refile(v);
-          const cat = /category\/|ソーシャル|プロモーション|Social|Promotions/.test(v);
-          eq(echo(), v === '%inbox' ? t('inboxFromTrashOnly') : t(cat ? 'cannotRefileCategory' : 'cannotRefile', v), v);
+          const cat = /category\/|ソーシャル|プロモーション|Social|Promotions/i.test(v);
+          const inbox = /^% ?(inbox|受信トレイ)$/i.test(v); // Gmail の画面の名前で打っても、使える所を案内する
+          eq(echo(), inbox ? t('inboxFromTrashOnly') : t(cat ? 'cannotRefileCategory' : 'cannotRefile', v), v);
         }
         for (const v of local) {
           await refile(v, 'O');

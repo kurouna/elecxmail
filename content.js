@@ -1463,8 +1463,9 @@
         const dest = !v ? def : parseDest(hits.length === 1 ? hits[0] : s);
         if (copy && !isLabelDest(dest)) return echo(t('cannotCopy', s), 'exm-warn');
         if (!dest && inTrash()) return echo(t('trashMarks'), 'exm-warn');
-        if (!dest && s.toLowerCase() === '%inbox') return echo(t('inboxFromTrashOnly'), 'exm-warn');
-        if (!dest) return echo(t(categoryName(s.slice(1)) ? 'cannotRefileCategory' : 'cannotRefile', s), 'exm-warn');
+        const typed = s.slice(1).trim();
+        if (!dest && isInbox(typed)) return echo(t('inboxFromTrashOnly'), 'exm-warn');
+        if (!dest) return echo(t(categoryName(typed) ? 'cannotRefileCategory' : 'cannotRefile', s), 'exm-warn');
         const finish = (create) => {
           if (!markRefused(mark, dest)) {
             if (!copy && dest !== '#trash' && dest !== '#inbox') state.lastRefile = dest;
