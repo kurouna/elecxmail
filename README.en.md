@@ -295,6 +295,7 @@ Start your screen recording, then click the window to start (about 70 seconds). 
 
 ## Changelog
 
+- **1.1.1** (2026-12-23): answering `o` with the name Gmail shows for the inbox outside the trash now also says that `o %inbox` works only in the trash.
 - **1.1.0** (2026-12-23): `o %inbox` in the trash, then `x`, puts mail back in the inbox.
 - **1.0.1** (2026-12-23): marking the shown mail with `d`, `e` and so on now shows the next mail; before, only the cursor moved and the message pane kept the marked mail. After a mark, the cursor skips lines marked `d`.
 - **1.0.0** (2026-12-23): drafts open in their own window with the Emacs editing keys (turn it off in the options to write on the screen as before), and `C-u A` to reply to all with citation. Two or more new recipients are now copied to Gmail correctly, and a click drops a pending `C-x` or `m`. Marking a mail unread with `!` no longer clears it from the screen. A draft is now saved also when only its subject changed, and no extra blank lines appear around the signature.
