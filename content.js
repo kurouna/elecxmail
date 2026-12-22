@@ -527,7 +527,7 @@
         handle.removeEventListener('pointercancel', up);
         handle.classList.remove('exm-active-split');
         html.classList.remove('exm-dragging', `exm-drag-${dir}`);
-        state.draft?.ta?.isConnected && state.view === 'draft' ? state.draft.ta.focus({ preventScroll: true }) : ui.root.focus({ preventScroll: true });
+        focusHome();
       };
       handle.addEventListener('pointermove', move);
       handle.addEventListener('pointerup', up);
@@ -609,7 +609,7 @@
   async function setOn(on) {
     if (!ui) {
       ui = buildUi();
-      minibuffer = exmMinibuffer({ el: ui.echo, t, echo, mini: () => state.mini, setMini: (v) => (state.mini = v), focus: () => ui.root.focus({ preventScroll: true }) });
+      minibuffer = exmMinibuffer({ el: ui.echo, t, echo, mini: () => state.mini, setMini: (v) => (state.mini = v), focus: focusHome });
     }
     if (state.switching) return; // 下書きを書き写して閉じる途中 (ツールバーのボタンを続けて押したときなど)
     // 続き待ちを捨てたら、エコー欄の C-c- なども消す
@@ -2578,9 +2578,10 @@
   const attachNote = (root) => {
     const files = [...root.querySelectorAll('.dL')].map((e) => {
       const size = oneLine(e.querySelector('.vJ')).replace(/^[(（]|[)）]$/g, ''); // 日本語の画面では全角のかっこ
-      return oneLine(e.querySelector('.vI')) + (size && ` (${size})`);
+      const name = oneLine(e.querySelector('.vI'));
+      return name && name + (size && ` (${size})`);
     }).filter(Boolean);
-    return files.length ? `  ${t('attachNote', String(files.length), files.join(', '))}` : '';
+    return files.length ? `  ${t('attachNote', String(files.length), exmDraft.short(files.join(', ')))}` : '';
   };
 
   function readCompose(root, editor) {
@@ -3358,16 +3359,15 @@
     runKeymap(e, EXM_KEYMAP.draft, d, { where: 'message' });
   }
 
-  // y / n で確かめる (exmMinibuffer)。やめたら、下書きを書いていれば下書きに戻す
-  function ask(question, yes, opts = {}) {
-    minibuffer.ask(question, yes, {
-      ...opts,
-      onCancel: () => {
-        if (state.view === 'draft' && state.draft?.ta.isConnected) state.draft.ta.focus({ preventScroll: true });
-        opts.onCancel?.();
-      },
-    });
+  // キーを受けるところにフォーカスを戻す。画面内の下書きを書いていれば下書き、ほかは端末風の画面。
+  // ミニバッファの入力が終わったときにも使う (y / n のどちらで答えても、その後にできないことがあっても、続けて書けるように)
+  function focusHome() {
+    const ta = state.view === 'draft' && state.draft?.ta;
+    (ta?.isConnected ? ta : ui.root).focus({ preventScroll: true });
   }
+
+  // y / n で確かめる (exmMinibuffer)
+  const ask = (question, yes, opts) => minibuffer.ask(question, yes, opts);
 
   function draftSend() {
     const d = state.draft;

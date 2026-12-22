@@ -6251,10 +6251,16 @@
         eq(window.FX.sent, 0, 'not sent');
         ok($('.compose .photo') && !composeBody().innerText.includes('added'), 'the body is untouched');
         ok(!area.readOnly, 'can go on writing');
+        eq(document.activeElement, ta(), 'focus after sending');
         // 保存でも聞く。y なら書き写し、次からは聞かない
         key('x', { ctrlKey: true }, area);
         key('s', { ctrlKey: true }, area);
         await until(asked, 4000, 'asks to save');
+        answer('n');
+        eq(document.activeElement, ta(), 'focus after saving');
+        key('x', { ctrlKey: true }, area);
+        key('s', { ctrlKey: true }, area);
+        await until(asked, 4000, 'asks to save again');
         answer('y');
         await until(() => echo() === t('draftSaved'), 4000, () => `saved (${echo()})`);
         ok(!$('.compose .photo') && composeBody().innerText.includes('added'), 'written');
@@ -6263,6 +6269,43 @@
         await until(() => $('.exm-echo input'), 2000, 'prompt');
         answer('y');
         await until(() => window.FX.sent === 1, 5000, () => `sent (${echo()})`);
+      },
+    },
+    {
+      name: 'draft: a failure after the answer yes leaves the focus in the draft',
+      async run() {
+        const area = await newDraft();
+        area.focus();
+        $('.compose .oh').remove(); // 破棄のボタンが見つからない
+        cc('k', area);
+        const input = await until(() => $('.exm-echo input'), 2000, 'prompt');
+        input.value = 'yes';
+        key('Enter', {}, input);
+        await until(() => echo() === t('noButton'), 2000, () => `told (${echo()})`);
+        eq(document.activeElement, ta(), 'focus');
+      },
+    },
+    {
+      name: 'attach: a chip without a name is left out, and a long list of files is cut',
+      async run() {
+        const area = await newDraft();
+        const el = window.FX.el;
+        const add = (name, size) => $('.compose').append(el('div', { class: 'dL' }, el('div', { class: 'vI', text: name }), el('div', { class: 'vJ', text: size })));
+        const ask = async () => {
+          area.focus();
+          cc('c', area);
+          await until(() => $('.exm-echo input'), 2000, 'prompt');
+          const text = $('.exm-prompt').textContent;
+          answer('n');
+          await until(() => !$('.exm-echo input'), 1000, 'answered');
+          return text;
+        };
+        add('', '(120K)');
+        ok(!(await ask()).includes('['), 'no name');
+        for (let i = 1; i <= 5; i++) add(`quarterly report ${i}.pdf`, `(${i}K)`);
+        const text = await ask();
+        const names = [1, 2, 3, 4, 5].map((i) => `quarterly report ${i}.pdf (${i}K)`).join(', ');
+        ok(text.includes(t('attachNote', '5', `${names.slice(0, 59)}…`)), `cut (${text})`);
       },
     },
     {
@@ -6297,6 +6340,7 @@
         answer('n');
         await until(() => echo() === t('pushImages'), 2000, 'told');
         ok(ta() && !ta().readOnly && !window.FX.closed, 'still open');
+        eq(document.activeElement, ta(), 'focus');
         cc('z', area);
         await until(asked, 4000, 'asks again');
         answer('y');

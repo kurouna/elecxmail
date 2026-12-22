@@ -46,6 +46,12 @@ const exmDraft = (() => {
     return { to: addrs(hd.to), cc: addrs(hd.cc), bcc: addrs(hd.bcc), subject: hd.subject.trim(), body: lines.slice(sep + 1).join('\n') };
   }
 
+  // 1 行に収めるために、長い一覧の終わりを省く (絵文字などの途中では切らない)
+  function short(list) {
+    const chars = [...list];
+    return chars.length > 60 ? `${chars.slice(0, 59).join('')}…` : list;
+  }
+
   // 送る前の確かめ。{ error: [文言のキー, 引数...] } か { to: 確認に出す宛先 }
   function checkSend(text) {
     const v = parse(text);
@@ -54,8 +60,7 @@ const exmDraft = (() => {
     const bare = all.find((a) => !a.includes('@'));
     if (bare) return { error: ['needAddress', bare] };
     if (!all.length) return { error: ['noRecipient'] };
-    const list = all.join(', ');
-    return { to: list.length > 60 ? `${list.slice(0, 59)}…` : list };
+    return { to: short(all.join(', ')) };
   }
 
   // カーソルのある行が、どの項目の続きか (折り返した行は前の行の項目)
@@ -229,5 +234,5 @@ const exmDraft = (() => {
     sendFailed: 'sendFailed',
   };
 
-  return { SEP, FAILED, ADDRESS_FIELDS, intact, parse, checkSend, startPos, protect, completer };
+  return { SEP, FAILED, ADDRESS_FIELDS, intact, parse, short, checkSend, startPos, protect, completer };
 })();
