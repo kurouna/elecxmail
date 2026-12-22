@@ -909,8 +909,23 @@
         keys('a');
         await until(() => ta(), 5000, 'draft');
         eq(window.FX.lastReply, window.FX.lang === 'ja' ? '全員に返信' : 'Reply all', 'button');
+        ok(!/^> /m.test(ta().value), 'no quote lines');
       },
     },
+    ...['', 'lang=en', 'dw=1'].map((query) => ({
+      name: `reply: C-u A replies to all with citation${query ? ` (${query})` : ''}`,
+      query,
+      async run() {
+        keys('SPC');
+        await sleep(300);
+        key('u', { ctrlKey: true });
+        key('Shift', { shiftKey: true });
+        key('A', { shiftKey: true, code: 'KeyA' });
+        const area = query === 'dw=1' ? await winReady() : await until(() => ta(), 5000, 'draft');
+        eq(window.FX.lastReply, window.FX.lang === 'ja' ? '全員に返信' : 'Reply all', 'button');
+        ok(/^> /m.test(area.value), 'quote lines');
+      },
+    })),
     {
       name: 'draft: C-c C-k asks yes or no again, then discards',
       async run() {
@@ -1502,7 +1517,7 @@
         keys('?');
         eq(chipsOf(document, 'help_move'), 'j|k|n|p|↑|↓', 'move');
         eq(chipsOf(document, 'help_scroll'), 'Space|C-v|Backspace|S-Space|<|>', 'scroll');
-        eq(chipsOf(document, 'help_reply'), 'a|A|C-u a|f', 'reply');
+        eq(chipsOf(document, 'help_reply'), 'a|A|C-u a|C-u A|f', 'reply');
         eq(chipsOf(document, 'help_folder'), 'q|Tab|S-Tab|g', 'folder');
       },
     },
@@ -1787,7 +1802,7 @@
       },
     },
     {
-      name: 'win: closing the window copies the text, w opens it again with the same text',
+      name: 'win: closing the window saves the draft in Gmail and closes the compose window, w starts a new mail',
       query: 'dw=1',
       async run() {
         const area = await winDraft();
@@ -1795,12 +1810,157 @@
         await sleep(50);
         window.FX.closeWindow();
         await until(() => echo() === t('draftWindowClosed'), 5000, () => `kept (${echo()})`);
-        ok(composeBody().innerText.includes('unsaved text'), 'copied to Gmail');
-        ok(!$('.compose').contains(document.activeElement), 'focus');
+        ok(window.FX.closedText.includes('unsaved text'), 'copied to Gmail');
+        eq([window.FX.closed, window.FX.discarded, $$('.compose').length].join(), '1,0,0', 'saved and closed, not discarded');
+        ok($('#exm').contains(document.activeElement), 'focus');
+        ok(!$('.exm-message .exm-mode').textContent.includes(t('draftWindowKept')), 'nothing kept');
+        const e = new Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(e);
+        ok(!e.defaultPrevented, 'leaving is not asked');
         keys('w');
-        await until(() => window.FX.wins.length === 2, 3000, 'second window');
+        await until(() => window.FX.wins.length === 2, 5000, 'second window');
         const again = await winReady();
-        ok(again.value.includes('unsaved text'), 'same text');
+        ok(!again.value.includes('unsaved text'), 'a new mail');
+      },
+    },
+    ...[['a', 'reply'], ['A', 'replyCite'], ['f', 'forward']].map(([k, what]) => ({
+      name: `win: after closing the window, ${k} on another mail starts that ${what}`,
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}unsaved text`);
+        await sleep(50);
+        window.FX.closeWindow();
+        // すぐに押しても、保存が終わるまでは始めない (打ったキーは捨てる)
+        await until(() => echo() === t('draftWindowClosed'), 5000, () => `saved (${echo()})`);
+        keys('SPC');
+        await sleep(300);
+        keys(k);
+        await until(() => window.FX.wins.length === 2, 8000, () => `second window (${echo()})`);
+        const v = (await winReady()).value;
+        ok(!v.includes('unsaved text') && v.includes('Subject: Re: '), 'the answer to that mail');
+        ok(window.FX.lastReply, 'the button of Gmail');
+        eq($$('.compose').length, 1, 'one compose window');
+      },
+    })),
+    {
+      name: 'win: a window closed without typing says nothing and leaves nothing behind',
+      query: 'dw=1',
+      async run() {
+        keys('w');
+        await winReady();
+        window.FX.closeWindow();
+        await until(() => !$('.compose'), 4000, 'compose window closed');
+        eq(window.FX.discarded, 0, 'Gmail decides whether to keep it');
+        await sleep(100);
+        eq(echo(), '', 'nothing told');
+      },
+    },
+    {
+      name: 'win: keys pressed while the closed draft is being saved do nothing',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}unsaved text`);
+        await sleep(50);
+        window.FX.closeWindow();
+        for (let i = 0; i < 200 && $('.compose'); i++) {
+          keys('w');
+          await sleep(20);
+        }
+        await sleep(300);
+        eq(window.FX.wins.length, 1, 'no window opened');
+        ok(window.FX.closedText.includes('unsaved text'), 'saved');
+        eq(echo(), t('draftWindowClosed'), 'told');
+      },
+    },
+    {
+      name: 'win: back from Gmail, w goes on with the draft and a saves it and starts the reply',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}first`);
+        const toggle = async (on) => {
+          window.FX.listener({ type: 'exm-toggle' }, {}, () => {});
+          await until(() => html.classList.contains('exm-on') === on, 4000, 'toggled');
+        };
+        await toggle(false);
+        await toggle(true);
+        keys('w');
+        await until(() => window.FX.wins.length === 2, 5000, 'again');
+        ok((await winReady()).value.includes('first'), 'w: the same draft');
+        await toggle(false);
+        await toggle(true);
+        keys('SPC');
+        await sleep(300);
+        keys('a');
+        await until(() => window.FX.wins.length === 3, 8000, () => `reply (${echo()})`);
+        const v = (await winReady()).value;
+        ok(!v.includes('first') && v.includes('Subject: Re: '), 'a: the reply');
+        ok(window.FX.closedText.includes('first'), 'the draft is saved in Gmail');
+        eq(window.FX.discarded, 0, 'not discarded');
+      },
+    },
+    ...['a', 'w'].map((k) => ({
+      name: `win: when the closed draft cannot be saved, ${k} opens it again and tells why`,
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}ours`);
+        composeBody().append('theirs');
+        await sleep(50);
+        window.FX.closeWindow();
+        await until(() => echo() === t('pushChanged'), 4000, () => `told (${echo()})`);
+        eq(window.FX.closed, 0, 'the compose window stays');
+        keys('SPC');
+        await sleep(300);
+        keys(k);
+        await until(() => window.FX.wins.length === 2, 5000, 'again');
+        ok((await winReady()).value.includes('ours'), 'our text');
+        eq(wecho(), t('pushChanged'), 'told in the window');
+        ok(!window.FX.lastReply, 'no reply started');
+      },
+    })),
+    {
+      name: 'win: a on another mail while the window is open only brings the window to the front',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}still writing`);
+        keys('SPC');
+        await sleep(300);
+        keys('a');
+        await until(() => window.FX.fronted.includes('win'), 1000, 'in front');
+        eq(echo(), t('draftWindowFocused'), 'told');
+        ok(!window.FX.lastReply && window.FX.wins.length === 1 && area.value.includes('still writing'), 'nothing else');
+      },
+    },
+    {
+      name: 'pane: w and a are typed while a draft is on the screen; after C-c C-z, a starts the reply',
+      async run() {
+        const area = await newDraft();
+        area.value += 'first';
+        area.dispatchEvent(new Event('input'));
+        for (const target of [area, window]) for (const k of ['w', 'a']) key(k, {}, target);
+        await sleep(200);
+        eq($$('.compose').length, 1, 'no other mail started');
+        eq(ta(), area, 'same draft');
+        key('c', { ctrlKey: true }, area);
+        key('`', {}, area);
+        await until(() => !html.classList.contains('exm-on'), 4000, 'Gmail screen');
+        window.FX.listener({ type: 'exm-toggle' }, {}, () => {});
+        await until(() => html.classList.contains('exm-on'), 2000, 'back');
+        ok(ta().value.includes('first') && $('.exm-message').contains(ta()), 'the draft is on the screen again');
+        cc('c', ta()); // 送信の確認は出さずに閉じる方を使う
+        answer('n');
+        cc('z', ta());
+        await until(() => echo() === t('draftSaved'), 5000, () => `saved (${echo()})`);
+        ok(window.FX.closedText.includes('first'), 'in Gmail');
+        keys('SPC');
+        await sleep(300);
+        keys('a');
+        await until(() => ta(), 8000, 'reply');
+        ok(!ta().value.includes('first') && ta().value.includes('Subject: Re: '), 'the reply');
       },
     },
     {
@@ -1816,7 +1976,7 @@
         await until(() => wecho() === t('draftTabBusy'), 1000, () => `busy (${wecho()})`);
         window.FX.closeWindow();
         ok(!composeBody().innerText.includes('later'), 'not in the middle of x');
-        await until(() => composeBody().innerText.includes('later'), 6000, 'copied after x');
+        await until(() => window.FX.closedText?.includes('later'), 6000, 'saved after x');
         eq(window.FX.sent, 0, 'not sent');
       },
     },
@@ -1911,7 +2071,7 @@
         window.FX.closeWindow();
         await until(() => echo() === t('draftWindowClosed'), 5000, () => `kept (${echo()})`);
         eq(window.FX.sent, 0, 'not sent');
-        ok(composeBody().innerText.includes('not yet'), 'copied');
+        ok(window.FX.closedText.includes('not yet'), 'copied');
       },
     },
     {
@@ -1940,7 +2100,7 @@
         await sleep(30);
         window.FX.closeWindow();
         await until(() => echo() === t('draftWindowClosed'), 5000, () => `kept (${echo()})`);
-        ok(composeBody().innerText.includes('saving'), 'copied');
+        ok(window.FX.closedText.includes('saving'), 'copied');
       },
     },
     {
@@ -2412,7 +2572,7 @@
         await sleep(50);
         window.FX.closeWindow();
         await until(() => echo() === t('draftWindowClosed'), 5000, () => `kept (${echo()})`);
-        ok(composeBody().innerText.includes('mybody and more'), 'the rest is copied');
+        ok(window.FX.closedText.includes('mybody and more'), 'the rest is copied');
       },
     },
     {
@@ -2638,15 +2798,16 @@
       },
     },
     {
-      name: 'fix: moving the cursor is remembered when the window is closed',
+      name: 'fix: moving the cursor is remembered when a window is closed whose text cannot be saved',
       query: 'dw=1',
       async run() {
         const area = await winDraft();
+        composeBody().append('theirs');
         area.focus();
         area.setSelectionRange(2, 2);
         await sleep(600);
         window.FX.closeWindow();
-        await until(() => echo() === t('draftWindowClosed'), 5000, 'closed');
+        await until(() => echo() === t('pushChanged'), 5000, 'closed');
         keys('w');
         await until(() => window.FX.wins.length === 2, 3000, 'again');
         eq((await winReady()).selectionStart, 2, 'same place');
@@ -5022,6 +5183,7 @@
         keys('A');
         await until(() => ta(), 5000, 'draft');
         ok(/^> /m.test(ta().value), 'quote lines');
+        eq(window.FX.lastReply, '返信', 'only to the sender');
       },
     },
     {

@@ -180,7 +180,7 @@ const EXM_HELP = [
   ['help_undo', ['undo']],
   ['helpSec_write'],
   ['help_write', ['write']],
-  ['help_reply', ['reply', 'reply-cite', { keys: 'C-u a' }, 'forward']],
+  ['help_reply', ['reply', 'reply-cite', { keys: 'C-u a' }, { keys: 'C-u A' }, 'forward']],
   ['helpSec_draft'],
   ['help_send', ['send']],
   ['help_kill', ['kill']],

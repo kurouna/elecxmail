@@ -66,7 +66,7 @@
     "message": "新しいメールを書く"
   },
   "help_reply": {
-    "message": "返信 / 引用付きで返信 / 全員に返信 / 転送"
+    "message": "返信 / 引用付きで返信 / 全員に返信 / 引用付きで全員に返信 / 転送"
   },
   "help_toggleUnread": {
     "message": "既読 / 未読を切り替え"
@@ -502,7 +502,7 @@
     "message": "宛先や項目名を補完する (To: などの行で)"
   },
   "help_arg": {
-    "message": "次のコマンドに引数を付ける (C-u a は全員に返信、C-u 3 j は 3 行下へ)"
+    "message": "次のコマンドに引数を付ける (C-u a / C-u A は全員に返信、C-u 3 j は 3 行下へ)"
   },
   "help_help": {
     "message": "キーの一覧をメッセージ欄に出す"
@@ -862,7 +862,7 @@
     "message": "専用ウィンドウを開けなかったので、ここに下書きを出します (Emacs の編集キーは使えません)"
   },
   "draftWindowClosed": {
-    "message": "下書きを残しました。w で続きを書けます。"
+    "message": "Gmail の「下書き」に保存しました。続きは Gmail の画面で書けます。"
   },
   "draftWindowMode": {
     "message": "下書きを専用ウィンドウで編集中: w"

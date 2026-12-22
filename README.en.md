@@ -23,6 +23,7 @@ Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), 
 - **HTML mail too**: formatted mail is shown as HTML inside the message pane. `M` switches to plain text and back. HTML is shown on a light background, so it stays readable in the dark theme. Long messages that Gmail clipped are shown whole with `.`.
 - **Minibuffer**: type folder names and searches in the echo area at the bottom. `Tab` completes folder names.
 - **Terminal-style drafts**: new mail, replies and forwards are written as plain text, headers and body, in a draft buffer in the message pane. `C-c C-c` sends.
+- **Emacs editing keys** (turn on in the options): drafts open in their own window, where Emacs keys such as `C-n` `C-p` `C-w` `C-y` `M-f` edit the text.
 - **Gmail stays Gmail**: data is read from the Gmail page you have open, and actions press Gmail's own buttons. Drafts are copied into Gmail's compose window, kept behind the screen, and sent from there.
 - **Wanderlust-style marks**: `d` (trash) and `e` (archive) only put a mark on the line, and `x` executes all marks. `z` snoozes until a time you type, like `9:00` or `12/24 0900`. Summary lines and mode lines follow Wanderlust's format too.
 - **Back to Gmail any time**: `` ` `` (backquote) hides the terminal screen and shows it again. The toolbar button toggles it too.
@@ -48,7 +49,7 @@ Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), 
 | `/` | Search (Gmail search syntax) |
 | `[` `]` | Previous / next page |
 | `w` | Write a new message |
-| `a` `A` `C-u a` `f` | Reply / reply with citation / reply to all / forward |
+| `a` `A` `C-u a` `C-u A` `f` | Reply / reply with citation / reply to all / reply to all with citation / forward |
 | `d` | Put the dispose mark `d` (trash) |
 | `o` | Put the refile mark `o` (to `%all` = archive, `%trash` or a label; Enter on an empty answer uses the last destination) |
 | `O` | Put the label mark `O` (copy; the mail stays in this list. Enter on an empty answer uses the last label) |
@@ -64,12 +65,12 @@ Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), 
 | `m a` / `m u` | Mark all lines with `*` / remove all marks |
 | `!` | Toggle read / unread |
 | `$` | Toggle star |
-| `C-/` | Undo the last action (Gmail's Undo) |
+| `C-/` (`C-_`) | Undo the last action (Gmail's Undo) |
 | `E` | Expand all messages in the thread |
 | `M` | Switch between HTML and plain text |
 | `.` | Show the whole of a long message that Gmail clipped |
 | `s` | Refresh |
-| `C-u` | Give the next command an argument (`C-u a` replies to all, `C-u 3 j` moves down 3 lines; `C-u` alone is 4) |
+| `C-u` | Give the next command an argument (`C-u a` / `C-u A` reply to all, `C-u 3 j` moves down 3 lines; `C-u` alone is 4) |
 | `?` | Show the keys |
 | `C-?` | Keep the keys open in a separate window (press again to close) |
 | `` ` `` / `Q` | Hide the terminal screen (`` ` `` shows it again) |
@@ -117,7 +118,7 @@ Right after `C-x }` and friends, `}` `{` `^` repeat without `C-x` (like Emacs re
 
 Keys are ignored while you type in a text box. Ctrl keys such as `C-v` work with `CapsLock` on.
 
-`a` `A` `C-u a` `f` `d` `e` `o` `z` `Z` `*` `u` `U` `m` `x` `!` `$` act on summary lines, so they do nothing in the folder pane (press `Tab` to move to the summary first).
+`a` `A` `C-u a` `C-u A` `f` `d` `e` `o` `z` `Z` `*` `u` `U` `m` `x` `!` `$` act on summary lines, so they do nothing in the folder pane (press `Tab` to move to the summary first).
 
 ### Key list window
 
@@ -131,7 +132,7 @@ Keys are ignored while you type in a text box. Ctrl keys such as `C-v` work with
 
 ## Drafts
 
-`w` / `a` / `A` / `C-u a` / `f` turn the message pane into a draft buffer.
+`w` / `a` / `A` / `C-u a` / `C-u A` / `f` turn the message pane into a draft buffer.
 
 ```
 To: alice@example.com, Bob <bob@example.com>
@@ -157,8 +158,8 @@ Sounds good. See you on Tuesday!
 - Address completion uses Gmail's own suggestions (your contacts and people you have mailed, up to 8). A sole match is inserted as `Name <address>`. With several, `*Completions*` appears in the top-right pane: press `TAB` again (`Shift+TAB` backwards) to cycle and `Enter` to choose.
 - The `--text follows this line--` line is read-only.
 - `Ctrl+C` / `Ctrl+X` with text selected copy and cut as usual.
-- `a` replies carry the quote Gmail adds by itself (the part folded as "…" in the compose window), still folded.
-- `A` (reply with citation) unfolds that quote and shows it in the draft buffer as lines starting with `> ` (`>>` for nested quotes). If you edit the body, the quote is sent as plain `> ` text.
+- `a` (`C-u a`) replies carry the quote Gmail adds by itself (the part folded as "…" in the compose window), still folded.
+- `A` (`C-u A`; reply with citation) unfolds that quote and shows it in the draft buffer as lines starting with `> ` (`>>` for nested quotes). If you edit the body, the quote is sent as plain `> ` text.
 - The body is copied as plain text. Set Gmail's compose to "Plain text mode" to send exactly what you see.
 - Going back to Gmail with `` C-c ` `` (`` ` `` outside the draft buffer) first copies your draft into the compose window. If that fails, it stops and tells you; press it again to go back anyway and check the recipients and body in the compose window. Attach files from the Gmail screen. Gmail's own keyboard shortcuts are blocked while the terminal screen is shown.
 
@@ -185,9 +186,13 @@ Turn on "Open drafts in their own window, with the Emacs editing keys" in the se
 | `C-u` | Give the next command a number (`C-u 2 C-k`) |
 | `C-g` | Quit |
 
-- The draft keys such as `C-c C-c` (send) and `Tab` completion of addresses work the same way. `C-c C-c` brings the Gmail tab to the front to send.
+- The draft keys such as `C-c C-c` (send) and `Tab` completion of addresses work the same way (except `C-x }` `C-x {` `C-x ^`, which resize panes). `C-c C-c` brings the Gmail tab to the front to send.
 - While the window is open you can read the list and other mail in the Gmail tab. `w` brings the draft window to the front.
-- Closing the window copies the text to the Gmail draft and keeps it. `w` lets you go on writing.
+- When saving or completing an address takes long, `C-g` stops waiting.
+- The key list (`?` and `C-?`) shows these editing keys only while this setting is on.
+- Closing the window saves the text to Drafts in Gmail (same as `C-c C-z`). The next `w` or `a` starts a new mail or reply. To go on writing the saved one, open it from Drafts on the Gmail screen.
+- After going back to Gmail with `` ` `` or `` C-c ` ``, return to the terminal screen and press `w` to go on writing. `a` or `f` saves the unfinished draft first, then starts the reply or forward.
+- If the draft cannot be saved, the text is kept and you are told. `w` opens it again.
 - To yank text copied in other apps with `C-y`, allow reading the clipboard when you turn the setting on. Without it, `C-y` still yanks what you killed in the draft. Killed text also goes to the system clipboard, so you can paste it in other apps.
 - Replies that stay inline and incognito windows use the draft on the screen.
 - Closing or reloading the Gmail tab cuts the connection. Your text stays in the window; copy it with `C-x h` `M-w`.
@@ -234,7 +239,7 @@ Click the toolbar button on a non-Gmail tab, or press `C-c o` on the terminal sc
 | `manifest.json` | Extension definition (Manifest V3) |
 | `content.js` | Draws the terminal screen over Gmail, reads the Gmail page and turns keys into Gmail actions |
 | `elecxmail.css` | Styles of the terminal screen |
-| `background.js` | Toolbar button, and opening the options and the key list window |
+| `background.js` | Toolbar button, and opening the options, the key list window and the draft window |
 | `defaults.js` | Default settings and the ranges of numeric settings |
 | `help-keys.js` | Keymaps (key sequences kept as a tree, like Emacs) and the key list built from them (shared by the `?` screen and the `C-?` window) |
 | `keymap.js` | Reading key sequences (`C-x` and so on, `C-u` numbers) and the minibuffer |
@@ -258,7 +263,7 @@ node tests/run.mjs           # all tests
 node tests/run.mjs draft     # only tests with "draft" in the name
 ```
 
-Set `CHROME` to point at another Chrome. Set `EXM_SHOTS` to a folder to save a PNG of the screen at the end of each test.
+Set `CHROME` to point at another Chrome. Set `EXM_SHOTS` to a folder to save a PNG of the screen at the end of each test. Set `EXM_JOBS` to change how many Chromes run side by side (4 by default).
 
 ## Demo (for recording a video)
 
@@ -284,6 +289,7 @@ Start your screen recording, then click the window to start (about 70 seconds). 
 
 ## Changelog
 
+- **Unreleased**: a setting (off by default) that opens drafts in their own window with the Emacs editing keys, and `C-u A` to reply to all with citation. Two or more new recipients are now copied to Gmail correctly, and a click drops a pending `C-x` or `m`.
 - **0.10.0** (2026-12-22): Labels: `o` refiles to a label, `O` adds a label, `F` edits labels, `e` in a label view removes that label, `M-o` / `M-O` reuse the previous destination, missing labels are created after a y/n question, and messages show `X-Gmail-Labels:`. Gmail menus and dialogs stay hidden while elecxmail drives them.
 - **0.9.0** (2026-12-21): First public version: the three-pane terminal screen, Wanderlust-style marks, `z` / `Z` snooze, terminal-style drafts, the `C-?` key list window with a filter box, `C-O` for the Gmail settings, and the tests.
 

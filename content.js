@@ -2718,7 +2718,7 @@
   }
 
   async function openDraft(start, kind) {
-    if (state.draft?.link && !(await resumeWindowDraft(state.draft))) return;
+    if (state.draft?.link && !(await resumeWindowDraft(state.draft, kind))) return;
     if (!settings.draftBuffer) {
       if (state.opening) return;
       state.opening = true;
@@ -2785,7 +2785,7 @@
     if (state.cancel) return quit();
     const root = composeRoot(editor);
     const text = readCompose(root, editor);
-    const d = { root, editor, text, seq: [], uarg: null, dirty: false, busy: false, sending: false, synced: text, syncedBody: editorText(editor), pos: exmDraft.startPos(text, kind) };
+    const d = { root, editor, text, first: text, seq: [], uarg: null, dirty: false, busy: false, sending: false, synced: text, syncedBody: editorText(editor), pos: exmDraft.startPos(text, kind) };
     state.draft = d;
     if (canUseWindow(editor)) return openDraftWindow(d, { fresh: true });
     openDraftPane(d);
@@ -2825,10 +2825,10 @@
   const canUseWindow = (editor) => exmUsesDraftWindow(settings) && !!editor.closest('[role="dialog"]') && !chrome.extension?.inIncognitoContext;
 
   // Gmail の作成ウィンドウを操作している途中か (キーとクリックを止める)
-  const windowRunning = () => !!state.draft?.link && (state.draft.busy || state.draft.link.phase === 'running');
+  const windowRunning = () => !!state.draft?.link && (state.draft.busy || state.draft.closing || state.draft.link.phase === 'running');
 
   // このタブがほかのことをしている途中か
-  const tabBusy = () => state.busy || state.opening || state.switching || !!state.mini || !!state.draft?.busy || !!state.draft?.completing;
+  const tabBusy = () => state.busy || state.opening || state.switching || !!state.mini || !!state.draft?.busy || !!state.draft?.closing || !!state.draft?.completing;
 
   // 書き写しでフォーカスが裏の作成ウィンドウに移ったままだと、次に打った n や d がメールの本文に入る。端末風の画面へ戻す。
   // Gmail のエラーのダイアログにあるときは触らない (Enter で OK を押せるように)
@@ -2888,9 +2888,10 @@
     echo(t(d.editor.isConnected ? 'draftWindowFailed' : 'composeGone'), 'exm-warn');
   }
 
-  // 書きかけがあるときの w / a / A / f。ウィンドウを手前に出すか、続きの文で開き直す。
+  // 書きかけがあるときの w / a / A / f。ウィンドウが開いていれば手前に出す。閉じていれば、w は続きの文で開き直し、
+  // 返信と転送は Gmail の「下書き」に保存してから始める (保存できなければ開き直して、わけを知らせる)。
   // 続ける下書きがなければ真 (新しく書き始めてよい)
-  async function resumeWindowDraft(d) {
+  async function resumeWindowDraft(d, kind) {
     if (d.link.connected) {
       d.link.focus();
       echo(t('draftWindowFocused'));
@@ -2900,6 +2901,12 @@
     if (!d.editor.isConnected && !d.dirty) {
       closeDraft();
       return true;
+    }
+    if (kind !== 'new') {
+      const reason = await stashWindowDraft(d);
+      if (!reason) return true;
+      if (state.draft !== d || !state.on) return false;
+      d.note = reason;
     }
     state.opening = true;
     state.cancel = false;
@@ -2955,7 +2962,7 @@
   // 専用ウィンドウを読み取り専用にして最新の文を受け取り、書き写してから閉じる。戻ってよければ真
   async function leaveWindowDraft(d) {
     const { link } = d;
-    if (!['attached', 'closed'].includes(link.phase)) return pushed('busy');
+    if (d.closing || !['attached', 'closed'].includes(link.phase)) return pushed('busy');
     const open = link.connected;
     if (open) await link.lock();
     const reason = await writeBeforeLeaving(d).catch((e) => {
@@ -2970,15 +2977,40 @@
     return true;
   }
 
-  // 専用ウィンドウが閉じられた。書き写していない文を、手が空いたら作成ウィンドウに書き写す
+  // 専用ウィンドウのない下書きを、Gmail の「下書き」に保存して片づける。できたら ''。できなければ文を残して、わけを返す
+  async function stashWindowDraft(d) {
+    d.closing = true; // 終わるまで、キーとクリックを止める
+    try {
+      const reason = d.dirty ? await pushDraft() : '';
+      if (reason) return reason;
+      if (d.editor.isConnected) {
+        await sleep(300);
+        const close = d.root.closest('[role="dialog"]')?.querySelector('.Ha');
+        if (!close) return 'noButton';
+        press(close);
+        await waitFor(() => !d.editor.isConnected || !shown(d.editor), 3000);
+      }
+      if (state.draft === d) closeDraft();
+      return '';
+    } catch (e) {
+      console.error('elecxmail:', e);
+      return 'error';
+    } finally {
+      d.closing = false;
+    }
+  }
+
+  // 専用ウィンドウが閉じられた。手が空いたら、C-c C-z と同じく保存して閉じる (次の w や a を新しく始められるように)
   async function keepWindowDraft(d) {
     const mine = () => state.draft === d && d.link?.phase === 'closed' && state.on && alive();
     while (mine() && tabBusy()) await sleep(500);
     if (!mine()) return;
-    const reason = d.dirty ? await pushDraft() : '';
+    const wrote = d.text !== d.first;
+    const reason = await stashWindowDraft(d);
+    if (!reason) return echo(wrote ? t('draftWindowClosed') : ''); // 何も書いていなければ、黙って片づける
     if (!mine()) return;
-    if (pushed(reason)) echo(t('draftWindowClosed'));
-    else d.note = reason; // 次に開いたときにも知らせる
+    pushed(reason);
+    d.note = reason; // 次に開いたときにも知らせる
   }
 
   // 専用ウィンドウの下書きがある間だけ見張る: 書き写していない文があるのにタブを閉じる、拡張機能が更新される
@@ -3421,9 +3453,9 @@
     'next-page': () => page(1),
     sync,
     write: compose,
-    // C-u a は全員に返信 (Wanderlust と同じ)
+    // C-u a / C-u A は全員に返信 (Wanderlust と同じ)
     reply: ({ arg }) => replyAction(arg == null ? 'reply' : 'replyAll'),
-    'reply-cite': () => replyAction('reply', true),
+    'reply-cite': ({ arg }) => replyAction(arg == null ? 'reply' : 'replyAll', true),
     forward: () => replyAction('forward'),
     'mark-delete': () => setMark('d'),
     'mark-archive': () => setMark('o', '#all'),

@@ -66,7 +66,7 @@
     "message": "Write a new message"
   },
   "help_reply": {
-    "message": "Reply / reply with citation / reply to all / forward"
+    "message": "Reply / reply with citation / reply to all / reply to all with citation / forward"
   },
   "help_toggleUnread": {
     "message": "Toggle read / unread"
@@ -502,7 +502,7 @@
     "message": "Complete an address or header name (on To: and similar lines)"
   },
   "help_arg": {
-    "message": "Give the next command an argument (C-u a replies to all, C-u 3 j moves down 3 lines)"
+    "message": "Give the next command an argument (C-u a / C-u A reply to all, C-u 3 j moves down 3 lines)"
   },
   "help_help": {
     "message": "Show the key list in the message pane"
@@ -862,7 +862,7 @@
     "message": "Could not open the draft window, so the draft is shown here (without the Emacs editing keys)"
   },
   "draftWindowClosed": {
-    "message": "The draft is kept. Press w to go on writing."
+    "message": "Saved to Drafts in Gmail. Go on writing it on the Gmail screen."
   },
   "draftWindowMode": {
     "message": "Draft open in its window: w"

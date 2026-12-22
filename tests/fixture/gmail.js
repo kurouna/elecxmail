@@ -686,6 +686,7 @@
     });
     close.addEventListener('click', () => {
       fx.closed++;
+      fx.closedText = dialog.querySelector('.Am').innerText; // 「下書き」に残る本文
       dialog.remove();
     });
     if (reply) {
