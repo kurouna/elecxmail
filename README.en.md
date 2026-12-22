@@ -165,7 +165,7 @@ Sounds good. See you on Tuesday!
 
 ### Draft window and Emacs editing keys
 
-Turn on "Open drafts in their own window, with the Emacs editing keys" in the settings, and drafts open in a window without tabs, where these keys work. It is off by default: drafts stay on the screen and are edited with the usual browser keys (in a normal tab, Chrome keeps `C-n` and `C-w` for itself).
+Turn on "Open drafts in their own window, with the Emacs editing keys" in the [options](#options) (`C-c o`), and drafts open in a window without tabs, where these keys work. It is off by default: drafts stay on the screen and are edited with the usual browser keys (in a normal tab, Chrome keeps `C-n` and `C-w` for itself).
 
 ![Writing a reply in the draft window (the window frame is an illustration)](docs/screenshot-draft-window-en.png)
 
@@ -221,6 +221,10 @@ Turn on "Open drafts in their own window, with the Emacs editing keys" in the se
 ## Options
 
 Click the toolbar button on a non-Gmail tab, or press `C-c o` on the terminal screen, to open the options.
+
+![The options page, with the draft window turned on](docs/screenshot-options-en.png)
+
+The picture shows "Open drafts in their own window, with the Emacs editing keys" turned on; it is off by default.
 
 | Option | Default | Description |
 |---|---|---|
