@@ -991,6 +991,96 @@
         await until(() => buf.textContent.includes(t('noThread')), 3000, 'cleared in another folder');
       },
     },
+    ...[
+      ['d x', () => keys('d x')],
+      ['e x', () => keys('e x')],
+      ['z', async () => {
+        keys('z');
+        const input = await until(() => $('.exm-echo input'), 2000, 'prompt');
+        input.value = '12/24 9:00';
+        key('Enter', {}, input);
+      }],
+      ['the next page', () => keys(']')],
+      ['a page opened by the browser', () => (location.hash = '#inbox/p2')],
+    ].map(([what, act]) => ({
+      name: `unread: after !, the kept text goes away with ${what}`,
+      async run() {
+        const buf = $('.exm-message-buf');
+        await showThenUnread();
+        await act();
+        await until(() => buf.textContent.includes(t('noThread')), 8000, () => `cleared (${echo()})`);
+      },
+    })),
+    {
+      name: 'unread: text kept for a mail does not come back after another mail was shown',
+      async run() {
+        const buf = $('.exm-message-buf');
+        keys('SPC');
+        await until(() => buf.querySelector('.exm-hdr'), 3000, 'shown');
+        await sleep(300);
+        const was = buf.textContent;
+        keys('!');
+        keys('j SPC'); // Gmail が閉じる前に、別のメールを開く
+        await until(() => buf.textContent !== was && buf.querySelector('.exm-hdr'), 3000, 'the other mail');
+        await sleep(300);
+        keys('k SPC');
+        await until(() => buf.textContent === was, 3000, 'the first mail again');
+        await sleep(300);
+        $('.thread').replaceChildren(); // Gmail の側で閉じた
+        await until(() => buf.textContent.includes(t('noThread')), 3000, 'old text is not shown');
+      },
+    },
+    {
+      name: 'unread: after !, . loads the whole of a clipped message without opening it',
+      query: 'clip=1',
+      async run() {
+        await showThenUnread();
+        const buf = $('.exm-message-buf');
+        ok(buf.textContent.includes(t('clippedHint').trim()), 'clipped');
+        keys('.');
+        await until(() => buf.textContent.includes('END-MARK'), 4000, () => `whole text (${echo()})`);
+        eq(window.FX.opened, 1, 'not opened again');
+        ok(shownRow().unread, 'still unread');
+      },
+    },
+    ...['SPC', 'RET'].map((k) => ({
+      name: `unread: after !, going back from the key list with ${k} shows the kept text without opening it`,
+      async run() {
+        await showThenUnread();
+        const buf = $('.exm-message-buf');
+        const was = buf.textContent;
+        keys('?');
+        await sleep(100);
+        buf.scrollTop = buf.scrollHeight;
+        await sleep(100);
+        if (k === 'RET') key('Enter');
+        else keys('SPC');
+        await until(() => buf.textContent === was, 3000, 'the mail');
+        await sleep(300);
+        eq(window.FX.opened, 1, 'not opened again');
+        ok(shownRow().unread, 'still unread');
+        ok($('.exm-summary-buf .exm-cur').classList.contains('exm-shown'), 'shown row');
+      },
+    })),
+    {
+      name: 'help: going back to the mail shows it from the top, not at the place of the key list',
+      async run() {
+        const buf = $('.exm-message-buf');
+        buf.style.maxHeight = '60px';
+        keys('SPC');
+        await until(() => buf.querySelector('.exm-hdr'), 3000, 'shown');
+        await sleep(300);
+        keys('?');
+        await sleep(100);
+        buf.scrollTop = buf.scrollHeight;
+        await sleep(100);
+        keys('SPC');
+        await until(() => $('.exm-summary-buf .exm-shown'), 3000, 'the mail');
+        await sleep(300);
+        ok(buf.scrollHeight > buf.clientHeight, 'long enough');
+        eq(buf.scrollTop, 0, 'from the top');
+      },
+    },
     {
       name: 'unread: ! on another row leaves the open mail alone',
       async run() {

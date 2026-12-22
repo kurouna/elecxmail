@@ -313,11 +313,11 @@
   function holdThread() {
     const th = readThread();
     // 本文の要素は、Gmail が片づけても M で描き直せるように複製しておく
-    state.held = th && { id: state.shownId, list: state.listFolder, th: { ...th, messages: th.messages.map((m) => ({ ...m, el: m.el?.cloneNode(true) || null })) } };
+    state.held = th && { id: state.shownId, list: listHash(), th: { ...th, messages: th.messages.map((m) => ({ ...m, el: m.el?.cloneNode(true) || null })) } };
   }
   function heldThread() {
     const k = state.held;
-    if (!k || k.id !== state.shownId || k.list !== state.listFolder) return null;
+    if (!k || k.id !== state.shownId || k.list !== listHash()) return null;
     const messages = k.th.messages.map((m) => {
       const full = m.clip && state.full.get(m.clip); // . で読み込んだ全体
       return full ? { ...m, full: true, body: full.text, el: full.el } : m;
@@ -327,9 +327,11 @@
   // メッセージ欄に出すスレッド
   function paneThread() {
     const th = readThread();
-    if (th && state.held?.closed) state.held = null; // 開き直したので、前の内容は要らない
-    if (!th && state.held) state.held.closed = true;
-    return th || heldThread();
+    const held = heldThread();
+    // 別のメールやページに移ったか、開き直したので、前の内容は要らない (残すと、後で古い内容が出てしまう)
+    if (!held || (th && state.held.closed)) state.held = null;
+    else if (!th) state.held.closed = true;
+    return th || held;
   }
 
   // ---------- 画面 ----------
@@ -1025,6 +1027,7 @@
     ui.message.buf.scrollTop = 0;
     state.view = 'help';
     state.threadKey = '';
+    state.thread = null; // メールに戻ったら先頭から出す (一覧のスクロールの位置を引き継がない)
     modeline(ui.message.mode, 'Help', '*help*', false);
     renderSummary(); // 表示中の行の色を消す (メッセージ欄はキーの一覧)
   }
@@ -1255,12 +1258,22 @@
   };
 
   // カーソルの行のメールを、メッセージ欄で読めるか (! で Gmail が閉じた後も、出してあれば読める)
-  const isReadable = () => isShown() || (state.view === 'message' && !readThread() && state.rows[state.rowCur]?.id === state.shownId && !!heldThread());
+  const isHeld = () => !readThread() && state.rows[state.rowCur]?.id === state.shownId && !!heldThread();
+  const isReadable = () => isShown() || (state.view === 'message' && isHeld());
+
+  // カーソルの行のメールを出す。キーの一覧から、! の後も出しておいたメールに戻るときは、開き直さない (既読になるため)
+  function showCurrent() {
+    if (state.view !== 'help' || !isHeld()) return displayCurrent();
+    state.view = 'message';
+    state.threadKey = '';
+    refresh();
+    renderSummary();
+  }
 
   // Space: まだ出していなければ出す。出していればスクロールし、最後まで読んだら次のメールへ
   function space() {
     if (state.view === 'help' && scrollMessage(1)) return;
-    if (!isReadable()) return displayCurrent();
+    if (!isReadable()) return showCurrent();
     if (!scrollMessage(1)) nextMessage(1, false);
   }
 
@@ -3470,7 +3483,7 @@
     'next-unread': () => (state.focus === 'folder' ? moveCursor(1) : nextMessage(1, true)),
     'prev-unread': () => (state.focus === 'folder' ? moveCursor(-1) : nextMessage(-1, true)),
     space: () => (state.focus === 'folder' ? openFolder() : space()),
-    enter: () => (state.focus === 'folder' ? openFolder() : isReadable() ? ui.message.buf.scrollBy({ top: lineHeight() }) : displayCurrent()),
+    enter: () => (state.focus === 'folder' ? openFolder() : isReadable() ? ui.message.buf.scrollBy({ top: lineHeight() }) : showCurrent()),
     scroll: () => scrollMessage(1),
     'scroll-back': () => scrollMessage(-1),
     top: () => (ui.message.buf.scrollTop = 0),

@@ -117,6 +117,7 @@
           // Gmail と同じく、開いているスレッドを未読にすると、そのスレッドを閉じる (少し遅れて)
           if (r.unread && openRow?.r === r)
             setTimeout(() => {
+              if (openRow?.r !== r) return; // その間に別のメールを開いた
               threadPane.replaceChildren();
               openRow = null;
             }, 100);
