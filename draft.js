@@ -55,7 +55,8 @@
   const d = { mark: null, markActive: false, last: null, before: '', yanked: null, seq: [], uarg: null };
 
   const locked = () => phase === 'connecting' || !!running || tabLock;
-  const applyLock = () => (ta.readOnly = locked());
+  // 続きを待つ間 (C-x h の h、C-u 3 の 3) も読み取り専用にして、日本語入力の変換を始めさせない
+  const applyLock = () => (ta.readOnly = locked() || exmKeys.isPending(d));
 
   function echo(text, kind = '') {
     if (mini) return;
@@ -66,11 +67,12 @@
 
   function renderMode() {
     const name = el('span', 'exm-modename', `  (Draft${phase === 'lost' ? `: ${t('draftDisconnected')}` : ''})`);
-    mode.replaceChildren(`-:${dirty ? '**' : '--'}-  *draft*  ${exmDraft.parse(ta.value).subject}`, name);
+    const line = ta.value.slice(0, exmEdit.point(ta)).split('\n').length;
+    mode.replaceChildren(`-:${dirty ? '**' : '--'}-  *draft*  ${exmDraft.parse(ta.value).subject}  L${line}`, name);
   }
   let modeFrame = 0;
   function renderModeSoon() {
-    // 打つたびではなく描画のたびに 1 回だけ直す
+    // 打つたび、カーソルを動かすたびではなく、描画のたびに 1 回だけ直す
     modeFrame ||= requestAnimationFrame(() => {
       modeFrame = 0;
       renderMode();
@@ -172,8 +174,9 @@
   // カーソルを動かしただけのときも、位置をタブに伝えておく (閉じて開き直したときに、同じ場所から書けるように)
   let posTimer = 0;
   document.addEventListener('selectionchange', () => {
+    renderModeSoon();
     clearTimeout(posTimer);
-    posTimer = setTimeout(() => phase === 'live' && !locked() && post({ type: 'text', ...snapshot() }), 300);
+    posTimer = setTimeout(() => phase === 'live' && !locked() && post({ type: 'pos', pos: exmEdit.point(ta) }), 300);
   });
 
   const self = chrome.windows.getCurrent();
@@ -231,6 +234,8 @@
     if (!got && phase !== 'lost' && running === op) {
       // 省エネで止まったタブは、手前に出すと動きだす
       await frontTab();
+      // 手前に出している間に C-g でやめた。このウィンドウを手前に戻す
+      if (running !== op) return frontSelf();
       state.fronted = true;
       got = await ackSoon();
     }
@@ -598,16 +603,15 @@
     exmEdit.reveal(ta);
   }
 
-  // C-d。リージョンを見せていれば、それを消す
-  function deleteChar(arg) {
+  // C-d / C-h。リージョンを見せていれば、それを消す。C-u で数を付けたら、リージョンではなくその数の文字を消す (Emacs と同じ)
+  const deleteBy = (step, edge, key) => (arg) => {
     const { value: v, selectionStart: s, selectionEnd: e } = ta;
-    if (s !== e) return edit(s, e, '');
-    if (s >= v.length) return fail('endOfBuffer');
-    return edit(s, times(exmEdit.nextChar)(v, s, arg ?? 1), '');
-  }
-  const deleteBackward = (arg) => {
+    if (arg == null && s !== e) return edit(s, e, '');
+    deactivateMark();
     const p = exmEdit.point(ta);
-    return edit(times(exmEdit.prevChar)(ta.value, p, arg ?? 1), p, '');
+    if (p === edge(v)) return fail(key);
+    const to = times(step)(v, p, arg ?? 1);
+    return edit(Math.min(p, to), Math.max(p, to), '');
   };
 
   // C-t。前後の文字を入れ替えて進む。行末では前の 2 文字
@@ -620,6 +624,26 @@
     const e = exmEdit.nextChar(v, p);
     if (s === p || e === p) return false;
     return edit(s, e, v.slice(p, e) + v.slice(s, p));
+  }
+
+  // M-t。カーソルの前の単語 (単語の中なら、その単語) と次の単語を入れ替えて、その後ろへ進む
+  function transposeWords() {
+    deactivateMark();
+    const v = ta.value;
+    const pair = exmEdit.wordPair(v, exmEdit.point(ta));
+    if (!pair) return fail('endOfBuffer');
+    const [[s, a], [b, e]] = pair;
+    return edit(s, e, v.slice(b, e) + v.slice(a, b) + v.slice(s, a));
+  }
+
+  // C-x C-o。続く空行を 1 行にまとめる。1 行だけなら消す。空行でない行では、すぐ下の空行を消す
+  function deleteBlankLines() {
+    deactivateMark();
+    const p = exmEdit.point(ta);
+    const { s, e, text } = exmEdit.blankLines(ta.value, p);
+    if (s === e || edit(s, e, text) === false) return false;
+    const to = Math.min(p, s);
+    ta.setSelectionRange(to, to);
   }
 
   // M-\。前後の空白を消す
@@ -700,9 +724,11 @@
     yank,
     'yank-pop': yankPop,
     newline: (arg) => insertAtPoint('\n'.repeat(arg ?? 1)),
-    'delete-char': deleteChar,
-    'delete-backward-char': deleteBackward,
+    'delete-char': deleteBy(exmEdit.nextChar, (v) => v.length, 'endOfBuffer'),
+    'delete-backward-char': deleteBy(exmEdit.prevChar, () => 0, 'beginningOfBuffer'),
     'transpose-chars': transposeChars,
+    'transpose-words': transposeWords,
+    'delete-blank-lines': deleteBlankLines,
     'delete-horizontal-space': deleteSpace,
     'join-line': joinLine,
     'upcase-word': changeCase((s) => s.toUpperCase()),
@@ -764,10 +790,18 @@
     true,
   );
 
+  // 続き待ちのキー (C-x-、C-u-) を捨てて、また打てるようにする
+  function dropKeys() {
+    if (!exmKeys.reset(d)) return;
+    applyLock();
+    echo('');
+  }
+
   // ブラウザに渡したキーの後始末
   function passed(e) {
     if (mini) return;
     d.last = null;
+    dropKeys();
     completer.close();
     // ブラウザがカーソルを動かして選択を畳むので、リージョンを見せるのもやめる
     if (NAV_KEYS.has(e.key)) d.markActive = false;
@@ -801,20 +835,22 @@
       else running?.abort?.();
       return;
     }
-    // 続きを待つ間 (C-x h の h、C-u 3 の 3) は読み取り専用にして、日本語入力の変換を始めさせない
     ta.readOnly = false;
     try {
       handleKey(e, name);
     } finally {
-      ta.readOnly = locked() || exmKeys.isPending(d);
+      applyLock();
     }
   }
 
   function handleKey(e, name) {
     if (document.activeElement !== ta) ta.focus({ preventScroll: true });
     if (completer.key(e, name)) return;
-    // C-u や C-x の途中の C-g も、見せているリージョンをやめる
-    if (name === 'C-g') deactivateMark();
+    // C-u や C-x の途中の C-g も、見せているリージョンをやめ、切り取りや C-y の続きを切る
+    if (name === 'C-g') {
+      deactivateMark();
+      d.last = null;
+    }
     const plain = !e.ctrlKey && !e.altKey;
     // C-u 4 a のように、C-u のあとの文字は、その数だけ打つ (Emacs と同じ)
     if (d.uarg && !d.seq.length && plain && e.key.length === 1 && !(/^[0-9]$/.test(e.key) && d.uarg.digits != null)) {
@@ -856,15 +892,18 @@
     else if (/^(Arrow|Page|Home|End)/.test(e.key)) d.markActive = false;
   }
 
-  // キーで見分けられない入力 (絵文字のパネル、音声入力など) も、見せているリージョンを置き換えない
+  // キーで見分けられない入力 (絵文字のパネル、音声入力、メニューの「元に戻す」など) も、切り取りや C-y の続きを切り、
+  // 見せているリージョンを置き換えない (コマンドが execCommand で入れたときは、exec がこの後で last を入れる)
   ta.addEventListener('beforeinput', (e) => {
+    d.last = null;
     if (e.inputType.startsWith('insert')) deactivateMark();
   });
 
-  // クリックでカーソルを動かしたら、リージョンは見せない (マークは残す)。切り取りの続きも切る
+  // クリックでカーソルを動かしたら、リージョンは見せない (マークは残す)。切り取りの続きも、続き待ちのキーも切る
   ta.addEventListener('mousedown', () => {
     d.markActive = false;
     d.last = null;
+    dropKeys();
     completer.close();
   });
 

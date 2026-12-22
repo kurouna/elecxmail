@@ -177,8 +177,9 @@ Turn on "Open drafts in their own window, with the Emacs editing keys" in the se
 | `C-w` `C-k` `M-d` `M-DEL` | Kill the region / to the end of the line / a word / the word before (kills in a row join into one) |
 | `M-w` | Copy the region |
 | `C-y` `M-y` | Yank / right after, replace it with the kill before |
-| `C-d` `C-o` `C-j` (`C-m`) | Delete a character / open a line / newline |
-| `C-t` `M-\` `M-^` | Swap the characters around the cursor / delete the spaces around it / join with the line before |
+| `C-d` `C-h` `C-o` `C-j` (`C-m`) | Delete a character / the one before / open a line / newline |
+| `C-t` `M-t` | Swap the characters / words around the cursor |
+| `M-\` `M-^` `C-x C-o` | Delete the spaces around the cursor / join with the line before / delete blank lines |
 | `M-u` `M-l` `M-c` | Make the word upper case / lower case / capitalized |
 | `C-/` (`C-_` `C-x u` `C-z`) `C-S-z` | Undo / redo |
 | `C-u` | Give the next command a number (`C-u 2 C-k`) |
@@ -246,7 +247,7 @@ Click the toolbar button on a non-Gmail tab, or press `C-c o` on the terminal sc
 | `options.html` / `options.js` | Options page |
 | `_locales/` | Interface text, plus the name and summary shown in the store (Japanese and English) |
 
-- The only permission is `storage` (settings). No OAuth or Gmail API is used, and no mail content is sent anywhere. See the [privacy policy](PRIVACY.md).
+- The only required permission is `storage` (settings). The optional `clipboardRead` (for `C-y`) is requested only when you turn on the draft window setting. No OAuth or Gmail API is used, and no mail content is sent anywhere. See the [privacy policy](PRIVACY.md).
 
 ## Tests
 

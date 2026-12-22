@@ -4,16 +4,21 @@ const t = (key) => chrome.i18n.getMessage(key) || key;
 const applyTheme = (theme) => {
   document.documentElement.dataset.theme = exmIsDark(theme) ? 'dark' : 'light';
 };
-let theme = EXM_DEFAULTS.theme;
+let settings = EXM_DEFAULTS;
+const render = () => exmHelpDoc(document, t, exmUsesDraftWindow(settings));
 chrome.storage.sync.get(EXM_DEFAULTS, (s) => {
-  // 開いたらすぐ絞り込みの文字を打てるように
-  exmHelpDoc(document, t, exmUsesDraftWindow(s)).focus();
-  applyTheme((theme = s.theme));
+  settings = s;
+  render().focus(); // 開いたらすぐ絞り込みの文字を打てるように
+  applyTheme(settings.theme);
 });
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'sync' && changes.theme) applyTheme((theme = changes.theme.newValue ?? EXM_DEFAULTS.theme));
+  if (area !== 'sync') return;
+  settings = { ...settings };
+  for (const [k, { newValue }] of Object.entries(changes)) settings[k] = newValue ?? EXM_DEFAULTS[k];
+  applyTheme(settings.theme);
+  if (changes.draftBuffer || changes.draftWindow) render(); // 編集のキーの行が変わる
 });
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(theme));
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(settings.theme));
 
 // C-? (Ctrl+Shift+/) で閉じる (Gmail のタブと同じキー)
 addEventListener('keydown', (e) => {

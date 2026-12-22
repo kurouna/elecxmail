@@ -45,6 +45,12 @@ const exmEdit = (() => {
     for (let i = 0; i < n; i++) p = ws.findLast(([s]) => s < p)?.[0] ?? 0;
     return p;
   }
+  // M-t で入れ替える 2 つの単語 [[始まり, 終わり], [始まり, 終わり]]。p より前で始まる最後の単語 (なければ最初の単語) と、その次。なければ null
+  function wordPair(v, p) {
+    const ws = words(v);
+    const i = Math.max(0, ws.findLastIndex(([s]) => s < p));
+    return ws[i + 1] ? [ws[i], ws[i + 1]] : null;
+  }
 
   // 段落 (空行で区切る)。M-}: 次の空行の始まり (なければ末尾)、M-{: 段落の前の空行の始まり (なければ先頭)
   const blank = (v, i) => /^[ \t]*$/.test(v.slice(i, lineEnd(v, i)));
@@ -61,6 +67,17 @@ const exmEdit = (() => {
     while (i > 0 && blank(v, i)) prev();
     while (i > 0 && !blank(v, i)) prev();
     return i;
+  }
+  // C-x C-o で [s, e) を text に置き換える範囲。空行にいれば続く空行を 1 行に (1 行だけか、末尾まで空行なら消す)、
+  // いなければすぐ下の空行を消す (なければ s と e が同じ)
+  function blankLines(v, p) {
+    const here = blank(v, p = lineStart(v, p));
+    let s = here ? p : Math.min(v.length, lineEnd(v, p) + 1);
+    while (here && s > 0 && blank(v, lineStart(v, s - 1))) s = lineStart(v, s - 1);
+    let e = s;
+    let n = 0;
+    for (; e < v.length && blank(v, e); n++) e = Math.min(v.length, lineEnd(v, e) + 1);
+    return { s, e, text: here && n > 1 && e < v.length ? '\n' : '' };
   }
 
   // point (選択の動く側の端)
@@ -116,5 +133,5 @@ const exmEdit = (() => {
     return a;
   }
 
-  return { lineStart, lineEnd, killLineEnd, nextChar, prevChar, forwardWord, backwardWord, forwardParagraph, backwardParagraph, point, select, reveal, shift };
+  return { lineStart, lineEnd, killLineEnd, nextChar, prevChar, forwardWord, backwardWord, wordPair, forwardParagraph, backwardParagraph, blankLines, point, select, reveal, shift };
 })();

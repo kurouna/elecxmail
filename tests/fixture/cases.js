@@ -115,19 +115,27 @@
     return { bg, c: f.contentWindow.chrome, send: (m, sender) => new Promise((r) => bg.onMessage(m, sender, r) || r()) };
   }
   // 設定画面 (options.html) を偽の chrome で読み込む。log は許可を求めた順と保存した順
-  async function optionsPage(stored, { grant }) {
+  //  failSet: 保存に失敗する、slow: 許可があるかの返事にかかる時間、o.change: 設定がよそで変わった
+  async function optionsPage(stored, { grant, failSet, slow = 0 }) {
     const o = { log: [], saved: {}, grant };
     const src = await (await fetch('/ext/options.html')).text();
     const f = window.FX.el('iframe', {});
     document.body.append(f);
     o.doc = f.contentDocument;
+    o.changeListeners = [];
+    o.change = (changes, area = 'sync') => o.changeListeners.forEach((fn) => fn(changes, area));
     window.__optionsChrome = {
       i18n: { getMessage: (k, subs) => t(k, ...[subs || []].flat()) },
       storage: {
-        sync: { get: (d, cb) => void Promise.resolve().then(() => cb({ ...d, ...stored })), set: async (v) => (o.log.push('set'), void Object.assign(o.saved, v)) },
-        onChanged: { addListener() {} },
+        sync: { get: (d, cb) => void Promise.resolve().then(() => cb({ ...d, ...stored })), set: async (v) => {
+          o.log.push('set');
+          await sleep(failSet ? 50 : 0);
+          if (failSet) throw new Error('MAX_WRITE_OPERATIONS_PER_MINUTE');
+          Object.assign(o.saved, v);
+        } },
+        onChanged: { addListener: (fn) => (o.changeListeners.push(fn)) },
       },
-      permissions: { contains: async () => o.grant, request: async () => (o.log.push('request'), o.grant), remove: async () => void o.log.push('remove') },
+      permissions: { contains: async () => (await sleep(slow), o.grant), request: async () => (o.log.push('request'), o.grant), remove: async () => void o.log.push('remove') },
     };
     o.doc.open();
     o.doc.write(src.replace('<head>', '<head><base href="/ext/"><script>window.chrome = parent.__optionsChrome;</script>'));
@@ -2807,6 +2815,315 @@
         C('a', area);
         M('w', area);
         eq(wecho(), t('regionCopied'), 'told');
+      },
+    },
+
+    // ---------- 2 回目のコードレビューで見つかったもの ----------
+    {
+      name: 'fix2: C-g after C-x or C-u, and text typed without a key, end a chain of kills and M-y',
+      query: 'dw=1',
+      async run() {
+        const area = await editDraft(`${HEAD}|one\ntwo\nthree\nfour`);
+        const b = HEAD.length;
+        const put = (s) => {
+          setText(area, HEAD + s);
+          area.setSelectionRange(b, b);
+        };
+        for (const prefix of ['x', 'u']) {
+          put('one\ntwo');
+          C('k', area);
+          C(prefix, area);
+          C('g', area);
+          C('k', area);
+          C('y', area);
+          eq(area.value.slice(b), '\ntwo', `C-${prefix} C-g: only the second kill`);
+          C(prefix, area);
+          C('g', area);
+          M('y', area);
+          eq(wecho(), t('notYank'), `C-${prefix} C-g, then M-y`);
+          eq(area.value.slice(b), '\ntwo', 'nothing replaced');
+        }
+        // 絵文字のパネルや音声入力、メニューの「元に戻す」は、キーを通らない
+        for (const inputType of ['insertText', 'historyUndo']) {
+          put('');
+          C('y', area);
+          area.dispatchEvent(new InputEvent('beforeinput', { inputType, data: 'x', bubbles: true, cancelable: true }));
+          M('y', area);
+          eq(wecho(), t('notYank'), `${inputType}, then M-y`);
+        }
+      },
+    },
+    {
+      name: 'fix2: a click, or a character typed with AltGr, drops a pending C-x or C-u in the window',
+      query: 'dw=1',
+      async run() {
+        const area = await editDraft(`${HEAD}ab|`);
+        for (const [label, act] of [
+          ['click', () => area.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))],
+          ['AltGr', () => key('@', { ctrlKey: true, altKey: true }, area)],
+        ]) {
+          for (const prefix of ['x', 'u']) {
+            C(prefix, area);
+            ok(area.readOnly, 'waiting');
+            act();
+            ok(!area.readOnly, `${label}: can type`);
+            eq(wecho(), '', `${label}: C-${prefix}- is gone`);
+            ok(!key('h', {}, area).defaultPrevented, `${label}: h is typed`);
+          }
+        }
+      },
+    },
+    {
+      name: 'fix2: a click drops a pending key in the tab, also in the draft on the screen',
+      async run() {
+        const down = (el) => el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        keys('m');
+        eq(echo(), 'm-', 'waiting');
+        down(lines()[1]);
+        eq(echo(), '', 'dropped');
+        keys('d');
+        eq(tmarks().map((m) => m.trim()).join(''), 'd', 'd is a plain d');
+        const area = await newDraft();
+        key('x', { ctrlKey: true }, area);
+        eq(echo(), 'C-x-', 'waiting in the draft');
+        down(area);
+        eq(echo(), '', 'dropped in the draft');
+        ok(!key('a', {}, area).defaultPrevented, 'a is typed');
+      },
+    },
+    {
+      name: 'fix2: the draft stays closed to Japanese input after C-x when the tab locks and unlocks it',
+      query: 'dw=1',
+      async run() {
+        const area = await editDraft(`${HEAD}ab|`);
+        C('x', area);
+        window.FX.tabPort.postMessage({ type: 'lock' });
+        await sleep(50);
+        window.FX.tabPort.postMessage({ type: 'unlock' });
+        await sleep(50);
+        ok(area.readOnly, 'still waiting for the next key');
+        key('h', {}, area);
+        ok(!area.readOnly, 'after C-x h');
+      },
+    },
+    {
+      name: 'fix2: coming back from Gmail puts the focus on the screen when the compose window is gone',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        setText(area, `${area.value}ours`);
+        composeBody().append('theirs');
+        await sleep(50);
+        keys('`');
+        await until(() => echo() === t('pushChanged'), 3000, 'stopped');
+        await until(() => !area.readOnly, 1000, 'unlocked');
+        keys('`');
+        await until(() => !html.classList.contains('exm-on'), 3000, 'Gmail screen');
+        $('.compose').remove();
+        const box = window.FX.el('input', {});
+        document.body.append(box);
+        box.focus();
+        window.FX.listener({ type: 'exm-toggle' }, {}, () => {});
+        await until(() => html.classList.contains('exm-on'), 2000, 'terminal');
+        eq(echo(), t('composeGone'), 'told');
+        ok($('#exm').contains(document.activeElement), 'focus on the screen');
+        keys('w');
+        ok((await winReady()).value.includes('ours'), 'our text is still there');
+      },
+    },
+    {
+      name: 'fix2: C-g while the tab is being brought to the front brings the window back, and a failure there is quiet',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        const lost = [];
+        W().addEventListener('unhandledrejection', (e) => lost.push(String(e.reason)));
+        window.FX.wire = (who, m) => m.type === 'ack';
+        for (const fails of [false, true]) {
+          window.FX.fronted.length = 0;
+          let go;
+          window.FX.frontGate = () => new Promise((resolve, reject) => (go = () => (fails ? reject(new Error('No tab')) : resolve())));
+          C('x', area);
+          C('s', area);
+          await until(() => go, 5000, 'bringing the tab to the front');
+          C('g', area);
+          await until(() => !area.readOnly, 1000, 'stopped');
+          eq(wecho(), t('quit'), 'quit');
+          window.FX.fronted.length = 0;
+          go();
+          await sleep(150);
+          eq(window.FX.fronted.join(), fails ? '' : 'tab,win', fails ? 'nothing' : 'the window is in front again');
+        }
+        eq(lost.join(), '', 'no unhandled rejection');
+      },
+    },
+    {
+      name: 'fix2: C-u 2 C-d and C-u 2 Backspace count characters also with a region; without a number the region goes',
+      query: 'dw=1',
+      async run() {
+        const area = await editDraft(`${HEAD}abcdef|`);
+        const b = HEAD.length;
+        const region = (from, to) => {
+          setText(area, `${HEAD}abcdef`);
+          area.setSelectionRange(b + from, b + from);
+          key(' ', { ctrlKey: true, code: 'Space' }, area);
+          for (let i = from; i < to; i++) C('f', area);
+          for (let i = from; i > to; i--) C('b', area);
+        };
+        const count = (n) => (C('u', area), key(n, {}, area));
+        region(4, 1);
+        count('2');
+        C('d', area);
+        eq(area.value.slice(b), 'adef', 'C-u 2 C-d after point');
+        region(1, 4);
+        count('2');
+        key('Backspace', {}, area);
+        eq(area.value.slice(b), 'abef', 'C-u 2 Backspace before point');
+        for (const k of ['d', 'h']) {
+          region(1, 4);
+          C(k, area);
+          eq(area.value.slice(b), 'aef', `C-${k} deletes the region`);
+        }
+        C('h', area);
+        eq(area.value.slice(b), 'ef', 'C-h deletes the character before');
+        C('h', area);
+        eq(wecho(), t('readOnly'), 'not into the separator');
+        area.setSelectionRange(0, 0);
+        C('h', area);
+        eq(wecho(), t('beginningOfBuffer'), 'at the beginning');
+      },
+    },
+    {
+      name: 'fix2: C-t next to the separator and on empty lines never breaks it',
+      query: 'dw=1',
+      async run() {
+        const area = await editDraft(`${HEAD}|`);
+        const b = HEAD.length;
+        const v = area.value;
+        const sep = v.indexOf(SEP);
+        for (let p = sep - 1; p <= b; p++) {
+          area.setSelectionRange(p, p);
+          C('t', area);
+          ok(area.value.split('\n').includes(SEP), `separator at ${p - sep}`);
+          setText(area, v);
+        }
+        setText(area, `${HEAD}ab\ncd`);
+        area.setSelectionRange(b, b);
+        C('t', area);
+        eq(wecho(), t('readOnly'), 'first character of the body');
+        setText(area, `${HEAD}ab\n\ncd`);
+        area.setSelectionRange(b + 3, b + 3);
+        C('t', area);
+        eq(area.value.slice(b), 'a\nb\ncd', 'an empty line, as Emacs does');
+        area.setSelectionRange(0, 0);
+        C('t', area);
+        ok(area.value.startsWith('To: '), 'nothing before the first character');
+      },
+    },
+    {
+      name: 'fix2: moving the cursor sends only its place, and the mode line shows the line',
+      query: 'dw=1',
+      async run() {
+        const area = await editDraft(`${HEAD}one\ntw|o`);
+        const got = [];
+        window.FX.wire = (who, m) => void (who === 'win' && got.push(m));
+        await sleep(400);
+        got.length = 0;
+        area.setSelectionRange(HEAD.length, HEAD.length);
+        await until(() => got.length, 2000, 'place sent');
+        eq(JSON.stringify(got), JSON.stringify([{ type: 'pos', pos: HEAD.length }]), 'no text');
+        ok(w$('.exm-mode').textContent.includes('  L4  (Draft'), `mode line: ${w$('.exm-mode').textContent}`);
+        C('n', area);
+        await until(() => w$('.exm-mode').textContent.includes('  L5  (Draft'), 1000, 'line 5');
+      },
+    },
+    {
+      name: 'fix2: open key lists follow the draft window setting and keep the filter',
+      query: 'pip=1',
+      async run() {
+        const on = { draftWindow: { newValue: true } };
+        const change = (c, area = 'sync') => window.FX.changeListeners.forEach((fn) => fn(c, area));
+        keys('?');
+        key('?', { ctrlKey: true, shiftKey: true, code: 'Slash' });
+        const pip = (await until(() => $('iframe.fake-pip'), 2000, 'window')).contentDocument;
+        const f = window.FX.el('iframe', { src: '/helppage.html' });
+        document.body.append(f);
+        await until(() => f.contentDocument?.querySelector('table'), 3000, 'page');
+        const page = f.contentDocument;
+        for (const doc of [document, pip, page]) eq(chipsOf(doc, 'help_editFix'), '(no row)', 'off');
+        for (const doc of [pip, page]) {
+          doc.querySelector('.exm-filter').value = 'C-t';
+          doc.querySelector('.exm-filter').dispatchEvent(new Event('input'));
+        }
+        change(on);
+        f.contentWindow.__change(on, 'sync');
+        for (const doc of [document, pip, page]) ok(chipsOf(doc, 'help_editFix').startsWith('C-t|'), 'on');
+        for (const doc of [pip, page]) {
+          eq(doc.querySelector('.exm-filter').value, 'C-t', 'filter kept');
+          eq([...doc.querySelectorAll('td.k')].filter((x) => !x.parentNode.hidden).length, 1, 'and applied');
+        }
+        change({ draftBuffer: { newValue: false } });
+        f.contentWindow.__change({ draftBuffer: { newValue: false } }, 'sync');
+        for (const doc of [document, pip, page]) eq(chipsOf(doc, 'help_editFix'), '(no row)', 'without the draft buffer');
+      },
+    },
+    {
+      name: 'fix2: options: a setting that could not be saved, or was changed elsewhere, also updates the clipboard button',
+      async run() {
+        const o = await optionsPage({ draftWindow: false }, { grant: false, failSet: true });
+        const box = o.doc.getElementById('draftWindow');
+        const note = o.doc.getElementById('clipboard');
+        box.click();
+        await until(() => !box.checked, 1000, 'reverted');
+        await sleep(50);
+        ok(note.hidden, 'no button for a setting that is off');
+        o.change({ draftWindow: { newValue: true } });
+        await until(() => !note.hidden, 1000, 'button');
+        o.change({ draftBuffer: { newValue: false } });
+        await until(() => note.hidden && box.disabled, 1000, 'without the draft buffer');
+      },
+    },
+    {
+      name: 'fix2: options: a slow answer about the permission does not bring the button back',
+      async run() {
+        const o = await optionsPage({ draftWindow: true }, { grant: false, slow: 200 });
+        await sleep(20);
+        o.doc.getElementById('draftBuffer').click();
+        await sleep(400);
+        ok(o.doc.getElementById('clipboard').hidden, 'hidden');
+      },
+    },
+    {
+      name: 'edit: M-t swaps words, C-x C-o deletes blank lines',
+      query: 'dw=1',
+      async run() {
+        const area = await editDraft(`${HEAD}|`);
+        const b = HEAD.length;
+        const run = (s, act) => {
+          const i = s.indexOf('|');
+          setText(area, HEAD + s.replace('|', ''));
+          area.setSelectionRange(b + i, b + i);
+          act();
+          const v = area.value.slice(b);
+          const p = area.selectionStart - b;
+          return `${v.slice(0, p)}|${v.slice(p)}`;
+        };
+        const mt = () => M('t', area);
+        eq(run('foo |bar baz', mt), 'bar foo| baz', 'between');
+        eq(run('foo, b|ar\nbaz', mt), 'foo, baz\nbar|', 'in a word, over a line');
+        eq(run('foo bar|', mt), 'foo bar|', 'no word after');
+        eq(wecho(), t('endOfBuffer'), 'told');
+        setText(area, `${HEAD}foo`);
+        area.setSelectionRange(b - 1, b - 1);
+        mt();
+        eq(area.value, `${HEAD}foo`, 'the separator is not touched');
+        const xo = () => (C('x', area), C('o', area));
+        eq(run('a\n\n  \n|\nb', xo), 'a\n|\nb', 'many to one');
+        eq(run('a\n|\nb', xo), 'a\n|b', 'one to none');
+        eq(run('a|a\n\n\nb', xo), 'a|a\nb', 'after this line');
+        eq(run('a|\nb', xo), 'a|\nb', 'nothing to delete');
+        eq(run('a\n\n\n|', xo), 'a\n|', 'at the end');
+        eq(run('|\n\na', xo), '|\na', 'under the separator');
       },
     },
 

@@ -406,6 +406,8 @@
     });
     // メッセージ欄のモード行の位置表示 (Top / 42% / Bot) を、マウスでのスクロールにも合わせる
     message.buf.addEventListener('scroll', () => renderMessageMode(), { passive: true });
+    // クリックしたら、続き待ちのキー (C-x- や m-) は捨てる
+    root.addEventListener('mousedown', dropKeys);
     document.body.append(root, pill);
     return { root, pill, folder, summary, message, echo, frame, right };
   }
@@ -531,6 +533,10 @@
     holder.resizeRepeat = false;
     return exmKeys.reset(holder);
   }
+  // 画面と下書きの両方の、続き待ちのキーを捨てる
+  function dropKeys() {
+    if ([state, state.draft].filter(Boolean).map(resetKeys).some(Boolean)) clearEcho();
+  }
 
   // C-O: 端末風の画面を閉じて、Gmail の設定を開く (書きかけの下書きを書き写せず、閉じなかったときは開かない)。
   // 設定から出たら (「キャンセル」や保存の後など)、また端末風の画面を出す
@@ -557,7 +563,7 @@
     }
     if (state.switching) return; // 下書きを書き写して閉じる途中 (ツールバーのボタンを続けて押したときなど)
     // 続き待ちを捨てたら、エコー欄の C-c- なども消す
-    if ([state, state.draft].filter(Boolean).map(resetKeys).some(Boolean)) clearEcho();
+    dropKeys();
     applySettings();
     // 書きかけの下書きは、Gmail の画面に戻る前に作成ウィンドウへ書き写す
     // 書き写せなかったときは Gmail の画面に戻らない (書きかけのまま Gmail から送ってしまわないように)
@@ -610,6 +616,7 @@
         } else if (d.dirty) {
           // 書き写せなかった文は捨てずに残す
           if (state.view === 'draft') showDraft();
+          else ui.root.focus({ preventScroll: true });
           return echo(t('composeGone'), 'exm-warn');
         } else closeDraft();
       }
@@ -1001,6 +1008,7 @@
   //  Document Picture-in-Picture のウィンドウ (ほかのウィンドウより手前に出続ける) に一覧を出し、見ながら操作できるようにする。
   //  開けないとき (古い Chrome など) は、拡張機能のページを別ウィンドウで開く (background.js)。もう一度押すと閉じる
   let helpWin = null;
+  const renderHelpWindow = () => helpWin && !helpWin.closed && exmHelpDoc(helpWin.document, t, exmUsesDraftWindow(settings));
   async function helpWindow() {
     if (helpWin && !helpWin.closed) {
       helpWin.close();
@@ -1009,8 +1017,8 @@
     }
     try {
       const w = await window.documentPictureInPicture.requestWindow({ width: 480, height: 680 });
-      exmHelpDoc(w.document, t, exmUsesDraftWindow(settings));
       helpWin = w;
+      renderHelpWindow();
       applySettings();
       w.addEventListener('pagehide', () => helpWin === w && (helpWin = null));
       // 別ウィンドウにフォーカスがあるときに押したキーも、端末風の画面の操作にする (下書きを書いている間は除く)
@@ -2846,6 +2854,7 @@
         d.dirty = true;
         d.leaveAnyway = false;
       },
+      onPos: (pos) => (d.pos = pos),
       run: (op) => windowOp(d, op),
       onLost: (kind, result) => {
         if (state.draft !== d) return;
@@ -3687,6 +3696,15 @@
     for (const [k, { newValue }] of Object.entries(changes)) settings[k] = newValue ?? EXM_DEFAULTS[k];
     applySettings();
     if ('enabled' in changes && !changes.enabled.newValue && state.on) setOn(false);
+    // 出しているキーの一覧 (? の画面と C-? のウィンドウ) の、編集のキーの行を合わせる
+    if ('draftBuffer' in changes || 'draftWindow' in changes) {
+      renderHelpWindow();
+      if (state.view === 'help') {
+        const top = ui.message.buf.scrollTop;
+        renderHelp();
+        ui.message.buf.scrollTop = top;
+      }
+    }
     // メッセージの表示の設定を変えたら、表示中のメールを描き直す
     if (('messageFormat' in changes || 'htmlDark' in changes) && state.on) {
       if ('messageFormat' in changes) state.format = null;

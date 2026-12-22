@@ -915,6 +915,9 @@
   "killRingEmpty": {
     "message": "Kill ring is empty"
   },
+  "beginningOfBuffer": {
+    "message": "Beginning of buffer"
+  },
   "endOfBuffer": {
     "message": "End of buffer"
   },
@@ -943,7 +946,7 @@
     "message": "Yank what you killed or copied; right after, replace it with the one before"
   },
   "help_editDelete": {
-    "message": "Delete a character, open a line (the cursor stays), newline"
+    "message": "Delete a character, delete the one before, open a line (the cursor stays), newline"
   },
   "help_editUndo": {
     "message": "Undo"
@@ -952,7 +955,7 @@
     "message": "Open drafts in their own window, with the Emacs editing keys"
   },
   "optDraftWindowHint": {
-    "message": "Uses a window without tabs, so C-n and C-w work too. When off, drafts stay on the screen and are edited with the usual browser keys. Applies from the next mail you write."
+    "message": "Uses a window without tabs, so C-n and C-w work too. When off, drafts stay on the screen and are edited with the usual browser keys. Applies from the next mail you write. Turning it on asks to read the clipboard, so that C-y can yank text from other apps (it works without it too)."
   },
   "optClipboard": {
     "message": "To yank text copied in other apps with C-y, allow reading the clipboard (it is read only when you press C-y)."
@@ -979,7 +982,7 @@
     "message": "Paragraph back / forward, first non-blank character"
   },
   "help_editFix": {
-    "message": "Swap the characters around the cursor, delete the spaces around it, join with the line before"
+    "message": "Swap the characters around the cursor, swap the words around it, delete the spaces around it, join with the line before, delete blank lines"
   },
   "help_editCase": {
     "message": "Make the word upper case / lower case / capitalized"

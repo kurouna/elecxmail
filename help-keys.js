@@ -105,10 +105,12 @@ EXM_KEYMAP.draftWindow = {
   'C-y': 'yank',
   'M-y': 'yank-pop',
   'C-d': 'delete-char',
+  'C-h': 'delete-backward-char',
   'C-o': 'open-line',
   'C-j': 'newline',
   'C-m': 'newline',
   'C-t': 'transpose-chars',
+  'M-t': 'transpose-words',
   'M-\\': 'delete-horizontal-space',
   'M-^': 'join-line',
   'M-u': 'upcase-word',
@@ -119,7 +121,7 @@ EXM_KEYMAP.draftWindow = {
   'C-z': 'undo-edit',
   'C-Z': 'redo-edit',
   'C-u': 'universal-argument',
-  'C-x': { 'C-s': 'save', 'C-x': 'exchange-point-and-mark', h: 'mark-whole-buffer', u: 'undo-edit' },
+  'C-x': { 'C-s': 'save', 'C-x': 'exchange-point-and-mark', h: 'mark-whole-buffer', 'C-o': 'delete-blank-lines', u: 'undo-edit' },
 };
 
 // 押したキーをキーマップの名前にする。Ctrl は C-、Alt は M-、Command は s- を付ける。
@@ -194,8 +196,8 @@ const EXM_HELP = [
   ['help_editKill', ['kill-line', 'kill-word', 'backward-kill-word', 'kill-region'], 'draftWindow'],
   ['help_editCopy', ['copy-region'], 'draftWindow'],
   ['help_editYank', ['yank', 'yank-pop'], 'draftWindow'],
-  ['help_editDelete', ['delete-char', 'open-line', 'newline'], 'draftWindow'],
-  ['help_editFix', ['transpose-chars', 'delete-horizontal-space', 'join-line'], 'draftWindow'],
+  ['help_editDelete', ['delete-char', 'delete-backward-char', 'open-line', 'newline'], 'draftWindow'],
+  ['help_editFix', ['transpose-chars', 'transpose-words', 'delete-horizontal-space', 'join-line', 'delete-blank-lines'], 'draftWindow'],
   ['help_editCase', ['upcase-word', 'downcase-word', 'capitalize-word'], 'draftWindow'],
   ['help_editUndo', ['undo-edit'], 'draftWindow'],
   ['help_editRedo', ['redo-edit'], 'draftWindow'],
@@ -285,7 +287,7 @@ function exmKeyChips(doc, keys) {
   });
 }
 
-// キーの一覧を doc の中に作る (innerHTML は使わない)。t は文言を返す関数、draftWindow は exmHelpRows と同じ
+// キーの一覧を doc の中に作る (innerHTML は使わない)。作り直すときは、絞り込みの文字とフォーカスを引き継ぐ。t は文言を返す関数、draftWindow は exmHelpRows と同じ
 function exmHelpDoc(doc, t, draftWindow) {
   const el = (tag, cls, text) => {
     const e = doc.createElement(tag);
@@ -317,7 +319,10 @@ function exmHelpDoc(doc, t, draftWindow) {
   doc.adoptedStyleSheets = [sheet];
 
   // 絞り込み: 空白で区切った語をすべて含む行 (キーか説明。大文字・小文字は区別しない) だけを出す。Escape で空にする
+  const old = doc.querySelector('.exm-filter');
+  const focused = !!old && doc.activeElement === old;
   const filter = el('input', 'exm-filter');
+  filter.value = old?.value || '';
   filter.type = 'search';
   filter.placeholder = t('helpFilter');
   filter.spellcheck = false;
@@ -348,5 +353,7 @@ function exmHelpDoc(doc, t, draftWindow) {
   const header = el('header');
   header.append(el('h1', '', doc.title), filter);
   doc.body.replaceChildren(header, table, none, el('p', '', t('helpWindowNote')));
+  apply();
+  if (focused) filter.focus();
   return filter;
 }

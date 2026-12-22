@@ -36,9 +36,15 @@ chrome.storage.sync.get(EXM_DEFAULTS, (s) => {
     write(el, s[key]);
     // 保存に失敗したら (書き込みの回数の上限など)、保存されている値に戻す
     el.addEventListener('change', () =>
-      chrome.storage.sync.set({ [key]: read(el) }).catch(() => chrome.storage.sync.get({ [key]: EXM_DEFAULTS[key] }, (v) => write(el, v[key]))),
+      chrome.storage.sync.set({ [key]: read(el) }).catch(() =>
+        chrome.storage.sync.get({ [key]: EXM_DEFAULTS[key] }, (v) => {
+          write(el, v[key]);
+          renderDraftWindow();
+        }),
+      ),
     );
   }
+  renderDraftWindow();
 });
 
 // Gmail の画面で変えた設定 (欄の大きさ、表示のオン・オフなど) も、開いている設定画面に映す
@@ -48,6 +54,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     const el = document.getElementById(key);
     if (el && Object.hasOwn(EXM_DEFAULTS, key)) write(el, newValue ?? EXM_DEFAULTS[key]);
   }
+  renderDraftWindow();
 });
 
 // ---------- 下書きの専用ウィンドウ ----------
@@ -59,8 +66,9 @@ const CLIPBOARD = { permissions: ['clipboardRead'] };
 // 下書きバッファを使わないときは選べない。クリップボードの許可は、Chrome の同期で設定だけが届いた PC などでは、まだないことがある
 async function renderDraftWindow() {
   draftWindow.disabled = !draftBuffer.checked;
-  const need = draftBuffer.checked && draftWindow.checked && !(await chrome.permissions.contains(CLIPBOARD));
-  document.getElementById('clipboard').hidden = !need;
+  const allowed = await chrome.permissions.contains(CLIPBOARD);
+  // 返事を待つ間に変わっていることがあるので、設定は後で見る
+  document.getElementById('clipboard').hidden = allowed || !draftBuffer.checked || !draftWindow.checked;
 }
 // 断られても専用ウィンドウは使える (C-y は、下書きで切り取った文だけを貼る)
 const allowClipboard = () => chrome.permissions.request(CLIPBOARD).catch(() => false).then(renderDraftWindow);
@@ -72,5 +80,3 @@ draftWindow.addEventListener('change', () => {
 });
 document.getElementById('clipboardAllow').addEventListener('click', allowClipboard);
 for (const el of [draftBuffer, draftWindow]) el.addEventListener('change', renderDraftWindow);
-chrome.storage.sync.get(EXM_DEFAULTS, renderDraftWindow);
-chrome.storage.onChanged.addListener((changes) => (changes.draftBuffer || changes.draftWindow) && renderDraftWindow());

@@ -13,6 +13,7 @@
 //   busy()                     ほかの操作の途中か (真なら、頼まれた操作を断る)
 //   init()                     つながったときにウィンドウへ渡すもの
 //   onText(text, pos)          ウィンドウで文が変わった
+//   onPos(pos)                 カーソルだけ動いた
 //   run(op)                    操作を動かし、{ ok, reason, pressed, ... } を返す。after はウィンドウを手放した後にすること
 //   onLost(kind, result)       ウィンドウが閉じた。操作の途中だったら、その種類と結果が付く
 function exmDraftLink(host) {
@@ -79,6 +80,7 @@ function exmDraftLink(host) {
 
   function onMessage(m) {
     if (m.type === 'text') host.onText(m.text, m.pos);
+    else if (m.type === 'pos') host.onPos(m.pos);
     else if (m.type === 'op') startOp(m);
     else if (m.type === 'go') {
       if (phase === 'waiting' && current.id === m.id) {

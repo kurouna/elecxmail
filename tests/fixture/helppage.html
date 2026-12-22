@@ -8,7 +8,7 @@
   const fixtureTheme = new URLSearchParams(location.search).get('theme') || 'light';
   window.chrome = {
     i18n: { getMessage: (k) => parent.FX.t(k) },
-    storage: { sync: { get: (d, cb) => cb({ ...d, theme: fixtureTheme }) }, onChanged: { addListener() {} } },
+    storage: { sync: { get: (d, cb) => cb({ ...d, theme: fixtureTheme }) }, onChanged: { addListener: (fn) => (window.__change = fn) } },
   };
   window.__closed = false;
   window.close = () => (window.__closed = true);

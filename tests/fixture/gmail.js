@@ -813,6 +813,7 @@
       tabs: {
         connect: () => fx.connect(f),
         update: async () => {
+          await fx.frontGate?.(); // タブを手前に出すのが遅い、できないとき
           fx.fronted.push('tab');
           return { windowId: 1 };
         },
