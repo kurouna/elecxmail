@@ -167,6 +167,8 @@ Sounds good. See you on Tuesday!
 
 Turn on "Open drafts in their own window, with the Emacs editing keys" in the settings, and drafts open in a window without tabs, where these keys work. It is off by default: drafts stay on the screen and are edited with the usual browser keys (in a normal tab, Chrome keeps `C-n` and `C-w` for itself).
 
+![Writing a reply in the draft window (the window frame is an illustration)](docs/screenshot-draft-window-en.png)
+
 | Key | Action |
 |---|---|
 | `C-a` `C-e` `C-f` `C-b` `C-n` `C-p` | Start / end of line, forward / back a character, next / previous line |
