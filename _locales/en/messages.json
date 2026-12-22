@@ -373,6 +373,18 @@
       }
     }
   },
+  "promptRestore": {
+    "message": "Refile to (%inbox puts it back in the inbox, empty for %inbox): "
+  },
+  "trashMarks": {
+    "message": "In %trash you can only put the mark that restores to the inbox (o, then %inbox) and *"
+  },
+  "inboxFromTrashOnly": {
+    "message": "o %inbox (back to the inbox) works only in %trash"
+  },
+  "inboxMissing": {
+    "message": "Cannot find exactly one inbox in Gmail's Move to menu"
+  },
   "cannotRefile": {
     "message": "Cannot refile to $FOLDER$. You can refile to %all (archive), %trash and labels",
     "placeholders": {
@@ -416,7 +428,7 @@
     }
   },
   "help_mark": {
-    "message": "Mark: trash / refile (labels too) / archive (refile to %all; removes the label in a label view) / target"
+    "message": "Mark: trash / refile (labels too) / archive (refile to %all; removes the label in a label view) / target. In the trash, o %inbox restores to the inbox"
   },
   "help_exec": {
     "message": "Execute the marks"

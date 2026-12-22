@@ -373,6 +373,18 @@
       }
     }
   },
+  "promptRestore": {
+    "message": "Refile 先 (%inbox で受信トレイに戻す。空なら %inbox): "
+  },
+  "trashMarks": {
+    "message": "%trash で付けられるのは、受信トレイに戻す印 (o で %inbox) と * だけです"
+  },
+  "inboxFromTrashOnly": {
+    "message": "受信トレイに戻す o %inbox は、%trash の一覧でだけ使えます"
+  },
+  "inboxMissing": {
+    "message": "Gmail の「移動」のメニューで、受信トレイを 1 つに決められません"
+  },
   "cannotRefile": {
     "message": "$FOLDER$ へは refile できません。行き先にできるのは %all (アーカイブ)、%trash とラベルです",
     "placeholders": {
@@ -416,7 +428,7 @@
     }
   },
   "help_mark": {
-    "message": "印を付ける: ゴミ箱 / refile (ラベルへも) / アーカイブ (refile 先 %all。ラベルの一覧ではラベルを外す) / target"
+    "message": "印を付ける: ゴミ箱 / refile (ラベルへも) / アーカイブ (refile 先 %all。ラベルの一覧ではラベルを外す) / target。ゴミ箱では o %inbox で受信トレイに戻す"
   },
   "help_exec": {
     "message": "印をまとめて実行"

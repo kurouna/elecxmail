@@ -223,6 +223,11 @@
       3000,
       () => `line ${i} shown (cursor ${curAt()}, pane ${hdr('Subject')})`,
     );
+  const inboxName = () => (window.FX.lang === 'ja' ? '受信トレイ' : 'Inbox');
+  const openTrash = async () => {
+    location.hash = '#trash';
+    await until(() => $('.exm-summary .exm-mode').textContent.includes('%trash'), 2000, 'trash');
+  };
   const labelView = async (name) => {
     location.hash = `#label/${encodeURIComponent(name)}`;
     await until(() => $('.exm-summary .exm-mode').textContent.includes(`%${name}`), 2000, 'label view');
@@ -1224,6 +1229,209 @@
         eq(window.FX.opened, 1, 'opened');
       },
     },
+    // ---------- ゴミ箱から受信トレイに戻す (o %inbox。1.1.0) ----------
+    ...['', 'lang=en', 'menustay=1', 'inboxlabel=1', 'inboxlabel=1&lang=en'].map((query) => ({
+      name: `restore: o %inbox in the trash and x move the mails to the inbox${query ? ` (${query})` : ''}`,
+      query,
+      async run() {
+        await openTrash();
+        await refile('%inbox');
+        eq(echo(), t('refileTo', '%inbox'), 'echo');
+        await refile('inbox');
+        eq(tmarks().slice(0, 3).map((m) => m.trim()).join(), 'o,o,', 'marks');
+        eq(window.FX.moved.length, 0, 'nothing before x');
+        keys('x');
+        await until(() => echo().includes(t('done')), 6000, () => `exec (${echo()})`);
+        eq(window.FX.moved.join(' '), `${inboxName()}:t01,t02`, 'moved');
+        eq(window.FX.acted.length, 0, 'no row button');
+        eq(window.FX.created.length, 0, 'no label created');
+        ok(rowGone('t01') && rowGone('t02'), 'rows gone');
+        ok(!tmarks().includes('o'), 'no marks left');
+        eq(checks(), 0, 'no checks left');
+      },
+    })),
+    {
+      name: 'restore: the prompt in the trash defaults to %inbox, completes it, and keeps the last destination',
+      async run() {
+        await refile(`%${LB().work}`);
+        keys('u k u');
+        await openTrash();
+        keys('o');
+        let input = await until(() => $('.exm-echo input'), 2000, 'prompt');
+        eq($('.exm-echo .exm-prompt').textContent, t('promptRestore'), 'prompt');
+        input.value = 'i';
+        key('Tab', {}, input);
+        eq(input.value, '%inbox', 'completed');
+        input.value = '';
+        key('Enter', {}, input);
+        eq(echo(), t('refileTo', '%inbox'), 'empty is %inbox');
+        eq(tmarks()[0], 'o', 'mark');
+        keys('m u');
+        location.hash = '#inbox';
+        await until(() => $('.exm-summary .exm-mode').textContent.includes('%inbox'), 2000, 'inbox');
+        keys('o');
+        input = await until(() => $('.exm-echo input'), 2000, 'prompt');
+        eq($('.exm-echo .exm-prompt').textContent, t('promptRefile', `%${LB().work}`), 'last destination');
+      },
+    },
+    {
+      name: 'restore: m o in the trash restores the target lines',
+      async run() {
+        await openTrash();
+        keys('* *');
+        await refile('%in', 'm o');
+        eq(tmarks().slice(0, 3).map((m) => m.trim()).join(), 'o,o,', 'marks');
+        keys('x');
+        await until(() => echo().includes(t('done')), 6000, () => `exec (${echo()})`);
+        eq(window.FX.moved.join(' '), `${inboxName()}:t01,t02`, 'moved');
+      },
+    },
+    {
+      name: 'restore: other marks and destinations are still refused in the trash',
+      async run() {
+        await openTrash();
+        for (const k of ['d', 'O', 'F']) {
+          keys(k);
+          eq(echo(), t('trashMarks'), k);
+          ok(!$('.exm-echo input'), `${k}: no prompt`);
+        }
+        for (const v of ['%trash', '%all', `%${LB().work}`, '%nolabel', '%spam', '%category/social']) {
+          await refile(v);
+          eq(echo(), t('trashMarks'), v);
+          ok(!$('.exm-echo input'), `${v}: no question`);
+        }
+        ok(tmarks().every((m) => !m.trim()), 'no marks');
+      },
+    },
+    ...['#inbox', '#spam', '#search/in%3Atrash', '#label/x'].map((hash) => ({
+      name: `restore: o %inbox is refused outside the trash (${hash})`,
+      async run() {
+        location.hash = hash === '#label/x' ? `#label/${encodeURIComponent(LB().work)}` : hash;
+        await sleep(400);
+        await refile('%inbox');
+        eq(echo(), t('inboxFromTrashOnly'), 'echo');
+        ok(tmarks().every((m) => !m.trim()), 'no marks');
+      },
+    })),
+    {
+      name: 'restore: the name Gmail shows for the inbox works too, and M-o restores without asking',
+      async run() {
+        await openTrash();
+        await refile(inboxName());
+        eq(echo(), t('refileTo', '%inbox'), 'name');
+        key('o', { altKey: true, code: 'KeyO' });
+        eq(echo(), t('refileTo', '%inbox'), 'M-o');
+        eq(tmarks().slice(0, 3).map((m) => m.trim()).join(), 'o,o,', 'marks');
+      },
+    },
+    {
+      name: 'restore: two menu items named like the inbox move nothing',
+      query: 'inboxtwin=1',
+      async run() {
+        await openTrash();
+        await refile('%inbox');
+        keys('x');
+        await until(() => $('.exm-echo').classList.contains('exm-warn'), 8000, () => `warn (${echo()})`);
+        ok(echo().includes(t('inboxMissing')), echo());
+        eq(window.FX.moved.length, 0, 'nothing moved');
+        eq(tmarks()[0], 'o', 'mark stays');
+      },
+    },
+    {
+      name: 'restore: works on the second page of the trash',
+      async run() {
+        location.hash = '#trash/p2';
+        await until(() => $('.exm-summary .exm-mode').textContent.includes('%trash'), 2000, 'trash');
+        await refile('%inbox');
+        keys('x');
+        await until(() => echo().includes(t('done')), 6000, () => `exec (${echo()})`);
+        eq(window.FX.moved.join(' '), `${inboxName()}:t01`, 'moved');
+      },
+    },
+    {
+      name: 'restore: without the split view, x goes back to the list and restores the open mail',
+      query: 'nosplit=1',
+      async run() {
+        await openTrash();
+        keys('SPC');
+        await shownAt(0);
+        await refile('%inbox');
+        await shownAt(1);
+        keys('x');
+        await until(() => echo().includes(t('done')), 6000, () => `exec (${echo()})`);
+        eq(window.FX.moved.join(' '), `${inboxName()}:t01`, 'moved');
+      },
+    },
+    {
+      name: 'restore: C-g while the row is going away keeps the count right',
+      query: 'slow=600',
+      async run() {
+        await openTrash();
+        await refile('%inbox');
+        keys('x');
+        await until(() => window.FX.moved.length, 5000, 'moved');
+        key('g', { ctrlKey: true, code: 'KeyG' });
+        await until(() => rowGone('t01') && !tmarks().includes('o'), 5000, 'gone, no mark left');
+      },
+    },
+    {
+      name: 'restore: waits for the inbox that comes late in the menu, and narrows the items down',
+      query: 'lateinbox=600',
+      async run() {
+        await openTrash();
+        await refile('%inbox');
+        keys('x');
+        await until(() => echo().includes(t('done')), 8000, () => `exec (${echo()})`);
+        eq(window.FX.moved.join(' '), `${inboxName()}:t01`, 'moved');
+        eq(window.FX.downs, 0, 'no walk down the whole menu');
+      },
+    },
+    {
+      name: 'restore: a row that Gmail takes away only after 5 seconds is not a failure',
+      query: 'slow=5000',
+      async run() {
+        await openTrash();
+        await refile('%inbox');
+        keys('x');
+        await until(() => echo().includes(t('done')), 9000, () => `exec (${echo()})`);
+        ok(!tmarks().includes('o'), 'no mark left');
+      },
+    },
+    {
+      name: 'restore: without the inbox in the menu nothing is moved or created, and the mark stays',
+      query: 'noinbox=1&inboxlabel=1',
+      async run() {
+        await openTrash();
+        await refile('%inbox');
+        keys('x');
+        await until(() => $('.exm-echo').classList.contains('exm-warn'), 8000, () => `warn (${echo()})`);
+        ok(echo().includes(t('inboxMissing')), echo());
+        eq(window.FX.moved.length + window.FX.created.length + window.FX.dialogs, 0, 'nothing done');
+        eq(tmarks()[0], 'o', 'mark stays');
+        eq(checks(), 0, 'no checks left');
+      },
+    },
+    {
+      name: 'restore: x after moving to another folder by the browser restores nothing',
+      async run() {
+        await openTrash();
+        await refile('%inbox');
+        history.replaceState(null, '', '#inbox'); // 画面が読み直される前に x
+        keys('x');
+        await sleep(1500);
+        eq(window.FX.moved.length, 0, 'nothing moved');
+      },
+    },
+    {
+      name: 'restore: the marked mail shown in the pane gives way to the next one',
+      async run() {
+        await openTrash();
+        keys('SPC');
+        await shownAt(0);
+        await refile('%inbox');
+        await shownAt(1);
+      },
+    },
     {
       name: 'unread: text kept for a mail does not come back after another mail was shown',
       async run() {
@@ -1782,16 +1990,16 @@
       },
     },
     {
-      name: 'marks: z and e in the trash say they work only in the inbox',
+      name: 'marks: z in the trash says it works only in the inbox, e and d tell what works there',
       async run() {
         location.hash = '#trash';
         await until(() => $('.exm-summary .exm-mode').textContent.includes('%trash'), 2000, 'list');
         keys('z');
         eq(echo(), t('snoozeInboxOnly'), 'z');
         keys('e');
-        eq(echo(), t('archiveInboxOnly'), 'e');
+        eq(echo(), t('trashMarks'), 'e');
         keys('d');
-        eq(echo(), t('cannotMarkHere', '%trash'), 'd');
+        eq(echo(), t('trashMarks'), 'd');
       },
     },
     {
@@ -4793,7 +5001,7 @@
         for (const v of ['%spam', '%inbox', '%sent', '%starred', '%category/social', ...local]) {
           await refile(v);
           const cat = /category\/|ソーシャル|プロモーション|Social|Promotions/.test(v);
-          eq(echo(), t(cat ? 'cannotRefileCategory' : 'cannotRefile', v), v);
+          eq(echo(), v === '%inbox' ? t('inboxFromTrashOnly') : t(cat ? 'cannotRefileCategory' : 'cannotRefile', v), v);
         }
         for (const v of local) {
           await refile(v, 'O');

@@ -32,6 +32,11 @@
 //   commalabel=1     「a, b」というラベルを足し、t01 に付けておく
 //   stickyfilter=1   「ラベルを付ける」を開き直しても、前の絞り込みの文字が残る
 //   nosplit=1        分割表示でない Gmail: 行を開くと一覧が隠れ、# にスレッドが付く。一覧の # に戻ると一覧が出る
+//   noinbox=1        ゴミ箱の「移動」のメニューに受信トレイがない
+//   inboxtwin=1      「移動」のメニューに、受信トレイと同じ名前のラベルもある
+//   inboxlabel=1     受信トレイを名前に含むラベルを足す (「移動」のメニューで先に並ぶ)
+//   lateinbox=ms     ゴミ箱の「移動」のメニューは、受信トレイのない項目で開き、ms 後に受信トレイを加えて並べ直す。
+//                    その前に入れた文字での絞り込みは消える (実際の Gmail。既定 100)
 //   opendelay=ms     行を押してから、スレッドが開くまでの時間 (既定 0)
 //   checkdelay=N     行のチェックは押すとすぐ変わるが、aria-checked に出るのは N ms 後
 //   moredeaf=1       「その他」のメニューが Escape で閉じない (「ラベルを付ける」のサブメニューは閉じる)
@@ -168,8 +173,8 @@
   //  「移動」のメニューは、絞り込み欄 (input.bqf) の input で絞り込み、選ばれている項目 (J-N-JT) を Enter で決める。
   //  項目のクリックは効かない (実際の Gmail でも効かないことがあった)。合う項目がないと「"…" (新規作成)」が選ばれる
   const M = lang === 'ja'
-    ? { newLabel: '新しいラベル', createBtn: '作成', cancelBtn: 'キャンセル', createErr: 'ラベル名が無効です', ok: 'OK', more: 'その他', labelAs: 'ラベルを付ける', labelMenu: '[ラベル] メニューが開いています', markRead: '既読にする', added: (n) => `スレッドを [${n}] に追加しました。`, move: '移動', menu: '[移動] メニューが開いています', create: (v) => `"${v}" (新規作成)`, manage: 'ラベルの管理', remove: (n) => `ラベル「${n}」を削除`, moved: (n) => `スレッドを [${n}] に移動しました。`, removed: (n) => `[${n}] からスレッドを削除しました。`, fixed: ['ソーシャル', '新着', 'フォーラム', 'プロモーション', '迷惑メール', 'ゴミ箱'] }
-    : { newLabel: 'New label', createBtn: 'Create', cancelBtn: 'Cancel', createErr: 'Invalid label name', ok: 'OK', more: 'More', labelAs: 'Label as', labelMenu: 'Label as menu open', markRead: 'Mark as read', added: (n) => `Conversation added to ${n}.`, move: 'Move to', menu: 'Move to menu open', create: (v) => `"${v}" (create new)`, manage: 'Manage labels', remove: (n) => `Remove label "${n}"`, moved: (n) => `Conversation moved to ${n}.`, removed: (n) => `Conversation removed from ${n}.`, fixed: ['Social', 'Updates', 'Forums', 'Promotions', 'Spam', 'Trash'] };
+    ? { newLabel: '新しいラベル', createBtn: '作成', cancelBtn: 'キャンセル', createErr: 'ラベル名が無効です', ok: 'OK', more: 'その他', labelAs: 'ラベルを付ける', labelMenu: '[ラベル] メニューが開いています', markRead: '既読にする', added: (n) => `スレッドを [${n}] に追加しました。`, move: '移動', menu: '[移動] メニューが開いています', create: (v) => `"${v}" (新規作成)`, manage: 'ラベルの管理', remove: (n) => `ラベル「${n}」を削除`, moved: (n) => `スレッドを [${n}] に移動しました。`, removed: (n) => `[${n}] からスレッドを削除しました。`, inbox: '受信トレイ', movedInbox: 'スレッドを受信トレイに移動しました。', fixed: ['ソーシャル', '新着', 'フォーラム', 'プロモーション', '迷惑メール', 'ゴミ箱'] }
+    : { newLabel: 'New label', createBtn: 'Create', cancelBtn: 'Cancel', createErr: 'Invalid label name', ok: 'OK', more: 'More', labelAs: 'Label as', labelMenu: 'Label as menu open', markRead: 'Mark as read', added: (n) => `Conversation added to ${n}.`, move: 'Move to', menu: 'Move to menu open', create: (v) => `"${v}" (create new)`, manage: 'Manage labels', remove: (n) => `Remove label "${n}"`, moved: (n) => `Conversation moved to ${n}.`, removed: (n) => `Conversation removed from ${n}.`, inbox: 'Inbox', movedInbox: 'Conversation moved to Inbox.', fixed: ['Social', 'Updates', 'Forums', 'Promotions', 'Spam', 'Trash'] };
   fx.moved = [];
   fx.created = [];
   fx.unlabeled = [];
@@ -243,6 +248,8 @@
   if (q.get('category')) for (const s of fx.labels.values()) s.add(M.fixed[1]);
   // フォルダ欄に出ていない (畳まれた) ラベル
   if (q.get('hiddenlabel')) labelNames.push(lang === 'ja' ? '隠れ' : 'Hidden');
+  if (q.get('inboxlabel')) labelNames.unshift(lang === 'ja' ? '受信トレイの控え' : 'Inbox copy');
+  if (q.get('inboxtwin')) labelNames.unshift(M.inbox);
   if (q.get('commalabel')) {
     labelNames.push('a, b');
     fx.labels.get('t01').add('a, b');
@@ -366,10 +373,12 @@
     it?.classList.add(it.classList.contains('J-JK') ? 'J-JK-JT' : 'J-N-JT');
     sel = it || null;
   };
-  const render = () => {
+  let inboxReady = false;
+  const render = (filter = moveInput.value) => {
     const names = q.get('menuorder') === 'reverse' ? [...labelNames].reverse() : labelNames;
-    const all = [...M.fixed.slice(0, 4), ...names, ...M.fixed.slice(4)];
-    const v = moveInput.value.toLowerCase();
+    const inbox = inboxReady && !q.get('noinbox') ? [M.inbox] : []; // 受信トレイは、ゴミ箱の一覧で出る
+    const all = [...M.fixed.slice(0, 4), ...names, ...inbox, ...M.fixed.slice(4)];
+    const v = filter.toLowerCase();
     const items = all.filter((n) => n.toLowerCase().includes(v)).map((n) => el('div', { role: 'menuitem', class: 'J-N', title: n, text: n }));
     // 絞り込みの文字があれば、合うラベルがあっても「"…" (新規作成)」を出す。その後に「ラベルの管理」(どちらも J-JK)
     if (moveInput.value) items.push(el('div', { role: 'menuitem', class: 'J-JK', 'data-create': moveInput.value, text: M.create(moveInput.value) }));
@@ -377,12 +386,14 @@
     moveList.replaceChildren(...items);
     select(items[0]);
   };
+  fx.downs = 0; // 「移動」のメニューで ↓ を受けた回数
   moveInput.addEventListener('input', () => setTimeout(render, Number(q.get('filterdelay') || 30)));
   moveInput.addEventListener('keydown', (e) => {
     if (!moveOpen) return; // 閉じた後に残ったメニューは、キーに応えない
     if (e.key === 'Escape') {
       if (!q.get('menustay')) closeMove();
     } else if (e.key === 'ArrowDown') {
+      fx.downs++;
       // ↓ は「ラベルの管理」の後、最初に戻る (実際の Gmail と同じ)
       const items = [...moveList.children];
       select(items[(items.indexOf(sel) + 1) % items.length]);
@@ -399,7 +410,7 @@
       }
       const rows = checkedRows();
       fx.moved.push(`${sel.title}:${rows.map((tr) => tr.dataset.id).join(',')}`);
-      toast(M.moved(sel.title));
+      toast(sel.title === M.inbox ? M.movedInbox : M.moved(sel.title));
       removeRows(rows, slow);
     }
   });
@@ -409,7 +420,13 @@
     const show = () => {
       setMoveOpen(true);
       moveInput.value = '';
+      inboxReady = false;
       render();
+      if (location.hash.startsWith('#trash'))
+        setTimeout(() => {
+          inboxReady = true;
+          render('');
+        }, Number(q.get('lateinbox') || 100));
       if (!moveMenu.isConnected) document.body.append(moveMenu);
       moveInput.focus();
     };
