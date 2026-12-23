@@ -313,6 +313,11 @@ Start your screen recording, then click the window to start (about 70 seconds). 
 
 ## Changelog
 
+- **1.2.0** (2026-12-23):
+  - Attachments: attach files to a draft with `C-c C-x TAB` or by dropping them. The files of a received mail are listed after its body, and those of a draft in the mode line and in the question before sending. Forwarding mail with attachments, which failed before, now works.
+  - List keys: `M-<` / `M->` (first / last line), `-` / `M-Enter` (back one line), `l` (hide the folder pane), `R` / `c` (mark as read / all as read), `m ?` (mark by words), `m e` (archive mark), `m !` / `m R` / `m $` (unread / read / star the `*` lines), and `N` / `P` / `f` in the folder pane (folders with unread mail).
+  - Draft keys: `C-c C-f C-t` and so on (go to the recipients or the subject), `C-c C-t` (go to the body), `C-c C-d` (shorten a quote), and `E` in `%drafts` (go on writing a saved draft).
+  - Fixes: the unread and total numbers, the keys and the reading position in Gmail without the split view, and emoji. You are asked first when images, or text changed in Gmail, would be lost.
 - **1.1.1** (2026-12-23): answering `o` with the name Gmail shows for the inbox outside the trash now also says that `o %inbox` works only in the trash.
 - **1.1.0** (2026-12-23): `o %inbox` in the trash, then `x`, puts mail back in the inbox.
 - **1.0.1** (2026-12-23): marking the shown mail with `d`, `e` and so on now shows the next mail; before, only the cursor moved and the message pane kept the marked mail. After a mark, the cursor skips lines marked `d`.
