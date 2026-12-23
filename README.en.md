@@ -313,6 +313,7 @@ Start your screen recording, then click the window to start (about 70 seconds). 
 
 ## Changelog
 
+- **1.2.1** (2026-12-23): Fixed the draft window sometimes staying blank white, with the file picker for attachments not opening, after it went behind another app right as it opened (seen on Windows).
 - **1.2.0** (2026-12-23):
   - Attachments: attach files to a draft with `C-c C-x TAB` or by dropping them. The files of a received mail are listed after its body, and those of a draft in the mode line and in the question before sending. Forwarding mail with attachments, which failed before, now works.
   - List keys: `M-<` / `M->` (first / last line), `-` / `M-Enter` (back one line), `l` (hide the folder pane), `R` / `c` (mark as read / all as read), `m ?` (mark by words), `m e` (archive mark), `m !` / `m R` / `m $` (unread / read / star the `*` lines), and `N` / `P` / `f` in the folder pane (folders with unread mail).
