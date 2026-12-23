@@ -657,6 +657,80 @@
           },
         },
         {
+          name: 'count: the number seen with a mail in the URL is kept too',
+          async run() {
+            location.hash = '#inbox/t01';
+            await sleep(200);
+            window.FX.setPager('1', '–', '14', ' / ', '77');
+            await until(() => line('%inbox').endsWith('/77'), 2000, () => line('%inbox'));
+            await go('#all', '%all');
+            eq(line('%inbox').split('/').pop(), '77', 'left');
+          },
+        },
+        {
+          name: 'count: a number that is no longer known is forgotten',
+          async run() {
+            await go('#all', '%all');
+            window.FX.setPager('1', '–', '14', ' / ', '多数');
+            await until(() => line('%all').endsWith('/*'), 2000, () => line('%all'));
+            await go('#inbox', '%inbox');
+            ok(line('%all').endsWith('/*'), line('%all'));
+          },
+        },
+        {
+          name: 'count: going to a mail of another folder does not show the lines of the folder before',
+          query: `swapdelay=600&hash=${encodeURIComponent('#all')}`,
+          async run() {
+            await until(() => lines().length, 3000, 'list');
+            const n = lines().length;
+            location.hash = '#inbox/t01';
+            await until(() => $('.exm-summary .exm-mode').textContent.includes('%inbox'), 2000, 'inbox');
+            for (let i = 0; i < 6; i++) {
+              eq(lines().length, 0, 'lines');
+              await sleep(50);
+            }
+            await until(() => lines().length === n, 2000, 'list');
+          },
+        },
+        ...['#all', '#inbox/p2'].map((to) => ({
+          name: `count: without the split view, the list before goes at once when leaving an open mail (${to})`,
+          query: 'nosplit=1&closedelay=700&swapdelay=700',
+          async run() {
+            const n = lines().length;
+            keys('SPC');
+            await until(() => location.hash.includes('/t01') && $('.exm-message-buf .exm-hdr'), 3000, 'open');
+            await sleep(200);
+            location.hash = to;
+            const title = to === '#all' ? '%all' : 'p2';
+            await until(() => $('.exm-summary .exm-mode').textContent.includes(title) && !lines().length, 400, 'waiting');
+            await sleep(250);
+            eq($('.exm-summary-buf').textContent, t('waiting'), 'text');
+            await until(() => lines().length === n, 3000, 'list');
+          },
+        })),
+        {
+          name: 'count: a search shows that it is loading, not that there is no mail',
+          query: 'filldelay=700',
+          async run() {
+            location.hash = '#search/foo';
+            await until(() => $('.exm-summary .exm-mode').textContent.includes('?foo'), 2000, 'search');
+            for (let i = 0; i < 8; i++) {
+              eq($('.exm-summary-buf').textContent, t('waiting'), 'text');
+              await sleep(50);
+            }
+            await until(() => lines().length === 14, 2000, 'lines');
+          },
+        },
+        {
+          name: 'count: a search that finds nothing says so at once',
+          query: `empty=${encodeURIComponent('#search')}`,
+          async run() {
+            location.hash = '#search/zzz';
+            await until(() => $('.exm-summary-buf').textContent === t('noMessages'), 1000, 'no mail');
+            eq(mode(), '0/0/0', 'number');
+          },
+        },
+        {
           name: 'count: a number Gmail shows itself wins over the one last seen, and is not kept when it goes',
           async run() {
             const { setCount } = window.FX;
@@ -846,7 +920,67 @@
             await syncDone();
           },
         },
-        ...['', 'nosplit=1'].map((query) => ({
+        ...['nosplit=1', 'nosplit=1&detach=1', 'nosplit=1&listdelay=250'].map((query) => ({
+          name: `sync: without the split view, s goes back to the list, refreshes and opens the mail again (${query})`,
+          query,
+          async run() {
+            await openMail();
+            const text = $('.exm-message-buf').textContent;
+            const opened = window.FX.opened;
+            keys('s');
+            eq(echo(), t('syncing'), 'echo');
+            await syncDone();
+            eq(window.FX.syncs, 1, 'presses');
+            eq(window.FX.deadSyncs, 0, 'the button of the hidden list does nothing');
+            await until(() => location.hash.includes('/t01') && $('.thread h2'), 3000, 'back');
+            await sleep(200);
+            eq($('.exm-message-buf').textContent, text, 'the same mail');
+            eq(lines().length, 14, 'lines');
+            ok(window.FX.opened <= opened + 1, 'opened again at most once');
+          },
+        })),
+        {
+          name: 'sync: C-g while s goes back to the list quits and opens the mail again',
+          query: 'nosplit=1&listdelay=600',
+          async run() {
+            await openMail();
+            keys('s');
+            await sleep(100);
+            key('g', { ctrlKey: true });
+            await until(() => echo() === t('quit'), 3000, () => echo());
+            eq(window.FX.syncs, 0, 'not refreshed');
+            await until(() => location.hash.includes('/t01'), 2000, 'back');
+          },
+        },
+        {
+          name: 'sync: the button left by the folder before is never pressed',
+          async run() {
+            await openMail();
+            const old = $('.G-atb').cloneNode(true);
+            old.style.display = 'none';
+            let wrong = 0;
+            old.querySelector('.nu').addEventListener('click', () => wrong++);
+            nu().remove();
+            document.body.prepend(old);
+            const inbox = link('#inbox');
+            keys('s');
+            eq(wrong, 0, 'old button');
+            eq(inbox.clicks, 1, 'the link instead');
+          },
+        },
+        {
+          name: 'sync: on the second page the link would go back to the first, so s says it cannot refresh',
+          async run() {
+            location.hash = '#inbox/p2';
+            await until(() => $('.exm-summary .exm-mode').textContent.includes('p2') && lines().length, 3000, 'page 2');
+            nu().remove();
+            const inbox = link('#inbox');
+            keys('s');
+            eq(inbox.clicks, 0, 'link');
+            eq(echo(), t('syncFailed'), 'echo');
+          },
+        },
+        ...[''].map((query) => ({
           name: `sync: s refreshes with a mail open, and the mail stays (${query})`,
           query,
           async run() {
@@ -912,8 +1046,8 @@
             nu().remove();
             const inbox = link('#inbox');
             keys('s');
+            await until(() => echo() === t('syncFailed'), 3000, () => echo());
             eq(inbox.clicks, 0, 'link');
-            eq(echo(), t('syncFailed'), 'echo');
           },
         },
         {

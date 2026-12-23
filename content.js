@@ -237,11 +237,18 @@
   const listMains = new Map(); // 一覧 (フォルダとページ) → [role=main] の要素
   let listWait = null; // 待っている一覧 { pos, until }
   let listTimer = 0;
-  function listLoading({ folder, page }, rowEls) {
-    const pos = `${folder}/p${page}`;
+  function endListWait() {
+    listWait = null;
+    clearTimeout(listTimer);
+  }
+  const listPos = ({ folder, page }) => `${folder}/p${page}`;
+  function listLoading(hash, rowEls) {
+    const pos = listPos(hash);
     const main = firstShown('[role="main"]');
-    const old = !main || [...listMains].some(([p, m]) => m === main && p !== pos);
-    const blank = !old && listMains.get(pos) !== main && !rowEls.length && !main.querySelector('td.TC');
+    // スレッドを開いた # にはページが入らないので、フォルダだけを比べる
+    const same = (p) => (hash.thread ? p.startsWith(`${hash.folder}/p`) : p === pos);
+    const old = !main || [...listMains].some(([p, m]) => m === main && !same(p));
+    const blank = !old && !hash.thread && listMains.get(pos) !== main && !rowEls.length && !main.querySelector('td.TC');
     if (old || blank) {
       if (listWait?.pos !== pos) listWait = { pos, until: Date.now() + LIST_WAIT };
       if (Date.now() < listWait.until) {
@@ -253,7 +260,8 @@
         return true;
       }
     }
-    listWait = null;
+    endListWait();
+    if (hash.thread && !old) return false; // どのページか分からないので覚えない
     for (const [p, m] of [...listMains]) if (m === main || !m.isConnected) listMains.delete(p);
     if (main) listMains.set(pos, main);
     return false;
@@ -1207,11 +1215,13 @@
     const { folder } = hash;
     const threadOpen = !!firstShown('h2.hP');
     // 分割表示でない Gmail で、スレッドを開いている (開く途中、一覧に戻る途中も) ので一覧が見えないか。前の一覧をそのまま使う
-    const hidden = !rowEls.length && (threadOpen || ((state.returning || !!hash.thread) && folder === state.listFolder));
+    // 別の一覧へ移るところなら、スレッドがまだ残っていても、前の一覧は使わない
+    const leaving = !hash.thread && (folder !== state.listFolder || hash.page !== state.listPage || listWait?.pos === listPos(hash));
+    const hidden = !rowEls.length && !leaving && (threadOpen || ((state.returning || !!hash.thread) && folder === state.listFolder));
     // Gmail がまだ前の一覧を出しているか。同じ一覧に戻る途中なら、出している行と件数は正しいのでそのまま使う
-    if (hidden || hash.thread) listWait = null;
-    const loading = !hidden && !hash.thread && listLoading(hash, rowEls);
-    const keep = loading && folder === state.listFolder && hash.page === state.listPage;
+    if (hidden) endListWait();
+    const loading = !hidden && listLoading(hash, rowEls);
+    const keep = loading && folder === state.listFolder && (!!hash.thread || hash.page === state.listPage);
     // スレッドを開いて一覧が見えていないときは、件数の表示もスレッドのもの (何番目 / 全数) になるので、前の数のままにする
     if (keep) {
       // そのまま
@@ -1223,11 +1233,11 @@
       state.total = String(all || '*');
       state.lastPage = !!end && !!all && end >= all;
     } else if (!hidden) {
-      // 空の一覧では、Gmail は件数を出さない。2 ページ目より後なら、前のページの数は分からない
-      state.total = hash.page > 1 ? '*' : '0';
+      // 空の一覧では、Gmail は件数を出さない。2 ページ目より後なら、前のページの数は分からない。スレッドを開くところなら、一覧が空かも分からない
+      state.total = hash.page > 1 || hash.thread ? '*' : '0';
       state.lastPage = true;
     }
-    if (!keep && !loading && !hidden && !hash.thread && folders.some((f) => f.hash === folder)) {
+    if (!loading && !hidden && folders.some((f) => f.hash === folder)) {
       if (state.total !== '*') seenTotals.set(folder, state.total);
       else if (rowEls.length) seenTotals.delete(folder); // Gmail が「多数」としか出さない
     }
@@ -3576,6 +3586,7 @@
     }
     removeEventListener('beforeunload', askLeave);
     observer.disconnect();
+    endListWait();
     ui?.root.remove();
     ui?.pill.remove();
     helpWin?.close();
@@ -3914,20 +3925,55 @@
 
   // s: Gmail の「更新」を押す。メールを開いている間は、分割表示でもツールバーがメール用に替わってボタンが隠れるが、
   // 隠れたボタンを押しても Gmail は更新し、メールは開いたまま (実際の Gmail で確かめた)。
-  // ボタンがなければ、今のフォルダのリンクを押す (これも更新になる)。ただし、分割表示でないときに開いているメールや
-  // 2 ページ目からの一覧は、リンクで閉じたり 1 ページ目に戻ったりするので押さない
+  // フォルダを移ると、前の一覧のボタンも隠れて残る。それを押しても更新しない (これも確かめた) ので、今の一覧のものだけを押す。
+  // ボタンがなければ、今のフォルダのリンクを押す (これも更新になる)。ただし、2 ページ目からの一覧は 1 ページ目に戻るので押さない
   function sync() {
+    const hash = parseHash();
+    if (hash.thread && !visibleRowEls().length) return syncFromMail();
     const btns = [...document.querySelectorAll('.G-atb .T-I.nu')];
+    const main = firstShown('[role="main"]');
     const link = () =>
-      state.listPage > 1 || parseHash().thread
+      state.listPage > 1 || hash.thread
         ? null
         : [...document.querySelectorAll('.aeN .TO a[href*="#"]')].find((a) => a.getAttribute('href').replace(/^[^#]*/, '') === state.listFolder);
-    const el = btns.find(shown) || btns.find((b) => shown(b.closest('.G-atb'))) || btns[0] || link();
+    const el = btns.find(shown) || btns.find((b) => shown(b.closest('.G-atb'))) || btns.find((b) => main?.contains(b)) || link();
     refresh(true); // 端末風の画面も、今の Gmail の画面から読み直す
     if (el) {
       press(el);
       progress(t('syncing'), listReady(state.listFolder));
     } else echo(t('syncFailed'), 'exm-warn');
+  }
+
+  // 分割表示でない Gmail でメールを開いていると、一覧は隠れて、そのボタンは効かない。一覧に戻って更新し、メールに戻る (flagRows と同じ)
+  async function syncFromMail() {
+    if (state.busy) return echo(t('marksBusy'), 'exm-warn');
+    const back = location.hash;
+    let btn = null;
+    let cancelled = false;
+    setBusy(true);
+    state.cancel = false;
+    echo(t('syncing'));
+    try {
+      holdOpen();
+      await showList();
+      btn = !state.cancel && parseHash().folder === state.listFolder && firstShown('.G-atb .T-I.nu');
+      if (btn) {
+        const ids = () => visibleRowEls().map((el) => rowIds(el).id).join('|');
+        const before = ids();
+        const at = Date.now();
+        press(btn);
+        await waitFor(() => ids() !== before || Date.now() - at > 1500, 3000);
+      }
+      cancelled = state.cancel;
+    } finally {
+      setBusy(false);
+      state.cancel = false;
+    }
+    refresh(true); // 一覧が見えているうちに読み直す
+    backTo(back);
+    if (cancelled) echo(t('quit'));
+    else if (btn) echo(t('syncing') + t('done'));
+    else echo(t('syncFailed'), 'exm-warn');
   }
 
   function undo() {

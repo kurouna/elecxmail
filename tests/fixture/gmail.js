@@ -45,6 +45,7 @@
 //   detach=1         nosplit と一緒に。一覧は隠れるのではなく、画面から外れる
 //   swapdelay=ms     フォルダやページを移ってから、一覧が入れ替わるまでの時間 (それまでは前の一覧が残る。実際の Gmail では 0.3〜2 秒)
 //   filldelay=ms     一覧が入れ替わってから、行が出るまでの時間 (それまでは空。実際の Gmail の検索)
+//   closedelay=ms    nosplit と一緒に。一覧の # に移っても、スレッドが ms だけ残る
 //   noinbox=1        ゴミ箱の「移動」のメニューに受信トレイがない
 //   inboxtwin=1      「移動」のメニューに、受信トレイと同じ名前のラベルもある
 //   inboxlabel=1     受信トレイを名前に含むラベルを足す (「移動」のメニューで先に並ぶ)
@@ -270,7 +271,11 @@
   fx.syncs = 0;
   fx.onSync = null; // テストで、更新したときに新着を届ける
   const nuBtn = el('div', { role: 'button', class: 'T-I nu', 'aria-label': lang === 'ja' ? '更新' : 'Refresh' });
+  fx.deadSyncs = 0;
   nuBtn.addEventListener('click', () => {
+    // 今出ていない一覧のボタンは、押しても更新しない (実際の Gmail で、フォルダを移った後に残る前のボタンで確かめた。
+    // 分割表示でないときにメールを開いて隠れた一覧も、同じとみなす)
+    if (q.get('nosplit') && threadPane.childElementCount) return void fx.deadSyncs++;
     fx.syncs++;
     fx.onSync?.();
   });
@@ -553,7 +558,15 @@
     addEventListener('hashchange', () => {
       const parts = location.hash.split('/');
       const n = location.hash.startsWith('#label/') || location.hash.startsWith('#search/') ? 2 : 1;
-      const id = parts[n]?.replace(/m$/, ''); // 最後のメールの ID (行の ID + m) でも開く
+      const id = parts.slice(n).find((x) => !/^p\d+$/.test(x))?.replace(/m$/, ''); // 最後のメールの ID (行の ID + m) でも開く
+      if (!id && q.get('closedelay')) {
+        setTimeout(() => {
+          showTable(true);
+          threadPane.replaceChildren();
+          openRow = null;
+        }, Number(q.get('closedelay')));
+        return;
+      }
       if (!id) {
         if (q.get('listdelay')) setTimeout(() => showTable(true), Number(q.get('listdelay')));
         else showTable(true);
