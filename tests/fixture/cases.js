@@ -562,6 +562,140 @@
         eq(echo(), t('lastPage'), 'echo');
       },
     },
+    // ---------- 件数 (新着/未読/全数) ----------
+    ...(() => {
+      const mode = () => $('.exm-summary .exm-mode').textContent.match(/\((\S+\/\S+\/\S+)\)/)?.[1];
+      const line = (name) => $$('.exm-folder-buf [data-i]').find((e) => e.querySelector('.exm-fname').textContent === name)?.querySelector('.exm-count').textContent;
+      const isUnread = (name) => $$('.exm-folder-buf [data-i]').find((e) => e.querySelector('.exm-fname').textContent === name).classList.contains('exm-unread');
+      const groups = () => $$('.exm-folder-buf .exm-group').map((e) => e.textContent.match(/:(\S+)$/)[1]);
+      const go = async (hash, name) => {
+        location.hash = hash;
+        await until(() => $('.exm-summary .exm-mode').textContent.includes(name), 3000, name);
+        await sleep(300);
+      };
+      const rowsUnread = () => $$('[role=main] tr.zE').length;
+      return [
+        {
+          name: 'count: an empty folder has 0 in all, not the number of the folder before',
+          query: `empty=${encodeURIComponent('#trash')}`,
+          async run() {
+            eq(mode(), '0/4/1284', 'inbox');
+            eq(line('%trash'), ':0/0/*', 'not open yet');
+            await go('#trash', '%trash');
+            eq(mode(), '0/0/0', 'mode line');
+            eq(line('%trash'), ':0/0/0', 'folder line');
+            eq(line('%inbox'), ':0/4/*', 'the folder before');
+            await go('#inbox', '%inbox');
+            eq(mode(), '0/4/1284', 'back');
+            eq(line('%inbox'), ':0/4/1284', 'back, folder line');
+          },
+        },
+        {
+          name: 'count: a folder that is empty from the start, and a page past the end',
+          query: `empty=${encodeURIComponent('#trash')}&hash=${encodeURIComponent('#trash')}`,
+          async run() {
+            await sleep(300);
+            eq(mode(), '0/0/0', 'empty');
+            keys(']');
+            eq(echo(), t('lastPage'), 'there is no next page');
+            eq(location.hash, '#trash', 'stays');
+            await go('#trash/p2', '%trash');
+            eq(mode(), '0/0/*', 'the number is not known on another page');
+          },
+        },
+        {
+          name: 'count: a list that becomes empty shows 0',
+          async run() {
+            for (const tr of $$('[role=main] tr.zA')) tr.remove();
+            $('.Dj').style.display = 'none';
+            await until(() => mode()?.endsWith('/0'), 2000, () => mode());
+            eq(line('%inbox').split('/').pop(), '0', 'folder line');
+          },
+        },
+        {
+          name: 'count: drafts, scheduled and snoozed numbers are all, not unread',
+          async run() {
+            const { setCount } = window.FX;
+            eq(line('%drafts'), ':0/0/1', 'drafts');
+            ok(!isUnread('%drafts'), 'not shown as unread');
+            eq(groups()[0], '0/4/0', 'not in the sum');
+            setCount('#snoozed', 6);
+            setCount('#drafts', 0);
+            setCount('#spam', 2);
+            await until(() => line('%snoozed') === ':0/0/6', 2000, () => line('%snoozed'));
+            eq(line('%drafts'), ':0/0/*', 'no number');
+            eq(line('%spam'), ':0/2/*', 'spam counts unread mail');
+            eq(groups()[0], '0/6/0', 'sum');
+            await go('#snoozed', '%snoozed');
+            eq(line('%snoozed').split('/').pop(), '1284', "the open folder uses the list's number");
+          },
+        },
+        {
+          name: 'count: a folder without a number in Gmail counts the unread lines',
+          async run() {
+            const n = rowsUnread();
+            ok(n > 0, 'unread lines');
+            await go('#all', '%all');
+            eq(mode(), `0/${n}/1284`, 'mode line');
+            eq(line('%all'), `:0/${n}/1284`, 'folder line');
+            keys('R');
+            await until(() => rowsUnread() === n - 1, 3000, 'read');
+            await until(() => mode() === `0/${n - 1}/1284`, 2000, () => mode());
+            eq(line('%all'), `:0/${n - 1}/1284`, 'folder line follows');
+            await go('#search/foo', '?foo');
+            eq(mode(), `0/${n - 1}/1284`, 'search');
+          },
+        },
+        {
+          name: 'count: the mode line follows a number that changes without the lines',
+          async run() {
+            window.FX.setCount('#inbox', '1,234');
+            await until(() => line('%inbox') === ':0/1234/1284', 2000, () => line('%inbox'));
+            eq(mode(), '0/1234/1284', 'mode line');
+            window.FX.setPager('1', '–', '14', ' / ', '1,300');
+            await until(() => line('%inbox') === ':0/1234/1300', 2000, () => line('%inbox'));
+            eq(mode(), '0/1234/1300', 'mode line, all');
+            window.FX.setPager('1', '–', '14', ' / ', '多数');
+            await until(() => line('%inbox') === ':0/1234/*', 2000, () => line('%inbox'));
+            eq(mode(), '0/1234/*', 'mode line, unknown');
+          },
+        },
+        {
+          name: 'count: a changed number keeps the completions of a draft on the screen',
+          async run() {
+            keys('w');
+            const area = await until(() => $('.exm-draft'), 4000, 'draft');
+            setLine(area, 0, 'To: 佐');
+            const end = area.value.indexOf('\n');
+            area.setSelectionRange(end, end);
+            key('Tab', {}, area);
+            const items = () => $$('.exm-summary-buf [data-ci]').length;
+            await until(() => items() > 1, 4000, () => `candidates (${echo()})`);
+            const title = $('.exm-summary .exm-mode').textContent;
+            window.FX.setCount('#inbox', 9);
+            await until(() => line('%inbox') === ':0/9/1284', 2000, () => line('%inbox'));
+            ok(items() > 1, 'the candidates stay');
+            eq($('.exm-summary .exm-mode').textContent, title, 'and their mode line');
+          },
+        },
+        ...['', '&detach=1'].map((q) => ({
+          name: `count: a mail open without the split view keeps the numbers, and ] still knows the last page (${q})`,
+          query: `nosplit=1&total=14${q}`,
+          async run() {
+            eq(mode(), '0/4/14', 'list');
+            keys('SPC');
+            await until(() => location.hash.includes('/t01') && $('.exm-message-buf .exm-hdr'), 3000, 'open');
+            await sleep(400);
+            eq(mode(), '0/4/14', 'mode line');
+            eq(line('%inbox'), ':0/4/14', 'folder line');
+            keys(']');
+            eq(echo(), t('lastPage'), 'last page');
+            ok(location.hash.includes('/t01'), 'the mail stays open');
+          },
+        })),
+      ];
+    })(),
+
     {
       name: 'css: the cursor line of the inactive pane is dimmer',
       async run() {

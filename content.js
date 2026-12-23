@@ -168,6 +168,10 @@
     return '%' + dec(hash.slice(1));
   }
 
+  // フォルダ欄の数が、未読ではなく全数のフォルダ
+  const COUNT_ALL = ['#drafts', '#scheduled', '#snoozed'];
+
+  // unread は未読の数、all は全数 (分からなければ *)。Gmail は 0 の数を出さない
   function readFolders() {
     const seen = new Set();
     const out = [];
@@ -175,8 +179,9 @@
       const hash = a.getAttribute('href').replace(/^[^#]*/, '');
       if (!hash || seen.has(hash) || hash.startsWith('#settings')) continue;
       seen.add(hash);
-      const unread = Number((a.closest('.TO')?.querySelector('.bsU')?.textContent || '0').replace(/\D/g, '')) || 0;
-      out.push({ hash, name: folderName(hash), group: hash.startsWith('#label/') ? 'labels' : 'gmail', unread });
+      const n = Number((a.closest('.TO')?.querySelector('.bsU')?.textContent || '0').replace(/\D/g, '')) || 0;
+      const all = COUNT_ALL.includes(hash);
+      out.push({ hash, name: folderName(hash), group: hash.startsWith('#label/') ? 'labels' : 'gmail', unread: all ? 0 : n, all: String((all && n) || '*') });
     }
     return out;
   }
@@ -214,10 +219,6 @@
     const ts = firstShown('.Dj')?.querySelectorAll('.ts');
     const num = (i) => Number(ts?.[i]?.textContent.replace(/\D/g, '')) || 0;
     return { end: num(1), all: num(2) };
-  }
-
-  function listTotal() {
-    return String(pagerNums().all || '*');
   }
 
   // 本体の一覧 (見えているもの)。分割表示でない Gmail でスレッドを開くと一覧は隠れるので、空になる
@@ -407,6 +408,8 @@
     opening: false, // 作成ウィンドウを開いている途中
     resizeRepeat: false, // 欄の大きさを変えた直後 ({ } ^ を続けて押せる)
     total: '*', // 一覧の全数 (Gmail の表示から)
+    lastPage: false, // 一覧の最後のページか
+    unread: 0, // 一覧のフォルダの未読の数 (listUnread)
     listPage: 1, // サマリに出している一覧のページ
     cancel: false, // C-g で、待っている操作をやめる (操作を始めるときと終えたときに戻す)
     holdCancel: false, // Gmail で決めた後の確かめの途中。C-g は heldCancel に取っておき、確かめが済んでから cancel にする
@@ -757,6 +760,10 @@
 
   const span = (cls, text) => h('span', { class: cls }, text);
 
+  // サマリに出しているフォルダの未読の数。Gmail が未読の数を出さないフォルダ (すべてのメールなど) や、
+  // フォルダ欄にないフォルダ (検索など) もあるので、少なくとも見えている未読の行の数にする
+  const listUnread = () => Math.max(state.folders.find((f) => f.hash === state.listFolder)?.unread ?? 0, state.rows.filter((r) => r.unread).length);
+
   function renderFolders() {
     const { buf, mode } = ui.folder;
     const lines = [];
@@ -769,15 +776,16 @@
         lines.push(h('div', { class: 'exm-line exm-group' }, `[-]${group === 'gmail' ? 'Gmail' : t('labels')}:0/${total}/0`));
       }
       const current = f.hash === state.listFolder;
+      const unread = current ? listUnread() : f.unread;
       lines.push(
         lineEl(
           i,
           i === state.folderCur,
-          `${f.unread ? 'exm-unread' : ''}${current ? ' exm-shown' : ''}`,
+          `${unread ? 'exm-unread' : ''}${current ? ' exm-shown' : ''}`,
           '   ',
           span('exm-fname', f.name),
-          // 全数は開いているフォルダだけ分かる。ほかは * (Wanderlust で数が分からないときと同じ)
-          span('exm-count', `:0/${f.unread}/${current ? state.total : '*'}`),
+          // 全数は、開いているフォルダと、Gmail が全数を出すフォルダ (下書きなど) だけ分かる。ほかは * (Wanderlust で数が分からないときと同じ)
+          span('exm-count', `:0/${unread}/${current ? state.total : f.all}`),
         ),
       );
     });
@@ -788,7 +796,7 @@
 
   function renderSummary() {
     if (state.draft?.list) return renderCompletions(state.draft.list);
-    const { buf, mode } = ui.summary;
+    const { buf } = ui.summary;
     if (!state.rows.length) {
       // 一覧をまだ読んでいなければ「待っています」、読んで空なら「メールはありません」
       buf.replaceChildren(h('div', { class: 'exm-line exm-dim' }, state.folders.length && state.listFolder ? t('noMessages') : t('waiting')));
@@ -815,21 +823,23 @@
         }),
       );
     }
+    renderSummaryMode();
+    scrollCur(buf);
+  }
+
+  function renderSummaryMode() {
     // Wanderlust のサマリのモード行 "%f {%t}(%n/%u/%a)" に合わせる。
     //  {T} はスレッドで表示 (Gmail のスレッド表示)、{S} は 1 通ずつ。新着 (%n) は Gmail にないので 0。
     //  全数 (%a) は Gmail の「1–50 / 1,234」の件数。分からないときは *
-    // 未読 (%u) はフォルダ全体の数。フォルダ欄にないフォルダ (検索など) は、見えている行から数える
-    const unread = state.folders.find((f) => f.hash === state.listFolder)?.unread ?? state.rows.filter((r) => r.unread).length;
     const { page } = parseHash();
     const threaded = state.rows.some((r) => r.count > 1) ? 'T' : 'S';
     const where = state.rows.length ? `L${state.rowCur + 1}` : 'L0';
     modeline(
-      mode,
+      ui.summary.mode,
       'Summary',
-      `elecxmail: ${folderName(state.listFolder || '#inbox')} {${threaded}}(0/${unread}/${state.total})  ${where}${page > 1 ? `  p${page}` : ''}`,
+      `elecxmail: ${folderName(state.listFolder || '#inbox')} {${threaded}}(0/${listUnread()}/${state.total})  ${where}${page > 1 ? `  p${page}` : ''}`,
       state.focus === 'summary',
     );
-    scrollCur(buf);
   }
 
   function linkify(text) {
@@ -1152,10 +1162,20 @@
     if (!ui || !state.on) return;
     const folders = readFolders();
     const rowEls = visibleRowEls();
-    if (rowEls.length) state.total = listTotal();
     const hash = parseHash();
     const { folder } = hash;
-    const fkey = folders.map((f) => f.hash + f.unread).join('|') + folder + state.total;
+    const threadOpen = !!firstShown('h2.hP');
+    // スレッドを開いて一覧が見えていないときは、件数の表示もスレッドのもの (何番目 / 全数) になるので、前の数のままにする
+    if (rowEls.length) {
+      const { end, all } = pagerNums();
+      state.total = String(all || '*');
+      state.lastPage = !!end && !!all && end >= all;
+    } else if (!threadOpen && !hash.thread) {
+      // 空の一覧では、Gmail は件数を出さない。2 ページ目より後なら、前のページの数は分からない
+      state.total = hash.page > 1 ? '*' : '0';
+      state.lastPage = true;
+    }
+    const fkey = folders.map((f) => `${f.hash}:${f.unread}/${f.all}`).join('|') + folder + state.total;
     const foldersChanged = force || fkey !== state.folderKey;
     let rowsChanged = force;
     if (foldersChanged) {
@@ -1167,7 +1187,6 @@
       }
     }
 
-    const threadOpen = !!firstShown('h2.hP');
     // 一覧が見えていないとき (分割表示でない Gmail でスレッドを開いている間) は、前の一覧をそのまま使う
     if (rowEls.length || !threadOpen) {
       const rows = rowEls.map(readRow);
@@ -1206,9 +1225,12 @@
     }
 
     // 変わったときだけ描き直す (描き直すと、選んでいる文字やマウスでのスクロールの位置が消える)
-    if (foldersChanged) renderFolders();
+    const unread = listUnread();
+    if (foldersChanged || unread !== state.unread) renderFolders();
     // 一覧が空のままフォルダ欄が読み込まれたら、「読み込みを待っています」を「メールはありません」に描き直す
     if (rowsChanged || (foldersChanged && !state.rows.length)) renderSummary();
+    else if ((foldersChanged || unread !== state.unread) && !state.draft?.list) renderSummaryMode(); // 行が同じでも、件数は変わる
+    state.unread = unread;
     renderMessageMode();
     tellFiles();
     mirrorToast();
@@ -1329,19 +1351,17 @@
     else showCurrent();
   }
 
-  // フォルダ欄の N / P: 未読のあるフォルダへ。下書きなどの数は、未読ではなく全数なので見ない
-  const COUNT_ALL = ['#drafts', '#scheduled', '#snoozed'];
-  const hasUnread = (f) => !!f.unread && !COUNT_ALL.includes(f.hash);
+  // フォルダ欄の N / P: 未読のあるフォルダへ
   function nextUnreadFolder(delta) {
     for (let i = state.folderCur + delta; state.folders[i]; i += delta) {
-      if (hasUnread(state.folders[i])) return moveCursor(i - state.folderCur);
+      if (state.folders[i].unread) return moveCursor(i - state.folderCur);
     }
     echo(t('noMoreUnreadFolder'));
   }
 
   // フォルダ欄の f: 最初の未読のあるフォルダへ
   function firstUnreadFolder() {
-    const i = state.folders.findIndex(hasUnread);
+    const i = state.folders.findIndex((f) => f.unread);
     if (i < 0) echo(t('noUnreadFolder'));
     else moveCursor(i - state.folderCur);
   }
@@ -3770,18 +3790,12 @@
     else echo(t('noButton'), 'exm-warn');
   }
 
-  // 一覧の最後のページを見ているか (Gmail の「1–50 / 1,234 行」で、50 と 1,234 が同じ)
-  function lastPage() {
-    const { end, all } = pagerNums();
-    return !!end && !!all && end >= all;
-  }
-
   function page(delta) {
     const folder = state.listFolder;
     const p = state.listPage;
     const next = Math.max(1, p + delta);
     if (next === p) return echo(t('firstPage'));
-    if (delta > 0 && lastPage()) return echo(t('lastPage'));
+    if (delta > 0 && state.lastPage) return echo(t('lastPage'));
     // 印は、表示しているページの行に付けたもの。ページを移る前に実行するか捨てる
     leaveFolder(() => {
       state.rowCur = 0;

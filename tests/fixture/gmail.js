@@ -6,6 +6,7 @@
 //   clip=1           本文に「メッセージ全体を表示」(途中で切られたメール) を付ける
 //   slow=ms          行のボタンを押してから行が消えるまでの時間 (既定 0)
 //   total=n          一覧の全数 (既定 1284)。行の数と同じなら最後のページ
+//   empty=#trash     その # のフォルダにはメールがない (エンコードして渡す)。行も、件数の表示も出ない
 //   nodate=i         i 番目 (0 から) の行の日時を出さない
 //   cc=1             返信の作成ウィンドウに Cc の宛先を入れておく
 //   evil=1           危ない HTML を含むメールを足す
@@ -189,12 +190,38 @@
   const table = el('table', {}, tbody);
   const showTable = (on) => {
     table.style.display = on ? '' : 'none';
+    // スレッドの画面の件数は「何番目 / 全数」
+    if (q.get('nosplit')) setPager(...(on ? listPager : ['3', ' / ', total]));
     if (!q.get('detach')) return;
     if (on) main.prepend(table);
     else table.remove();
   };
   const total = q.get('total') || '1,284';
-  const pager = el('div', { class: 'Dj' }, el('span', { class: 'ts', text: '1' }), '–', el('span', { class: 'ts', text: String(rows.length) }), ' / ', el('span', { class: 'ts', text: total }));
+  const pager = el('div', { class: 'Dj' });
+  // 件数の表示 (1–14 / 1,284)。数は .ts に入る
+  const setPager = (...parts) => pager.replaceChildren(...parts.map((p) => (/^\D+$/.test(p) && p !== '多数' ? p : el('span', { class: 'ts', text: p }))));
+  const listPager = ['1', '–', String(rows.length), ' / ', total];
+  setPager(...listPager);
+  fx.setPager = setPager;
+  if (q.get('empty')) {
+    const kept = [];
+    const syncEmpty = () => {
+      const empty = location.hash.startsWith(q.get('empty'));
+      if (empty && !kept.length) {
+        kept.push(...tbody.children);
+        tbody.replaceChildren();
+      } else if (!empty) tbody.append(...kept.splice(0));
+      pager.style.display = empty ? 'none' : '';
+    };
+    addEventListener('hashchange', syncEmpty);
+    syncEmpty();
+  }
+  // フォルダ欄の数 (0 なら数の要素がない)
+  fx.setCount = (hash, n) => {
+    const to = nav.querySelector(`a[href="${hash}"]`).closest('.TO');
+    to.querySelector('.bsU')?.remove();
+    if (n) to.append(el('span', { class: 'bsU', text: String(n) }));
+  };
 
   // ---- ツールバー: チェックした行の「移動」と、ラベルの一覧の「ラベル「…」を削除」。実際の Gmail で調べた形 ----
   //  「移動」のメニューは、絞り込み欄 (input.bqf) の input で絞り込み、選ばれている項目 (J-N-JT) を Enter で決める。
