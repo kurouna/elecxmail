@@ -359,6 +359,10 @@
     // 本文の要素は、Gmail が片づけても M で描き直せるように複製しておく
     state.held = th && { id: state.shownId, list: listHash(), th: { ...th, messages: th.messages.map((m) => ({ ...m, el: m.el?.cloneNode(true) || null })) } };
   }
+  // 出しているメールを Gmail が開いていれば取っておく (! や、一覧に戻って行う操作の間も読めて、読んでいる位置も変わらないように)
+  function holdOpen() {
+    if (state.shownId && threadIs(state.rows.find((r) => r.id === state.shownId))) holdThread();
+  }
   function heldThread() {
     const k = state.held;
     if (!k || k.id !== state.shownId || k.list !== listHash()) return null;
@@ -409,6 +413,7 @@
     resizeRepeat: false, // 欄の大きさを変えた直後 ({ } ^ を続けて押せる)
     total: '*', // 一覧の全数 (Gmail の表示から)
     lastPage: false, // 一覧の最後のページか
+    returning: false, // スレッドから一覧に戻っている途中か (showList)
     unread: 0, // 一覧のフォルダの未読の数 (listUnread)
     listPage: 1, // サマリに出している一覧のページ
     cancel: false, // C-g で、待っている操作をやめる (操作を始めるときと終えたときに戻す)
@@ -764,6 +769,8 @@
   // フォルダ欄にないフォルダ (検索など) もあるので、少なくとも見えている未読の行の数にする
   const listUnread = () => Math.max(state.folders.find((f) => f.hash === state.listFolder)?.unread ?? 0, state.rows.filter((r) => r.unread).length);
 
+  const unreadOf = (f) => (f.hash === state.listFolder ? listUnread() : f.unread);
+
   function renderFolders() {
     const { buf, mode } = ui.folder;
     const lines = [];
@@ -776,7 +783,7 @@
         lines.push(h('div', { class: 'exm-line exm-group' }, `[-]${group === 'gmail' ? 'Gmail' : t('labels')}:0/${total}/0`));
       }
       const current = f.hash === state.listFolder;
-      const unread = current ? listUnread() : f.unread;
+      const unread = unreadOf(f);
       lines.push(
         lineEl(
           i,
@@ -1165,12 +1172,14 @@
     const hash = parseHash();
     const { folder } = hash;
     const threadOpen = !!firstShown('h2.hP');
+    // 分割表示でない Gmail で、スレッドを開いている (開く途中、一覧に戻る途中も) ので一覧が見えないか。前の一覧をそのまま使う
+    const hidden = !rowEls.length && (threadOpen || ((state.returning || !!hash.thread) && folder === state.listFolder));
     // スレッドを開いて一覧が見えていないときは、件数の表示もスレッドのもの (何番目 / 全数) になるので、前の数のままにする
     if (rowEls.length) {
       const { end, all } = pagerNums();
       state.total = String(all || '*');
       state.lastPage = !!end && !!all && end >= all;
-    } else if (!threadOpen && !hash.thread) {
+    } else if (!hidden) {
       // 空の一覧では、Gmail は件数を出さない。2 ページ目より後なら、前のページの数は分からない
       state.total = hash.page > 1 ? '*' : '0';
       state.lastPage = true;
@@ -1187,8 +1196,15 @@
       }
     }
 
-    // 一覧が見えていないとき (分割表示でない Gmail でスレッドを開いている間) は、前の一覧をそのまま使う
-    if (rowEls.length || !threadOpen) {
+    if (hidden) {
+      // 開いたメールは既読になるが、見えない一覧からは分からない (一覧が見えたら、必ず読み直す)
+      const r = state.rows.find((x) => x.unread && threadIs(x));
+      if (r) {
+        r.unread = false;
+        state.rowsKey = '';
+        rowsChanged = true;
+      }
+    } else {
       const rows = rowEls.map(readRow);
       const key = folder + hash.page + state.total + rows.map((r) => r.id + (r.unread ? 'U' : '') + (r.starred ? '$' : '') + r.subject).join('|');
       if (force || key !== state.rowsKey) {
@@ -1354,14 +1370,14 @@
   // フォルダ欄の N / P: 未読のあるフォルダへ
   function nextUnreadFolder(delta) {
     for (let i = state.folderCur + delta; state.folders[i]; i += delta) {
-      if (state.folders[i].unread) return moveCursor(i - state.folderCur);
+      if (unreadOf(state.folders[i])) return moveCursor(i - state.folderCur);
     }
     echo(t('noMoreUnreadFolder'));
   }
 
   // フォルダ欄の f: 最初の未読のあるフォルダへ
   function firstUnreadFolder() {
-    const i = state.folders.findIndex((f) => f.unread);
+    const i = state.folders.findIndex(unreadOf);
     if (i < 0) echo(t('noUnreadFolder'));
     else moveCursor(i - state.folderCur);
   }
@@ -2094,8 +2110,13 @@
   // 分割表示でない Gmail でスレッドを開いていると一覧が見えない。行のボタンを押す前に一覧に戻る
   async function showList() {
     if (!visibleRowEls().length && parseHash().thread) {
-      location.hash = listHash();
-      await waitFor(() => visibleRowEls().length, 5000);
+      state.returning = true; // 一覧が出るまで、空の一覧と取り違えない (refresh)
+      try {
+        location.hash = listHash();
+        await waitFor(() => visibleRowEls().length, 5000);
+      } finally {
+        state.returning = false;
+      }
     }
   }
 
@@ -2235,6 +2256,7 @@
     state.cancel = false;
     echo(t('readingLabels'));
     try {
+      if (back) holdOpen();
       await showList();
       const id = parseHash().folder === folder ? targetId(target) : '';
       res = id ? await onChecked([id], () => readLabelMenu(got), { stay: true }) : { reason: t('noTarget') };
@@ -2365,6 +2387,7 @@
     }
     // 行が一覧から消えたら、開いていたスレッドには戻らない (e や d で消したときと同じく、一覧のまま)
     if (!gone && !done.includes(viewStep)) backTo(back);
+    else state.held = null; // 一覧からなくなったメールは、出しておかない
     refresh();
     const all = [...steps, ...(viewStep ? [viewStep] : [])];
     const rest = all.filter((s) => !done.includes(s) && s !== failed);
@@ -2642,11 +2665,10 @@
     state.cancel = false;
     echo(t(label));
     try {
-      // 出しているメールを未読にすると Gmail が閉じるので、読めるように取っておく (! と同じ)。開き直すと既読になるので、戻らない
-      if (flag === 'unread' && ids.includes(state.shownId) && state.view === 'message' && threadIs(state.rows.find((r) => r.id === state.shownId))) {
-        holdThread();
-        back = '';
-      }
+      // 開いているメールを未読にすると Gmail が閉じる。開き直すと既読になるので、戻らない (キーの一覧を出しているときも)
+      const unreadOpen = flag === 'unread' && state.rows.some((r) => ids.includes(r.id) && threadIs(r));
+      if (unreadOpen) back = '';
+      if (unreadOpen || back) holdOpen();
       await showList();
       for (const id of ids) {
         if ((cancelled = state.cancel)) break;
@@ -2700,12 +2722,12 @@
     const r = state.rows[state.rowCur];
     // 分割表示でない Gmail でスレッドを開いていると、一覧が見えない。開いているメールは、一覧で未読のままでも既読になっている
     if (r && !visibleRowEls().length && parseHash().thread)
-      return flagRows([r.id], kind === 'star' ? (r.starred ? 'unstar' : 'star') : r.unread && !isShown() ? 'read' : 'unread');
+      return flagRows([r.id], kind === 'star' ? (r.starred ? 'unstar' : 'star') : r.unread && !threadIs(r) ? 'read' : 'unread');
     const el = r && findRowEl(r.id);
     if (!el) return echo(t('noTarget'), 'exm-warn');
     const btn = kind === 'star' ? starButton(el) : readButton(el);
     if (!btn) return echo(t('noButton'), 'exm-warn');
-    if (kind === 'toggleUnread' && !r.unread && isShown()) holdThread();
+    if (kind === 'toggleUnread' && !r.unread && threadIs(r)) holdOpen();
     press(btn);
     setTimeout(() => refresh(), 300);
   }
@@ -3757,6 +3779,10 @@
     openDraft(async () => {
       const r = state.rows[state.rowCur];
       await showList();
+      if (state.cancel) {
+        echo(t('quit'));
+        return false;
+      }
       const el = r && findRowEl(r.id);
       if (!el || !shown(el)) {
         echo(t('noTarget'), 'exm-warn');
@@ -3882,7 +3908,8 @@
     folders: () => {
       state.focus = 'folder';
       showFolders(true);
-      if (parseHash().thread) location.hash = listHash(); // 分割表示でない Gmail ではスレッドを閉じて一覧に戻る (同じページへ)
+      if (!visibleRowEls().length) showList(); // 分割表示でない Gmail ではスレッドを閉じて一覧に戻る (同じページへ)
+      else if (parseHash().thread) location.hash = listHash();
       refresh(true);
     },
     'goto-folder': gotoFolder,

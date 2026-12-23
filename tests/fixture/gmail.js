@@ -41,6 +41,7 @@
 //   commalabel=1     「a, b」というラベルを足し、t01 に付けておく
 //   stickyfilter=1   「ラベルを付ける」を開き直しても、前の絞り込みの文字が残る
 //   nosplit=1        分割表示でない Gmail: 行を開くと一覧が隠れ、# にスレッドが付く。一覧の # に戻ると一覧が出る
+//   listdelay=ms     nosplit と一緒に。一覧の # に戻ると、スレッドはすぐ消えるが、一覧は ms だけ遅れて出る
 //   detach=1         nosplit と一緒に。一覧は隠れるのではなく、画面から外れる
 //   noinbox=1        ゴミ箱の「移動」のメニューに受信トレイがない
 //   inboxtwin=1      「移動」のメニューに、受信トレイと同じ名前のラベルもある
@@ -106,6 +107,7 @@
   const main = el('div', { role: 'main' });
   const tbody = el('tbody');
   const slow = Number(q.get('slow') || 0);
+  let opening = false; // opendelay でスレッドが開くのを待っている
   const rows = q.get('evil') ? [...D.rows, { id: 'tevil', from: 'Evil Sender', subject: 'Evil HTML', snippet: 'evil', at: [12, 14, 9, 0], thread: 'evil' }] : D.rows;
   fx.readOps = [];
   fx.rowEl = (id) => tbody.querySelector(`tr.zA[data-id="${id}"]`); // 一覧が画面にないときも
@@ -160,7 +162,13 @@
     tr.addEventListener('click', () => {
       if (q.get('drafts') && location.hash.startsWith('#drafts')) return openSaved(r, tr);
       const wait = Number(q.get('opendelay') || 0);
-      if (wait) setTimeout(() => openThread(r, tr), wait);
+      if (wait) {
+        opening = true;
+        setTimeout(() => {
+          opening = false;
+          openThread(r, tr);
+        }, wait);
+      }
       else openThread(r, tr);
       if (q.get('nosplit')) {
         showTable(false);
@@ -497,13 +505,14 @@
       const n = location.hash.startsWith('#label/') || location.hash.startsWith('#search/') ? 2 : 1;
       const id = parts[n]?.replace(/m$/, ''); // 最後のメールの ID (行の ID + m) でも開く
       if (!id) {
-        showTable(true);
+        if (q.get('listdelay')) setTimeout(() => showTable(true), Number(q.get('listdelay')));
+        else showTable(true);
         threadPane.replaceChildren();
         openRow = null;
         return;
       }
       const tr = tbody.querySelector(`tr.zA[data-id="${CSS.escape(id)}"]`);
-      if (tr && openRow?.r.id !== id) {
+      if (tr && !opening && openRow?.r.id !== id) {
         openThread(rows.find((x) => x.id === id), tr);
         table.style.display = 'none';
       }

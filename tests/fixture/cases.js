@@ -6890,6 +6890,149 @@
         eq(wecho(), t('elideBodyOnly'), 'told');
       },
     },
+    // ---------- 分割表示でない Gmail など (サブエージェントのレビューの指摘) ----------
+    ...['', 'nosplit=1', 'nosplit=1&detach=1'].map((query) => ({
+      name: `review: ! from the key list keeps the mail unread and readable (${query})`,
+      query,
+      async run() {
+        keys('SPC');
+        await until(() => $('.exm-message-buf .exm-hdr'), 3000, 'open');
+        await sleep(400);
+        const text = $('.exm-message-buf').textContent;
+        const opened = window.FX.opened;
+        keys('? !');
+        await until(() => window.FX.rowEl('t01').classList.contains('zE'), 6000, () => `unread (${echo()})`);
+        await sleep(900);
+        ok(window.FX.rowEl('t01').classList.contains('zE'), 'stays unread');
+        eq(window.FX.opened, opened, 'not opened again');
+        key('Enter');
+        await sleep(300);
+        eq($('.exm-message-buf').textContent, text, 'back to the mail');
+        ok(window.FX.rowEl('t01').classList.contains('zE'), 'still unread');
+      },
+    })),
+    ...['', '&detach=1'].flatMap((q) => [
+      {
+        name: `review: without the split view, an opened mail counts as read (${q})`,
+        query: `nosplit=1${q}`,
+        async run() {
+          const mode = () => $('.exm-summary .exm-mode').textContent.match(/\((\S+\/\S+\/\S+)\)/)?.[1];
+          eq(mode(), '0/4/1284', 'before');
+          keys('SPC');
+          await until(() => $('.exm-message-buf .exm-hdr'), 3000, 'open');
+          window.FX.setCount('#inbox', 3); // Gmail のフォルダ欄の数が減る
+          await until(() => mode() === '0/3/1284', 2000, () => mode());
+          ok(!lines()[0].classList.contains('exm-unread'), 'the line is read');
+          keys('c');
+          await until(() => $('.exm-prompt'), 2000, 'asks');
+          ok($('.exm-prompt').textContent.startsWith(t('askReadAll', '3')), $('.exm-prompt').textContent);
+          answer('n');
+        },
+      },
+      {
+        name: `review: without the split view, a slow thread does not empty the summary (${q})`,
+        query: `nosplit=1&opendelay=500${q}`,
+        async run() {
+          keys('j SPC'); // t02
+          await sleep(300);
+          eq(lines().length, 14, 'while opening');
+          await until(() => $('.exm-message-buf .exm-hdr'), 4000, 'open');
+          await sleep(300);
+          eq(lines().length, 14, 'after opening');
+          eq(lines().findIndex((l) => l.classList.contains('exm-cur')), 1, 'the cursor stays');
+        },
+      },
+      ...['$', 'j R', 'F'].map((seq) => ({
+        name: `review: without the split view, ${seq} keeps the reading position (${q})`,
+        query: `nosplit=1${q}`,
+        async run() {
+          keys('SPC');
+          await until(() => $('.exm-message-buf .exm-hdr'), 3000, 'open');
+          await sleep(400);
+          const buf = $('.exm-message-buf');
+          buf.style.flex = 'none';
+          buf.style.height = '60px';
+          buf.scrollTop = 45;
+          const top = buf.scrollTop;
+          ok(top > 20, 'scrolled');
+          keys(seq);
+          if (seq === 'F') {
+            await until(() => $('.exm-echo input'), 6000, 'prompt');
+            key('g', { ctrlKey: true }, $('.exm-echo input'));
+          } else await until(() => echo().includes(t('done')), 6000, () => echo());
+          await until(() => location.hash.includes('/t01') && $('.thread h2'), 3000, 'back');
+          await sleep(400);
+          eq(buf.scrollTop, top, 'position');
+          ok($('.exm-message-buf .exm-hdr'), 'the mail is shown');
+        },
+      })),
+      {
+        name: `review: without the split view, C-g right after E in %drafts opens nothing (${q})`,
+        query: `nosplit=1${q}`,
+        async run() {
+          location.hash = '#drafts';
+          await until(() => $('.exm-summary .exm-mode').textContent.includes('%drafts'), 3000, 'drafts');
+          await sleep(300);
+          keys('SPC');
+          await until(() => location.hash.includes('#drafts/') && $('.exm-message-buf .exm-hdr'), 3000, 'open');
+          await sleep(300);
+          const opened = window.FX.opened;
+          keys('E');
+          key('g', { ctrlKey: true });
+          await sleep(800);
+          eq(window.FX.opened, opened, 'no row was pressed');
+          eq(echo(), t('quit'), 'quit');
+        },
+      },
+    ]),
+    ...['q', '$'].map((seq) => ({
+      name: `review: without the split view, a list that comes back late keeps the cursor (${seq})`,
+      query: 'nosplit=1&listdelay=400',
+      async run() {
+        const cur = () => lines().findIndex((l) => l.classList.contains('exm-cur'));
+        keys('j j SPC'); // t03
+        await until(() => $('.exm-message-buf .exm-hdr'), 3000, 'open');
+        await sleep(300);
+        keys(seq);
+        await sleep(250);
+        eq(lines().length, 14, 'while going back');
+        await sleep(1200);
+        eq(lines().length, 14, 'back');
+        eq(cur(), 2, 'the cursor stays');
+      },
+    })),
+    {
+      name: 'review: without the split view, going to an empty folder before the list comes back shows it at once',
+      query: `nosplit=1&listdelay=3000&empty=${encodeURIComponent('#trash')}`,
+      async run() {
+        keys('SPC');
+        await until(() => $('.exm-message-buf .exm-hdr'), 3000, 'open');
+        await sleep(300);
+        keys('q');
+        await sleep(200);
+        location.hash = '#trash';
+        await until(() => $('.exm-summary .exm-mode').textContent.includes('%trash {S}(0/0/0)'), 1000, () => $('.exm-summary .exm-mode').textContent);
+        eq(lines().length, 0, 'no lines of the list before');
+      },
+    },
+    {
+      name: 'review: f, N and P find the open folder when only its lines show unread mail',
+      async run() {
+        const F = window.FX.data.folders;
+        for (const [hash] of F) window.FX.setCount(hash, 0);
+        location.hash = '#all';
+        await until(() => $('.exm-summary .exm-mode').textContent.includes('%all'), 3000, 'all');
+        await sleep(300);
+        const cur = () => $$('.exm-folder-buf [data-i]').findIndex((e) => e.classList.contains('exm-cur'));
+        const all = F.findIndex(([hash]) => hash === '#all');
+        keys('Tab f');
+        eq(cur(), all, 'f');
+        keys('k k N');
+        eq(cur(), all, 'N');
+        keys('j j P');
+        eq(cur(), all, 'P');
+      },
+    },
     {
       name: 'wl: c and R are keys of the summary',
       async run() {
