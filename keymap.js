@@ -78,7 +78,10 @@ const exmKeys = (() => {
     return true;
   }
 
-  return { isModifier, isPending, reset, run };
+  // C-g か。日本語入力がオンのときは、文字ではなくキーの位置で分かる
+  const isQuit = (e) => e.ctrlKey && (e.key.toLowerCase() === 'g' || (e.key === 'Process' && e.code === 'KeyG'));
+
+  return { isModifier, isPending, isQuit, reset, run };
 })();
 
 // ミニバッファ (エコー欄での入力)。
@@ -114,7 +117,7 @@ function exmMinibuffer({ el, t, echo, mini, setMini, focus }) {
       if (value != null) onDone(value);
       else onCancel?.();
     };
-    const quitKey = (e) => e.key === 'Escape' || (e.ctrlKey && (e.key.toLowerCase() === 'g' || (e.key === 'Process' && e.code === 'KeyG')));
+    const quitKey = (e) => e.key === 'Escape' || exmKeys.isQuit(e);
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
       // y-or-n-p: 1 文字で答える。入力欄には何も入れず、Enter でも決めない。

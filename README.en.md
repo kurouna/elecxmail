@@ -117,7 +117,7 @@ Full-width digits work too. `Tab` shows how the input is read (like `12/24(Thu) 
 - Summary lines follow Wanderlust's default format (`%n%T%P%M/%D(%W)%h:%m [%17(%c %f%)] %s`). After the number come the temporary mark (`d` `o` `*`) and the persistent mark (`$` starred, `U` unread). A thread with several messages shows the rest as `+2:` before the sender.
 - The summary mode line looks like `elecxmail: %inbox {T}(0/3/1284)`. `{T}` means threads and `{S}` single messages. The numbers are new/unread/all; Gmail has no "new", so the first is 0.
 - Folder lines also show `%inbox:0/3/1284` (new/unread/all). Only the open folder's total is known; others show `*`.
-- Mail with attachments has `@` in the summary. When you open it, the header shows the count as `X-Gmail-Attachments: 2`, and each file is listed after the body with its name, type and size, like `[1 report.pdf <application/pdf> 120 KB]`. To open or save them, go back to Gmail with `` ` ``.
+- Mail with attachments has `@` in the summary. When you open it, the header shows the count as `X-Gmail-Attachments: 2`, and each file is listed after the body with its name, type and size, like `[1 report.pdf <application/pdf> 120 KB]`. To open or save them, go back to Gmail with `` ` ``. The files of a collapsed message are not listed until you open it.
 
 Right after `C-x }` and friends, `}` `{` `^` repeat without `C-x` (like Emacs repeat-mode). You can also drag the border lines between panes, and double-click a border to reset it. The sizes are saved in the options.
 
@@ -166,7 +166,8 @@ Sounds good. See you on Tuesday!
 - `a` (`C-u a`) replies carry the quote Gmail adds by itself (the part folded as "…" in the compose window), still folded.
 - `A` (`C-u A`; reply with citation) unfolds that quote and shows it in the draft buffer as lines starting with `> ` (`>>` for nested quotes). If you edit the body, the quote is sent as plain `> ` text.
 - If the compose window has attachments (when forwarding, for example), the mode line and the question before sending show them, like `[Attached 2: report.pdf (120K), memo.txt (2K)]`.
-- If you changed a body that contains images (when forwarding or replying with `A`, for example), copying it to Gmail would remove them, so you are asked before it is sent or saved. A body you did not change keeps its images and formatting. Images in signatures are removed without asking.
+- If you changed a body that contains images or file links (Google Drive) (when forwarding or replying with `A`, for example), copying it to Gmail would remove them, so you are asked before it is sent or saved. A body you did not change keeps its images and formatting. Images in your own signature are removed without asking.
+- If you went back to Gmail with an unfinished draft and changed the body there, you are asked before the draft overwrites it.
 - The body is copied as plain text. Set Gmail's compose to "Plain text mode" to send exactly what you see.
 - Going back to Gmail with `` C-c ` `` (`` ` `` outside the draft buffer) first copies your draft into the compose window. If that fails, it stops and tells you; press it again to go back anyway and check the recipients and body in the compose window. Attach files from the Gmail screen. Gmail's own keyboard shortcuts are blocked while the terminal screen is shown.
 

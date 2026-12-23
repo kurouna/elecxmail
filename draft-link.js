@@ -172,5 +172,6 @@ function exmDraftLink(host) {
     unlock,
     close,
     focus: () => post({ type: 'focus' }),
+    files: (files) => post({ type: 'files', files }), // 添付の知らせが変わった
   };
 }

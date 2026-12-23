@@ -48,6 +48,7 @@
   // 頼んでいる操作 { id, front: タブを手前に出す操作か, fronted: 手前に出したか, went: 始めてよいと伝えたか, abort(): 待つのをやめる }
   let running = null;
   let tabLock = false; // タブが最新の文を受け取って書き写している (unlock か close まで打てない)
+  let files = ''; // 添付の知らせ (Gmail のタブから。なければ空)
   let mini = null; // ミニバッファで入力中のしるし
 
   // Emacs 風の編集: mark はマークの位置 (null はなし)、markActive はマークから point までを選んで見せているか、
@@ -57,7 +58,6 @@
 
   const locked = () => phase === 'connecting' || !!running || tabLock;
   // 続きを待つ間 (C-x h の h、C-u 3 の 3) も読み取り専用にして、日本語入力の変換を始めさせない
-  let files = ''; // 添付の知らせ (Gmail のタブから。なければ空)
   const applyLock = () => (ta.readOnly = locked() || exmKeys.isPending(d));
 
   function echo(text, kind = '') {
@@ -143,6 +143,9 @@
     } else if (m.type === 'unlock') {
       tabLock = false;
       applyLock();
+    } else if (m.type === 'files') {
+      files = m.files;
+      renderMode();
     } else if (m.type === 'focus') frontSelf();
     else if (m.type === 'close') window.close();
   }
@@ -285,8 +288,9 @@
       renderMode();
       return echo(t('draftSaved'));
     }
-    const question = { changed: () => t('askOverwrite'), images: () => t('askDropImages', String(r.images)) }[r.reason];
-    if (question) return minibuffer.ask(question(), () => perform(kind, [...allow, r.reason]), { onNo: () => warn(REASONS[r.reason]) });
+    const question = exmDraft.question(t, r.reason, r.images);
+    const no = () => warn(REASONS[r.reason]);
+    if (question) return minibuffer.ask(question, () => perform(kind, [...allow, r.reason]), { onNo: no, onCancel: no });
     warn(REASONS[r.reason] || 'draftFailed');
   }
 

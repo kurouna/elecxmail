@@ -3761,7 +3761,7 @@
       },
     },
     {
-      name: 'fix: the draft on the screen copies over Gmail changes without asking, as before',
+      name: 'fix: the draft on the screen also asks before it copies over Gmail changes',
       async run() {
         const area = await newDraft();
         area.value += 'ours';
@@ -3769,8 +3769,17 @@
         composeBody().append('theirs');
         key('x', { ctrlKey: true }, area);
         key('s', { ctrlKey: true }, area);
+        const asked = () => $('.exm-prompt')?.textContent.startsWith(t('askOverwrite'));
+        await until(asked, 4000, () => `asks (${echo()})`);
+        answer('n');
+        eq(echo(), t('pushChanged'), 'told');
+        ok(composeBody().innerText.includes('theirs'), 'kept');
+        key('x', { ctrlKey: true }, area);
+        key('s', { ctrlKey: true }, area);
+        await until(asked, 4000, 'asks again');
+        answer('y');
         await until(() => echo() === t('draftSaved'), 4000, () => echo());
-        ok(!composeBody().innerText.includes('theirs'), 'as v0.10.0');
+        ok(!composeBody().innerText.includes('theirs'), 'overwritten');
       },
     },
     {
@@ -6218,7 +6227,7 @@
         await until(() => $('.exm-echo input'), 2000, 'prompt');
         ok($('.exm-prompt').textContent.includes(note), 'question');
         answer('y');
-        await until(() => window.FX.sent === 1, 5000, () => `sent, a logo and a beacon do not ask (${echo()})`);
+        await until(() => window.FX.sent === 1, 5000, () => `sent (${echo()})`);
       },
     },
     {
@@ -6306,6 +6315,403 @@
         const text = await ask();
         const names = [1, 2, 3, 4, 5].map((i) => `quarterly report ${i}.pdf (${i}K)`).join(', ');
         ok(text.includes(t('attachNote', '5', `${names.slice(0, 59)}…`)), `cut (${text})`);
+      },
+    },
+    {
+      name: 'attach: an own logo and a beacon do not ask, a logo in the forwarded mail does',
+      query: 'att=2',
+      async run() {
+        keys('SPC');
+        await sleep(300);
+        keys('f');
+        const area = await until(() => ta(), 5000, 'draft');
+        setText(area, `${area.value}\none`);
+        C('x', area);
+        C('s', area);
+        await until(() => echo() === t('draftSaved'), 4000, () => `saved (${echo()})`);
+        const el = window.FX.el;
+        composeBody().append(el('div', { class: 'gmail_quote' }, el('div', { class: 'gmail_signature' }, el('img', { src: 'data:,', width: 30, height: 30 }))));
+        setText(area, `${area.value}\ntwo`);
+        C('x', area);
+        C('s', area);
+        await until(() => $('.exm-prompt')?.textContent.startsWith(t('askDropImages', '1')), 4000, () => `asks (${echo()})`);
+      },
+    },
+    {
+      name: 'attach: images that are not loaded and links to files are counted, emoji are kept as text',
+      async run() {
+        const html = window.FX.composeHtml;
+        window.FX.composeHtml = (ed) => {
+          const el = window.FX.el;
+          ed.replaceChildren(
+            el('div', {}, 'hi ', el('img', { 'data-emoji': 'x', alt: '\u{1F600}', width: 20, height: 20, 'aria-hidden': 'true' })),
+            el('img', { src: '/missing.png' }),
+            el('img', { src: '/missing.png', width: 1, height: 1 }),
+            el('div', { class: 'gmail_chip gmail_drive_chip', contenteditable: 'false' }, el('img', { src: 'data:,', width: 16, height: 16 }), el('a', { text: 'big.zip' })),
+          );
+        };
+        try {
+          const area = await newDraft();
+          ok(area.value.includes('hi \u{1F600}'), 'emoji');
+          setText(area, `${area.value}more`);
+          C('x', area);
+          C('s', area);
+          await until(() => $('.exm-prompt')?.textContent.startsWith(t('askDropImages', '2')), 4000, () => `asks (${echo()})`);
+          answer('y');
+          await until(() => echo() === t('draftSaved'), 4000, () => `saved (${echo()})`);
+          ok(composeBody().innerText.includes('hi \u{1F600}'), 'emoji written');
+        } finally {
+          window.FX.composeHtml = html;
+        }
+      },
+    },
+    {
+      name: 'attach: a keeps the folded quote and what follows it, so its images are not asked about',
+      query: 'quoteimg=1',
+      async run() {
+        keys('SPC');
+        await sleep(300);
+        keys('a');
+        const area = await until(() => ta(), 5000, 'draft');
+        setText(area, `${area.value}mine`);
+        C('x', area);
+        C('s', area);
+        await until(() => echo() === t('draftSaved'), 4000, () => `saved (${echo()})`);
+        ok($('.compose .photo') && $('.compose .after'), 'kept');
+        // 引用の前にある画像は消えるので聞く
+        const el = window.FX.el;
+        composeBody().prepend(el('img', { src: 'data:,', width: 30, height: 30 }));
+        setText(area, `${area.value} more`);
+        C('x', area);
+        C('s', area);
+        await until(() => $('.exm-prompt')?.textContent.startsWith(t('askDropImages', '1')), 4000, () => `asks (${echo()})`);
+      },
+    },
+    {
+      name: 'attach: A opens the quote, so its images are asked about',
+      query: 'quoteimg=1',
+      async run() {
+        keys('SPC');
+        await sleep(300);
+        keys('A');
+        const area = await until(() => ta(), 8000, 'draft');
+        setText(area, `${area.value}mine`);
+        C('x', area);
+        C('s', area);
+        await until(() => $('.exm-prompt')?.textContent.startsWith(t('askDropImages', '2')), 4000, () => `asks (${echo()})`);
+      },
+    },
+    {
+      name: 'attach: text written in Gmail after leaving to keep the images is not overwritten without asking',
+      query: 'att=1',
+      async run() {
+        keys('SPC');
+        await sleep(300);
+        keys('f');
+        const area = await until(() => ta(), 5000, 'draft');
+        setText(area, `${area.value}\nadded`);
+        cc('`', area);
+        await until(() => echo() === t('pushImages'), 4000, 'told');
+        cc('`', area);
+        await until(() => !html.classList.contains('exm-on'), 4000, 'Gmail screen');
+        composeBody().append('typed in Gmail');
+        keys('`');
+        await until(() => html.classList.contains('exm-on') && ta(), 4000, 'back');
+        const save = async (q, k) => {
+          await until(() => $('.exm-prompt')?.textContent.startsWith(q), 4000, () => `asks ${q} (${echo()})`);
+          answer(k);
+        };
+        C('x', ta());
+        C('s', ta());
+        await save(t('askOverwrite'), 'n');
+        ok(composeBody().innerText.includes('typed in Gmail') && $('.compose .photo'), 'kept');
+        // 続けて y と答えれば、1 つずつ聞いてから書き写す
+        C('x', ta());
+        C('s', ta());
+        await save(t('askOverwrite'), 'y');
+        await save(t('askDropImages', '1'), 'y');
+        await until(() => echo() === t('draftSaved'), 4000, () => `saved (${echo()})`);
+        ok(composeBody().innerText.includes('added'), 'written');
+      },
+    },
+    {
+      name: 'attach: ` in a draft on the screen tells once when Gmail has other text',
+      async run() {
+        const area = await newDraft();
+        setText(area, `${area.value}ours`);
+        composeBody().append('theirs');
+        cc('`', area);
+        await until(() => echo() === t('pushChanged'), 4000, () => `told (${echo()})`);
+        ok(html.classList.contains('exm-on'), 'stays');
+        cc('`', area);
+        await until(() => !html.classList.contains('exm-on'), 4000, 'Gmail screen');
+        ok(composeBody().innerText.includes('theirs'), 'kept');
+      },
+    },
+    ...['gmail', 'screen'].map((where) => ({
+      name: `attach: updating the extension does not drop images or text of a draft on the screen (${where})`,
+      query: 'att=1',
+      async run() {
+        keys('SPC');
+        await sleep(300);
+        keys('f');
+        const area = await until(() => ta(), 5000, 'draft');
+        setText(area, `${area.value}\nadded`);
+        if (where === 'gmail') {
+          cc('`', area);
+          await until(() => echo() === t('pushImages'), 4000, 'told');
+          cc('`', area);
+          await until(() => !html.classList.contains('exm-on'), 4000, 'Gmail screen');
+          composeBody().append('typed in Gmail');
+        }
+        window.FX.chrome.runtime.id = undefined;
+        key(where === 'gmail' ? '`' : 'j', {}, document.body);
+        await until(() => echo() === t('draftLeftover'), 4000, () => `told (${echo()})`);
+        ok(ta().value.includes('added') && ta().readOnly, 'our text is shown');
+        ok(html.classList.contains('exm-on') && $('.compose .photo'), 'on the screen, the image stays');
+        if (where === 'gmail') ok(composeBody().innerText.includes('typed in Gmail'), 'the text in Gmail stays');
+      },
+    })),
+    {
+      name: 'attach: a draft on the screen without images is still copied when the extension is updated',
+      async run() {
+        const area = await newDraft();
+        setText(area, `${area.value}survives`);
+        window.FX.chrome.runtime.id = undefined;
+        key('j', {}, document.body);
+        await until(() => !html.classList.contains('exm-on'), 5000, 'cleaned up');
+        ok(composeBody().innerText.includes('survives'), 'copied');
+      },
+    },
+    ...['', 'dw=1&'].map((q) => ({
+      name: `${q ? 'win: ' : ''}attach: a question that loses the focus tells that nothing was sent`,
+      query: `${q}att=1`,
+      async run() {
+        keys('SPC');
+        await sleep(300);
+        keys('f');
+        const area = q ? await winReady() : await until(() => ta(), 5000, 'draft');
+        setText(area, `${area.value.replace(/^To:.*/, 'To: a@example.com')}\nadded`);
+        const $$1 = (s) => (q ? w$(s) : $(s));
+        const said = () => (q ? wecho() : echo());
+        cc('c', area);
+        const first = await until(() => $$1('.exm-echo input'), 3000, 'prompt');
+        key('y', { code: 'KeyY' }, first);
+        await until(() => $$1('.exm-prompt')?.textContent.startsWith(t('askDropImages', '1')), 5000, () => `asks (${said()})`);
+        $$1('.exm-echo input').dispatchEvent(new FocusEvent('blur'));
+        await until(() => said() === t('pushImages'), 2000, () => `told (${said()})`);
+        eq(window.FX.sent, 0, 'not sent');
+      },
+    })),
+    {
+      name: 'attach: images are counted while the compose window is minimized',
+      query: 'att=1',
+      async run() {
+        keys('SPC');
+        await sleep(300);
+        keys('f');
+        const area = await until(() => ta(), 5000, 'draft');
+        setText(area, `${area.value}\nadded`);
+        composeBody().style.display = 'none';
+        C('x', area);
+        C('s', area);
+        await until(() => $('.exm-prompt')?.textContent.startsWith(t('askDropImages', '1')), 4000, () => `asks (${echo()})`);
+      },
+    },
+    {
+      name: 'attach: dragging a border does not close the question',
+      async run() {
+        const area = await newDraft();
+        area.focus();
+        cc('c', area);
+        await until(() => $('.exm-echo input'), 2000, 'prompt');
+        const bar = $('.exm-split-h');
+        bar.setPointerCapture = () => {};
+        for (const type of ['pointerdown', 'pointerup']) bar.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, button: 0, clientX: 300, clientY: 300 }));
+        await sleep(100);
+        ok($('.exm-echo input'), 'still asked');
+      },
+    },
+    {
+      name: 'attach: after C-g during a slow forward, a opens the reply and not the late forward',
+      query: 'att=2&popdelay=4000',
+      async run() {
+        keys('SPC');
+        await sleep(300);
+        keys('f');
+        await until(() => echo() === t('draftOpening'), 3000, 'opening');
+        await sleep(2900); // インラインの入力欄はもうなく、作成ウィンドウはまだ出ていない
+        keys('C-g');
+        await until(() => echo() === t('quit'), 1500, () => `quit (${echo()})`);
+        await sleep(300);
+        window.FX.lastReply = '';
+        keys('a');
+        const area = await until(() => ta(), 14000, () => `draft (${echo()})`);
+        await sleep(200);
+        ok(window.FX.lastReply, 'the reply was started');
+        ok($$('.compose').length === 2 && !area.value.includes('report.pdf') && !draftMode().includes('['), `the reply, without files (${draftMode()})`);
+      },
+    },
+    {
+      name: 'attach: C-g with the IME on stops waiting for the compose window',
+      query: 'att=2&popdelay=5000',
+      async run() {
+        keys('SPC');
+        await sleep(300);
+        keys('f');
+        await until(() => echo() === t('draftOpening'), 3000, 'opening');
+        await sleep(300);
+        key('Process', { ctrlKey: true, code: 'KeyG' });
+        await until(() => echo() === t('quit'), 1500, () => `quit (${echo()})`);
+      },
+    },
+    {
+      name: 'attach: a click on another mail does nothing while the compose window is opening',
+      query: 'att=2&popdelay=2500',
+      async run() {
+        keys('SPC');
+        await sleep(300);
+        keys('f');
+        await until(() => echo() === t('draftOpening'), 3000, 'opening');
+        const opened = window.FX.opened;
+        lines()[3].click();
+        await sleep(200);
+        eq(window.FX.opened, opened, 'no other mail');
+        ok(lines()[0].classList.contains('exm-cur'), 'the cursor stays');
+      },
+    },
+    {
+      name: 'attach: a compose window that never appears is told as such',
+      query: 'att=2&popdelay=1000&nopop=1',
+      async run() {
+        keys('SPC');
+        await sleep(300);
+        keys('f');
+        await until(() => echo() === t('composeNotOpened'), 20000, () => `told (${echo()})`);
+        ok(t('composeNotOpened') && !ta(), 'no draft');
+      },
+    },
+    {
+      name: 'attach: files are taken away or added in Gmail while a draft is kept',
+      query: 'att=2',
+      async run() {
+        keys('SPC');
+        await sleep(300);
+        keys('f');
+        const area = await until(() => ta(), 5000, 'draft');
+        cc('`', area);
+        await until(() => !html.classList.contains('exm-on'), 4000, 'Gmail screen');
+        $('.compose .dL').remove();
+        keys('`');
+        await until(() => html.classList.contains('exm-on'), 4000, 'back');
+        await until(() => draftMode()?.includes(t('attachNote', '1', 'memo.txt (2K)')), 2000, () => `one left (${draftMode()})`);
+        // 作成ウィンドウがなくなった下書きには、添付も付いていない
+        setText(ta(), `${ta().value}x`);
+        $('.compose').remove();
+        await until(() => !draftMode().includes('['), 2000, () => `gone (${draftMode()})`);
+      },
+    },
+    {
+      name: 'attach: each mail of a thread has its own files, a broken name is shown as it is',
+      query: 'att=all',
+      async run() {
+        keys('SPC');
+        await until(() => $('.exm-part'), 3000, 'parts');
+        eq($$('.exm-part').length, 3, 'a folded mail shows none');
+        // 本文の中にあるものは添付ではない
+        const el = window.FX.el;
+        const items = $$('.thread [role=listitem]');
+        $('.thread .a3s').append(el('span', { class: 'aZo' }, el('span', { class: 'aV3', text: 'inside.png' })));
+        // 1 通目を開く
+        const first = items.find((x) => x.querySelector('.iA'));
+        first.querySelector('.iA').replaceWith(el('div', { class: 'a3s', text: 'opened' }));
+        await until(() => $$('.exm-part').length === 4, 3000, () => `both (${$$('.exm-part').map((e) => e.textContent)})`);
+        eq($$('.exm-part')[0].textContent, '[1 100%.txt <text/plain>]', 'first mail');
+        eq($$('.exm-part')[1].textContent, '[1 report.pdf <application/pdf> 120 KB]', 'numbered for each mail');
+        eq($$('.exm-message-buf .exm-hdr').filter((e) => e.textContent.startsWith('X-Gmail-Attachments')).map((e) => e.textContent.replace(/\D/g, '')).join(), '1,3', 'counts');
+        ok(t('partHint') && $('.exm-part').title === t('partHint'), 'how to open');
+      },
+    },
+    {
+      name: 'attach: a long question is wrapped, not cut',
+      async run() {
+        const area = await newDraft(Array.from({ length: 6 }, (_, i) => `someone${i}@example.com`).join(', '));
+        const el = window.FX.el;
+        for (let i = 1; i <= 5; i++) $('.compose').append(el('div', { class: 'dL' }, el('div', { class: 'vI', text: `quarterly report ${i}.pdf` })));
+        $('#exm').style.width = '700px';
+        area.focus();
+        cc('c', area);
+        const input = await until(() => $('.exm-echo input'), 2000, 'prompt');
+        const box = $('.exm-echo');
+        ok(box.scrollWidth <= box.clientWidth, `fits (${box.scrollWidth} / ${box.clientWidth})`);
+        ok(input.getBoundingClientRect().width > 0, 'the input is seen');
+      },
+    },
+    {
+      name: 'win: attach: files that Gmail adds after the window opened are shown',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        ok(!w$('.exm-mode').textContent.includes('['), 'none');
+        const el = window.FX.el;
+        $('.compose').append(el('div', { class: 'dL' }, el('div', { class: 'vI', text: 'late.pdf' })));
+        const note = t('attachNote', '1', 'late.pdf');
+        await until(() => w$('.exm-mode').textContent.includes(note), 3000, 'mode line');
+        cc('c', area);
+        await until(() => w$('.exm-prompt')?.textContent.includes(note), 2000, 'question');
+      },
+    },
+    ...['s', 'z', '`'].map((k) => ({
+      name: `win: attach: the images are asked about (${k})`,
+      query: 'dw=1&att=1',
+      async run() {
+        keys('SPC');
+        await sleep(300);
+        keys('f');
+        const area = await winReady();
+        setText(area, `${area.value}\nadded`);
+        const press = () => {
+          if (k !== 's') return cc(k, area);
+          C('x', area);
+          C('s', area);
+        };
+        const asked = () => w$('.exm-prompt')?.textContent.startsWith(t('askDropImages', '1'));
+        press();
+        await until(asked, 5000, () => `asks (${wecho()})`);
+        await wanswer('n');
+        eq(wecho(), t('pushImages'), 'told');
+        ok($('.compose .photo') && !composeBody().innerText.includes('added'), 'untouched');
+        if (k === '`') {
+          press(); // もう一度で、書き写さずに戻る
+          await winClosed();
+          await until(() => !html.classList.contains('exm-on'), 3000, 'Gmail screen');
+          return ok($('.compose .photo'), 'kept');
+        }
+        press();
+        await until(asked, 5000, 'asks again');
+        const body = composeBody();
+        await wanswer('y');
+        await until(() => body.innerText.includes('added'), 5000, 'written');
+      },
+    })),
+    {
+      name: 'win: attach: a does not drop the images of a closed draft, and opens it again',
+      query: 'dw=1&att=1',
+      async run() {
+        keys('SPC');
+        await sleep(300);
+        keys('f');
+        const area = await winReady();
+        setText(area, `${area.value}\nadded`);
+        await sleep(50);
+        window.FX.closeWindow();
+        await until(() => echo() === t('pushImages'), 5000, () => `told (${echo()})`);
+        window.FX.lastReply = '';
+        keys('a');
+        await until(() => window.FX.wins.length === 2, 5000, 'again');
+        ok((await winReady()).value.includes('added'), 'our text');
+        eq(wecho(), t('pushImages'), 'told in the window');
+        ok(!window.FX.lastReply && $('.compose .photo'), 'no reply, the image stays');
       },
     },
     {

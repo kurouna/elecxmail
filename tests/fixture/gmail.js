@@ -20,6 +20,8 @@
 //   inline=1         返信の入力欄が、作成ウィンドウに移らない (インラインのまま)
 //   popdelay=ms      返信の入力欄は先にインラインで出て、ポップアウトを押してから、この時間の後に作成ウィンドウに移る
 //                    (その 0.6 倍の時に、インラインの入力欄が先に消える。本物の Gmail では、添付のある転送で約 6 秒かかる)
+//   nopop=1          popdelay と一緒に。インラインの入力欄が消えた後、作成ウィンドウが出ない
+//   quoteimg=1       返信の引用の中と、引用の後ろに画像がある
 //   deaf=1           送信ボタンを押しても送れない (作成ウィンドウが残る)
 //   hash=#...        Gmail を開いたときの # (エンコードして渡す)
 //   pickdefault=tomorrow  「日付と時間を選択」の日付の欄に、最初から明日の日付を入れる (夜遅くの Gmail)
@@ -623,6 +625,7 @@
         el('span', { class: 'g3', title: threadTitle(m.at), text: '' }),
         r.thread === 'evil' ? evilMail() : m.html ? newsletter(m.html) : m.body ? clipped(el('div', { class: 'a3s', text: m.body })) : el('span', { class: 'iA g6', text: m.snippet }),
         q.get('att') && i === th.messages.length - 1 ? receivedFiles() : null,
+        q.get('att') === 'all' && !i ? el('div', { class: 'aQH' }, el('span', { class: 'aZo', download_url: 'text/plain:100%.txt:https://mail.example.com/d' })) : null,
       ),
     );
     const last = th.messages[th.messages.length - 1];
@@ -743,13 +746,18 @@
       dialog.remove();
     });
     const files = reply?.forward && q.get('att');
+    const px = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/%3E';
+    const img = (cls, size = 20) => el('img', { class: cls, src: px, width: size, height: size });
+    if (reply && q.get('quoteimg')) {
+      dialog.querySelector('.gmail_quote').append(img('photo'));
+      dialog.querySelector('.Am').append(img('after'));
+    }
     if (files) {
-      const px = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/%3E';
-      const img = (cls, size = 20) => el('img', { class: cls, src: px, width: size, height: size });
       const quote = dialog.querySelector('.gmail_quote');
       quote.style.display = '';
       if (q.get('att') === '1') quote.append(img('photo'));
-      quote.append(img('beacon', 1), el('div', { class: 'gmail_signature' }, img('logo')));
+      quote.append(img('beacon', 1));
+      quote.before(el('div', { class: 'gmail_signature' }, img('logo')));
       const file = (name, size) => el('div', { class: 'dL' }, el('div', { class: 'vI', text: name }), el('div', { class: 'vJ', text: lang === 'ja' ? `（${size}） ` : `(${size})` }));
       dialog.append(file('report.pdf', '120K'), file('memo.txt', '2K'));
     }
@@ -765,7 +773,7 @@
       const pop = el('div', { class: 'SB', role: 'button', text: 'pop out' });
       pop.addEventListener('click', () => {
         setTimeout(() => dialog.remove(), popdelay * 0.6);
-        setTimeout(() => openCompose(reply, true), popdelay);
+        if (!q.get('nopop')) setTimeout(() => openCompose(reply, true), popdelay);
       });
       dialog.append(pop);
     }

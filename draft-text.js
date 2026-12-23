@@ -234,5 +234,9 @@ const exmDraft = (() => {
     sendFailed: 'sendFailed',
   };
 
-  return { SEP, FAILED, ADDRESS_FIELDS, intact, parse, short, checkSend, startPos, protect, completer };
+  // 書き写せなかったわけのうち、聞いて y なら進めてよいものの質問。ほかは空
+  const question = (t, reason, images) =>
+    reason === 'changed' ? t('askOverwrite') : reason === 'images' ? t('askDropImages', String(images)) : '';
+
+  return { SEP, FAILED, question, ADDRESS_FIELDS, intact, parse, short, checkSend, startPos, protect, completer };
 })();

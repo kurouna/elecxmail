@@ -311,7 +311,8 @@ html.exm-on.exm-drafting [role='dialog']:not(:has(input[name='subjectbox'])) {
   flex: none;
   display: flex;
   min-height: 1.45em;
-  white-space: pre;
+  white-space: pre-wrap; /* 長い質問や知らせは、切らずに折り返す */
+  overflow-wrap: anywhere;
   overflow: hidden;
   padding: 0 1ch;
 }
@@ -327,7 +328,7 @@ html.exm-on.exm-drafting [role='dialog']:not(:has(input[name='subjectbox'])) {
 
 .exm-input {
   flex: 1;
-  min-width: 0;
+  min-width: 4ch;
   border: none;
   outline: none;
   background: transparent;
@@ -363,6 +364,9 @@ html:not(.exm-on) .exm-pill:not([hidden]) {
 }
 
 .exm-hint {
+  flex-shrink: 1000; /* 長い候補は、質問ではなくこちらを切る */
+  min-width: 0;
+  overflow: hidden;
   color: var(--exm-dim);
   white-space: pre;
 }
