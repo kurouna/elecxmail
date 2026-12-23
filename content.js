@@ -170,6 +170,8 @@
 
   // フォルダ欄の数が、未読ではなく全数のフォルダ
   const COUNT_ALL = ['#drafts', '#scheduled', '#snoozed'];
+  // 一覧を開いたときに見た全数 (フォルダの # → 数)。離れた後も、次に開くまではこの数を出す
+  const seenTotals = new Map();
 
   // unread は未読の数、all は全数 (分からなければ *)。Gmail は 0 の数を出さない
   function readFolders() {
@@ -181,7 +183,8 @@
       seen.add(hash);
       const n = Number((a.closest('.TO')?.querySelector('.bsU')?.textContent || '0').replace(/\D/g, '')) || 0;
       const all = COUNT_ALL.includes(hash);
-      out.push({ hash, name: folderName(hash), group: hash.startsWith('#label/') ? 'labels' : 'gmail', unread: all ? 0 : n, all: String((all && n) || '*') });
+      if (all && n) seenTotals.delete(hash); // Gmail が全数を出すなら、覚えた数は使わない
+      out.push({ hash, name: folderName(hash), group: hash.startsWith('#label/') ? 'labels' : 'gmail', unread: all ? 0 : n, all: (all && n && String(n)) || seenTotals.get(hash) || '*' });
     }
     return out;
   }
@@ -224,6 +227,36 @@
   // 本体の一覧 (見えているもの)。分割表示でない Gmail でスレッドを開くと一覧は隠れるので、空になる
   function visibleRowEls() {
     return [...document.querySelectorAll('[role="main"] tr.zA')].filter(shown);
+  }
+
+  // フォルダやページを移ると # はすぐ変わるが、Gmail が一覧を入れ替えるまで (0.3〜2 秒) は前の一覧と件数が残っている。
+  // Gmail は一覧 (フォルダとページ) ごとに別の [role=main] を使い、入れ替わると要素も替わる (実際の Gmail で確かめた)。
+  // そこで、どの一覧のものかを要素ごとに覚えておき、前の一覧の要素が出ている間は「まだ」とみなす。
+  // 検索では、新しい要素が空のまま先に出るので、行か空の一覧の文 (td.TC) が出るまでも「まだ」とみなす
+  const LIST_WAIT = 8000; // 要素が替わらなくても、これだけ待てば出す
+  const listMains = new Map(); // 一覧 (フォルダとページ) → [role=main] の要素
+  let listWait = null; // 待っている一覧 { pos, until }
+  let listTimer = 0;
+  function listLoading({ folder, page }, rowEls) {
+    const pos = `${folder}/p${page}`;
+    const main = firstShown('[role="main"]');
+    const old = !main || [...listMains].some(([p, m]) => m === main && p !== pos);
+    const blank = !old && listMains.get(pos) !== main && !rowEls.length && !main.querySelector('td.TC');
+    if (old || blank) {
+      if (listWait?.pos !== pos) listWait = { pos, until: Date.now() + LIST_WAIT };
+      if (Date.now() < listWait.until) {
+        // 要素の表示が替わるだけでは observer に届かないことがあるので、入れ替わるまで見に行く
+        clearTimeout(listTimer);
+        listTimer = setTimeout(() => {
+          if (listWait && alive()) refresh();
+        }, 100);
+        return true;
+      }
+    }
+    listWait = null;
+    for (const [p, m] of [...listMains]) if (m === main || !m.isConnected) listMains.delete(p);
+    if (main) listMains.set(pos, main);
+    return false;
   }
 
   // 行の ID。スレッドの ID だけでは足りない: Gmail の「スレッド表示」をオフにしていると、同じスレッドのメールが
@@ -741,7 +774,7 @@
   function listReady(hash) {
     const before = listIds();
     const at = Date.now();
-    return () => state.listFolder === hash && (listIds() !== before || Date.now() - at > 1500);
+    return () => state.listFolder === hash && !listWait && (listIds() !== before || Date.now() - at > 1500);
   }
 
   function checkPending() {
@@ -791,7 +824,8 @@
           `${unread ? 'exm-unread' : ''}${current ? ' exm-shown' : ''}`,
           '   ',
           span('exm-fname', f.name),
-          // 全数は、開いているフォルダと、Gmail が全数を出すフォルダ (下書きなど) だけ分かる。ほかは * (Wanderlust で数が分からないときと同じ)
+          // 全数は、開いているフォルダと、Gmail が全数を出すフォルダ (下書きなど) だけ分かる。ほかは最後に開いたときの数、
+          // まだ開いていなければ * (Wanderlust で数が分からないときと同じ)
           span('exm-count', `:0/${unread}/${current ? state.total : f.all}`),
         ),
       );
@@ -806,7 +840,7 @@
     const { buf } = ui.summary;
     if (!state.rows.length) {
       // 一覧をまだ読んでいなければ「待っています」、読んで空なら「メールはありません」
-      buf.replaceChildren(h('div', { class: 'exm-line exm-dim' }, state.folders.length && state.listFolder ? t('noMessages') : t('waiting')));
+      buf.replaceChildren(h('div', { class: 'exm-line exm-dim' }, state.folders.length && state.listFolder && !listWait ? t('noMessages') : t('waiting')));
     } else {
       buf.replaceChildren(
         ...state.rows.map((r, i) => {
@@ -1174,8 +1208,17 @@
     const threadOpen = !!firstShown('h2.hP');
     // 分割表示でない Gmail で、スレッドを開いている (開く途中、一覧に戻る途中も) ので一覧が見えないか。前の一覧をそのまま使う
     const hidden = !rowEls.length && (threadOpen || ((state.returning || !!hash.thread) && folder === state.listFolder));
+    // Gmail がまだ前の一覧を出しているか。同じ一覧に戻る途中なら、出している行と件数は正しいのでそのまま使う
+    if (hidden || hash.thread) listWait = null;
+    const loading = !hidden && !hash.thread && listLoading(hash, rowEls);
+    const keep = loading && folder === state.listFolder && hash.page === state.listPage;
     // スレッドを開いて一覧が見えていないときは、件数の表示もスレッドのもの (何番目 / 全数) になるので、前の数のままにする
-    if (rowEls.length) {
+    if (keep) {
+      // そのまま
+    } else if (loading) {
+      state.total = folders.find((f) => f.hash === folder)?.all || '*';
+      state.lastPage = false;
+    } else if (rowEls.length) {
       const { end, all } = pagerNums();
       state.total = String(all || '*');
       state.lastPage = !!end && !!all && end >= all;
@@ -1183,6 +1226,10 @@
       // 空の一覧では、Gmail は件数を出さない。2 ページ目より後なら、前のページの数は分からない
       state.total = hash.page > 1 ? '*' : '0';
       state.lastPage = true;
+    }
+    if (!keep && !loading && !hidden && !hash.thread && folders.some((f) => f.hash === folder)) {
+      if (state.total !== '*') seenTotals.set(folder, state.total);
+      else if (rowEls.length) seenTotals.delete(folder); // Gmail が「多数」としか出さない
     }
     const fkey = folders.map((f) => `${f.hash}:${f.unread}/${f.all}`).join('|') + folder + state.total;
     const foldersChanged = force || fkey !== state.folderKey;
@@ -1204,9 +1251,9 @@
         state.rowsKey = '';
         rowsChanged = true;
       }
-    } else {
-      const rows = rowEls.map(readRow);
-      const key = folder + hash.page + state.total + rows.map((r) => r.id + (r.unread ? 'U' : '') + (r.starred ? '$' : '') + r.subject).join('|');
+    } else if (!keep) {
+      const rows = loading ? [] : rowEls.map(readRow);
+      const key = (loading ? '...' : '') + folder + hash.page + state.total + rows.map((r) => r.id + (r.unread ? 'U' : '') + (r.starred ? '$' : '') + r.subject).join('|');
       if (force || key !== state.rowsKey) {
         rowsChanged = true;
         const curId = state.rows[state.rowCur]?.id;
@@ -1219,9 +1266,9 @@
         if (!hash.thread || !sameList) state.listPage = hash.page;
         remapMarks(rows);
         // 同じ行を探す。スレッドに新しいメールが届くと行の ID が変わるので、見つからなければ同じスレッドの行
-        let keep = rows.findIndex((r) => r.id === curId);
-        if (keep < 0 && curId) keep = rows.findIndex((r) => r.tid === curId.split('/')[0]);
-        if (keep >= 0) state.rowCur = keep;
+        let cur = rows.findIndex((r) => r.id === curId);
+        if (cur < 0 && curId) cur = rows.findIndex((r) => r.tid === curId.split('/')[0]);
+        if (cur >= 0) state.rowCur = cur;
         state.rowCur = Math.min(state.rowCur, Math.max(0, rows.length - 1));
       }
     }

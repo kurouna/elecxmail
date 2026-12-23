@@ -43,6 +43,8 @@
 //   nosplit=1        分割表示でない Gmail: 行を開くと一覧が隠れ、# にスレッドが付く。一覧の # に戻ると一覧が出る
 //   listdelay=ms     nosplit と一緒に。一覧の # に戻ると、スレッドはすぐ消えるが、一覧は ms だけ遅れて出る
 //   detach=1         nosplit と一緒に。一覧は隠れるのではなく、画面から外れる
+//   swapdelay=ms     フォルダやページを移ってから、一覧が入れ替わるまでの時間 (それまでは前の一覧が残る。実際の Gmail では 0.3〜2 秒)
+//   filldelay=ms     一覧が入れ替わってから、行が出るまでの時間 (それまでは空。実際の Gmail の検索)
 //   noinbox=1        ゴミ箱の「移動」のメニューに受信トレイがない
 //   inboxtwin=1      「移動」のメニューに、受信トレイと同じ名前のラベルもある
 //   inboxlabel=1     受信トレイを名前に含むラベルを足す (「移動」のメニューで先に並ぶ)
@@ -104,7 +106,7 @@
   const composeBtn = el('div', { class: 'T-I T-I-KE', role: 'button', text: 'Compose' });
 
   // ---- 一覧 ----
-  const main = el('div', { role: 'main' });
+  let main = el('div', { role: 'main' }); // フォルダやページを移ると、別の要素に替わる (下の swapMain)
   const tbody = el('tbody');
   const slow = Number(q.get('slow') || 0);
   let opening = false; // opendelay でスレッドが開くのを待っている
@@ -213,16 +215,18 @@
   fx.setPager = setPager;
   if (q.get('empty')) {
     const kept = [];
-    const syncEmpty = () => {
+    const none = el('tbody', {}, el('tr', {}, el('td', { class: 'TC', text: 'No mail' }))); // 空の一覧の文
+    fx.syncEmpty = () => {
       const empty = location.hash.startsWith(q.get('empty'));
       if (empty && !kept.length) {
         kept.push(...tbody.children);
         tbody.replaceChildren();
       } else if (!empty) tbody.append(...kept.splice(0));
       pager.style.display = empty ? 'none' : '';
+      if (empty) table.append(none);
+      else none.remove();
     };
-    addEventListener('hashchange', syncEmpty);
-    syncEmpty();
+    fx.syncEmpty();
   }
   // フォルダ欄の数 (0 なら数の要素がない)
   fx.setCount = (hash, n) => {
@@ -509,6 +513,41 @@
   });
 
   main.append(toolbar, pager, table, threadPane);
+  // フォルダやページを移ると、[role=main] が一覧ごと別の要素に替わる。スレッドを開いただけでは替わらない
+  const listPos = () => {
+    const parts = (location.hash || '#inbox').split('/');
+    const n = /^#(label|category|search)$/.test(parts[0]) ? 2 : 1;
+    const p = parts.slice(n).find((x) => /^p\d+$/.test(x));
+    return { folder: parts.slice(0, n).join('/'), page: p || 'p1', thread: parts.slice(n).some((x) => x && !/^p\d+$/.test(x)) };
+  };
+  let shownPos = listPos();
+  let swapTimer = 0;
+  const swapMain = () => {
+    const at = listPos();
+    if (at.folder === shownPos.folder && (at.thread || at.page === shownPos.page)) return;
+    shownPos = at;
+    const next = el('div', { role: 'main' });
+    next.append(...main.childNodes);
+    main.replaceWith(next);
+    main = next;
+    fx.syncEmpty?.();
+    const fill = Number(q.get('filldelay') || 0);
+    if (fill) {
+      const late = [...tbody.children];
+      tbody.replaceChildren();
+      pager.style.display = 'none';
+      setTimeout(() => {
+        tbody.append(...late);
+        pager.style.display = '';
+      }, fill);
+    }
+  };
+  addEventListener('hashchange', () => {
+    clearTimeout(swapTimer);
+    const ms = Number(q.get('swapdelay') || 0);
+    if (ms) swapTimer = setTimeout(swapMain, ms);
+    else swapMain();
+  });
   // 分割表示でないとき: 一覧の # に戻ると、一覧が出てスレッドの画面が消える。スレッドの # に戻ると、その行を開く
   if (q.get('nosplit'))
     addEventListener('hashchange', () => {

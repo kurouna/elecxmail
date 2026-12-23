@@ -598,10 +598,121 @@
             await go('#trash', '%trash');
             eq(mode(), '0/0/0', 'mode line');
             eq(line('%trash'), ':0/0/0', 'folder line');
-            eq(line('%inbox'), ':0/4/*', 'the folder before');
+            eq(line('%inbox'), ':0/4/1284', 'the folder before keeps the number last seen');
             await go('#inbox', '%inbox');
             eq(mode(), '0/4/1284', 'back');
             eq(line('%inbox'), ':0/4/1284', 'back, folder line');
+          },
+        },
+        // フォルダを移っても、Gmail が一覧を入れ替えるまで前のフォルダの一覧が残る。それを新しいフォルダのものとして出さない
+        ...['g', 'hash'].map((how) => ({
+          name: `count: the list and the number of the folder before are not shown as the new folder's (${how})`,
+          query: `swapdelay=600&hash=${encodeURIComponent('#all')}&empty=${encodeURIComponent('#inbox')}`,
+          async run() {
+            await until(() => mode()?.endsWith('/1284') && lines().length, 3000, () => mode());
+            const seen = new Set();
+            const look = () => {
+              if ($('.exm-summary .exm-mode').textContent.includes('%inbox')) seen.add(`${line('%inbox').split('/').pop()} ${mode().split('/').pop()} ${lines().length} ${$('.exm-summary-buf').textContent}`);
+            };
+            const mo = new MutationObserver(look);
+            mo.observe($('.exm'), { childList: true, subtree: true, characterData: true });
+            if (how === 'hash') location.hash = '#inbox';
+            else {
+              keys('g');
+              const input = await until(() => $('.exm-echo input'), 1000, 'prompt');
+              input.value = '%inbox';
+              key('Enter', {}, input);
+              look();
+              eq(lines().length, 0, 'no line to work on');
+              keys('d');
+              await sleep(200);
+              ok(echo().startsWith(t('opening', '%inbox')) || !echo().includes(t('done')), 'not done yet');
+            }
+            await until(() => mode() === '0/4/0' || mode() === '0/0/0', 3000, () => mode());
+            mo.disconnect();
+            for (const s of seen) ok(s.startsWith('* * 0 ' + t('waiting')) || s.startsWith('0 0 0 ' + t('noMessages')), s);
+            ok([...seen].some((s) => s.startsWith('*')), 'waited');
+          },
+        })),
+        {
+          name: 'count: a folder keeps the number last seen until it is opened again',
+          query: 'swapdelay=400',
+          async run() {
+            const { setPager } = window.FX;
+            eq(line('%all'), ':0/0/*', 'never opened');
+            await go('#all', '%all');
+            await until(() => mode().endsWith('/1284'), 3000, () => mode());
+            await go('#inbox', '%inbox');
+            await until(() => lines().length, 3000, 'inbox');
+            eq(line('%all'), ':0/0/1284', 'left');
+            setPager('1', '–', '14', ' / ', '77');
+            await until(() => line('%inbox').endsWith('/77'), 2000, () => line('%inbox'));
+            eq(line('%all'), ':0/0/1284', 'only the open folder changes');
+            location.hash = '#all';
+            await until(() => !lines().length, 2000, 'waiting');
+            eq(line('%all').split('/').pop(), '1284', 'the last number while it loads');
+            eq(mode().split('/').pop(), '1284', 'mode line while it loads');
+            await until(() => line('%all').endsWith('/77'), 3000, () => line('%all'));
+            eq(line('%inbox').split('/').pop(), '77', 'inbox');
+          },
+        },
+        {
+          name: 'count: a number Gmail shows itself wins over the one last seen, and is not kept when it goes',
+          async run() {
+            const { setCount } = window.FX;
+            await go('#snoozed', '%snoozed');
+            await go('#inbox', '%inbox');
+            eq(line('%snoozed'), ':0/0/1284', 'last seen');
+            setCount('#snoozed', 6);
+            await until(() => line('%snoozed') === ':0/0/6', 2000, () => line('%snoozed'));
+            setCount('#snoozed', 0);
+            await until(() => line('%snoozed') === ':0/0/*', 2000, () => line('%snoozed'));
+          },
+        },
+        {
+          name: 'count: from an empty folder, the next one is not shown as empty while it loads',
+          query: `swapdelay=600&filldelay=400&hash=${encodeURIComponent('#trash')}&empty=${encodeURIComponent('#trash')}`,
+          async run() {
+            await until(() => mode() === '0/0/0', 3000, () => mode());
+            location.hash = '#all';
+            await until(() => $('.exm-summary .exm-mode').textContent.includes('%all'), 2000, 'all');
+            while (!lines().length) {
+              eq(mode(), '0/0/*', 'number');
+              eq($('.exm-summary-buf').textContent, t('waiting'), 'text');
+              await sleep(50);
+            }
+            await until(() => mode().endsWith('/1284'), 2000, () => mode());
+          },
+        },
+        {
+          name: 'count: going back before the list changes shows the first folder at once',
+          query: 'swapdelay=800',
+          async run() {
+            const n = lines().length;
+            location.hash = '#sent';
+            await until(() => !lines().length, 2000, 'waiting');
+            location.hash = '#inbox';
+            await until(() => lines().length === n && mode() === '0/4/1284', 500, () => mode());
+          },
+        },
+        {
+          name: 'count: the next page is not shown with the lines of the page before',
+          query: 'swapdelay=600',
+          async run() {
+            const n = lines().length;
+            keys(']');
+            await until(() => !lines().length, 400, 'waiting');
+            await until(() => lines().length === n, 2000, 'page 2');
+          },
+        },
+        {
+          name: 'count: a list Gmail does not replace is shown in the end',
+          query: 'swapdelay=60000',
+          async run() {
+            const n = lines().length;
+            location.hash = '#sent';
+            await until(() => !lines().length, 2000, 'waiting');
+            await until(() => lines().length === n, 10000, 'shown');
           },
         },
         {
