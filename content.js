@@ -848,7 +848,7 @@
     const { buf } = ui.summary;
     if (!state.rows.length) {
       // 一覧をまだ読んでいなければ「待っています」、読んで空なら「メールはありません」
-      buf.replaceChildren(h('div', { class: 'exm-line exm-dim' }, state.folders.length && state.listFolder && !listWait ? t('noMessages') : t('waiting')));
+      buf.replaceChildren(h('div', { class: 'exm-line exm-dim' }, state.folders.length && state.rowsKey && !listWait ? t('noMessages') : t('waiting')));
     } else {
       buf.replaceChildren(
         ...state.rows.map((r, i) => {
@@ -1220,6 +1220,8 @@
     const hidden = !rowEls.length && !leaving && (threadOpen || ((state.returning || !!hash.thread) && folder === state.listFolder));
     // Gmail がまだ前の一覧を出しているか。同じ一覧に戻る途中なら、出している行と件数は正しいのでそのまま使う
     if (hidden) endListWait();
+    // メールの URL を直接開いたときは、一覧を一度も読んでいない。戻る先やモード行が受信トレイにならないように、フォルダだけ覚える
+    if (hidden && !state.listFolder) state.listFolder = folder;
     const loading = !hidden && listLoading(hash, rowEls);
     const keep = loading && folder === state.listFolder && (!!hash.thread || hash.page === state.listPage);
     // スレッドを開いて一覧が見えていないときは、件数の表示もスレッドのもの (何番目 / 全数) になるので、前の数のままにする

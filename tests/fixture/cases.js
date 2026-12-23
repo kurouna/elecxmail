@@ -980,9 +980,39 @@
             eq(echo(), t('syncFailed'), 'echo');
           },
         },
-        ...[''].map((query) => ({
-          name: `sync: s refreshes with a mail open, and the mail stays (${query})`,
-          query,
+        // メールの URL を直接開いた (メールを出したまま再読み込みした) ときは、一覧をまだ一度も読んでいない
+        ...['#all', '#label/Work', '#search/foo'].map((folder) => ({
+          name: `sync: with a mail opened from its URL, s refreshes its folder and goes back to the mail (${folder})`,
+          query: `nosplit=1&hash=${encodeURIComponent(`${folder}/t01`)}`,
+          async run() {
+            await until(() => $('.exm-message-buf .exm-hdr'), 3000, 'mail');
+            const mode = () => $('.exm-summary .exm-mode').textContent;
+            const name = folder === '#all' ? '%all' : folder === '#search/foo' ? '?foo' : '%Work';
+            ok(mode().includes(name), `mode line: ${mode()}`);
+            eq($('.exm-summary-buf').textContent, t('waiting'), 'the list is not read yet');
+            const went = [];
+            addEventListener('hashchange', () => went.push(location.hash));
+            keys('s');
+            await syncDone();
+            await until(() => location.hash === `${folder}/t01` && $('.thread h2'), 3000, () => location.hash);
+            eq(window.FX.syncs, 1, 'presses');
+            eq(went[0], folder, 'the list it went to');
+            ok(mode().includes(name), `mode line: ${mode()}`);
+            eq(lines().length, 14, 'the lines are read');
+          },
+        })),
+        {
+          name: 'sync: with a mail opened from its URL, q goes to the list of its folder',
+          query: `nosplit=1&hash=${encodeURIComponent('#all/t01')}`,
+          async run() {
+            await until(() => $('.exm-message-buf .exm-hdr'), 3000, 'mail');
+            keys('q');
+            await until(() => lines().length === 14, 3000, () => location.hash);
+            eq(location.hash, '#all', 'hash');
+          },
+        },
+        {
+          name: 'sync: s refreshes with a mail open, and the mail stays',
           async run() {
             await openMail();
             const hash = location.hash;
@@ -995,7 +1025,7 @@
             eq(inbox.clicks, 0, 'the folder link is not needed');
             ok($('.exm-message-buf .exm-hdr'), 'the mail stays');
           },
-        })),
+        },
         {
           name: 'sync: mail that arrives by s with a mail open is listed',
           async run() {
