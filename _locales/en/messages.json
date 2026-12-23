@@ -1005,6 +1005,9 @@
   "attachBlockedMark": {
     "message": "blocked"
   },
+  "tabOutdated": {
+    "message": "The extension was updated. Reload the Gmail tab"
+  },
   "askDropImages": {
     "message": "Images or file links in the body ($N$) will be lost when the text is copied to Gmail. Continue?",
     "placeholders": {

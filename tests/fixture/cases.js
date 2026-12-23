@@ -6553,6 +6553,28 @@
         await done(u, 1);
         eq(up().map((f) => f.name).join(), 'b.txt', 'only the new one');
       }, 'window');
+      // 拡張機能のファイルだけが新しくなり、Gmail のタブでは古い content.js が動いているとき
+      for (const kind of ['future', 'toString'])
+        add(`an operation that the Gmail tab does not know (${kind}) asks to reload the tab, without an error`, '', async (u) => {
+          const area = await u.open();
+          const errors = [];
+          const old = console.error;
+          console.error = (...a) => errors.push(a.join(' '));
+          window.FX.wire = (who, m) => {
+            if (who === 'win' && m.type === 'op') m.kind = kind;
+          };
+          choose(u, [mk('a.txt')]);
+          press(u);
+          await until(() => !area.readOnly && u.echo() !== t('attaching') && u.echo(), 4000, 'answered');
+          console.error = old;
+          ok(t('tabOutdated') && t('tabOutdated') !== 'tabOutdated', 'the message exists');
+          eq(u.echo(), t('tabOutdated'), 'told');
+          eq(errors.join(), '', 'no error');
+          eq(up().length + window.FX.sent + window.FX.closed + window.FX.discarded, 0, 'nothing done');
+          window.FX.wire = null;
+          press(u);
+          await done(u, 1);
+        }, 'window');
       add('C-g while the files are being read: nothing is attached, and the next one works', '', async (u) => {
         const area = await u.open();
         const proto = u.win().FileReader.prototype;

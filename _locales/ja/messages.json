@@ -1005,6 +1005,9 @@
   "attachBlockedMark": {
     "message": "添付できません"
   },
+  "tabOutdated": {
+    "message": "拡張機能が新しくなっています。Gmail のタブを再読み込みしてください"
+  },
   "askDropImages": {
     "message": "本文を書き写すと、本文の中の画像やファイルのリンク ($N$ 個) が消えます。続けますか?",
     "placeholders": {

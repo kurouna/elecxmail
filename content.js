@@ -3383,6 +3383,9 @@
   // 専用ウィンドウから頼まれた操作 (draft-link.js から、1 つずつ)
   async function windowOp(d, op) {
     state.cancel = false;
+    // 拡張機能を入れ直した後などで、専用ウィンドウの方が新しい
+    const known = ['attach', 'complete', 'save', 'back', 'send', 'kill', 'saveExit'];
+    if (!known.includes(op.kind)) return { ok: false, reason: 'outdated' };
     const outcome = async () => {
       if (op.kind === 'complete') {
         const cands = await gmailSuggest(d.root, op.token);

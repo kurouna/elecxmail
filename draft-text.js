@@ -269,6 +269,7 @@ const exmDraft = (() => {
     unreadable: 'attachUnreadable',
     uploading: 'attachUploading',
     blocked: 'attachBlocked',
+    outdated: 'tabOutdated',
   };
 
   // 書き写せなかったわけのうち、聞いて y なら進めてよいものの質問。ほかは空
