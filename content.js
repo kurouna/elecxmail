@@ -234,15 +234,36 @@
     return { id: mid ? `${tid}/${mid}` : tid, tid, mid };
   }
 
+  // 要素の文字。Gmail の絵文字は画像 (textContent や innerText に出ない) なので、文字として読む
+  const EMOJI = 'img[data-emoji][alt]';
+  function textOf(e) {
+    if (!e?.querySelector(EMOJI)) return e?.textContent || '';
+    return [...e.childNodes].map((n) => (n.nodeType === Node.TEXT_NODE ? n.data : n.nodeType !== Node.ELEMENT_NODE ? '' : n.matches(EMOJI) ? n.alt : textOf(n))).join('');
+  }
+
+  // 受信したメールの本文の文字。絵文字の画像がなければ innerText のまま。
+  // あれば 1 行ずつ読む (画面が変わるたびに呼ばれるので、本文が変わるまでは読んだものを使う)
+  const bodyTexts = new WeakMap();
+  function bodyText(e) {
+    const raw = e.innerText;
+    const marks = [...e.querySelectorAll(EMOJI)].map((i) => i.alt).join('');
+    if (!marks) return raw;
+    const known = bodyTexts.get(e);
+    if (known?.raw === raw && known.marks === marks) return known.text;
+    const text = visibleLines(e, true).join('\n');
+    bodyTexts.set(e, { raw, marks, text });
+    return text;
+  }
+
   function readRow(el) {
     const who = el.querySelector('.yW');
-    const from = (who?.textContent || '').replace(/\s*\(\d+\)\s*$/, '').replace(/\s+/g, ' ').trim();
+    const from = textOf(who).replace(/\s*\(\d+\)\s*$/, '').replace(/\s+/g, ' ').trim();
     const star = el.querySelector('td.apU [role="button"], td.apU [aria-label]');
     return {
       ...rowIds(el), // id (行の ID)、tid (スレッドの ID)、mid (最後のメールの ID)
       from,
-      subject: (el.querySelector('.bog')?.textContent || '').trim(),
-      snippet: (el.querySelector('.y2')?.textContent || '').replace(/^\s*-\s*/, '').trim(),
+      subject: textOf(el.querySelector('.bog')).trim(),
+      snippet: textOf(el.querySelector('.y2')).replace(/^\s*-\s*/, '').trim(),
       date: parseDate(el.querySelector('.xW span[title]')?.getAttribute('title')),
       count: (el.querySelector('.bx0')?.textContent || '').replace(/\D/g, ''),
       unread: el.classList.contains('zE'),
@@ -263,7 +284,7 @@
     const h2 = firstShown('h2.hP');
     if (!h2 || !r) return false;
     const tid = h2.getAttribute('data-legacy-thread-id');
-    if (!tid) return h2.textContent.trim() === r.subject;
+    if (!tid) return textOf(h2).trim() === r.subject;
     if (tid !== r.tid) return false;
     const scope = h2.closest('[role="main"]') || document;
     return !r.mid || !!scope.querySelector(`[data-legacy-message-id="${CSS.escape(r.mid)}"]`);
@@ -308,9 +329,9 @@
       const iX = open ? li.querySelector('.iX') : null;
       const clip = fullUrl(iX?.querySelector('a[href]')?.href);
       const full = clip && state.full.get(clip);
-      let text = open ? body.innerText.replace(/\n{3,}/g, '\n\n').trimEnd() : null;
+      let text = open ? bodyText(body).replace(/\n{3,}/g, '\n\n').trimEnd() : null;
       // 文字の表示では、Gmail の「[メッセージの一部が表示されています] メッセージ全体を表示」(押せない) を除く。代わりに案内を出す
-      if (text && iX) text = text.replace(iX.innerText.trim(), '').trimEnd();
+      if (text && iX) text = text.replace(bodyText(iX).trim(), '').trimEnd();
       return {
         clip,
         full: !!full,
@@ -319,7 +340,7 @@
         date: li.querySelector('.g3[title]')?.getAttribute('title') || '',
         body: text,
         el: open ? body : null, // HTML で表示するときに複製する本文の要素
-        snippet: (li.querySelector('.iA.g6, .g6')?.textContent || '').trim(),
+        snippet: textOf(li.querySelector('.iA.g6, .g6')).trim(),
         files: open ? receivedFiles(li) : [],
         ...(full && { body: full.text, el: full.el }),
       };
@@ -327,7 +348,7 @@
     // スレッドのラベル (件名の横の .hN)。隠れた別のスレッドの画面のものは見ない。Gmail のフォルダ (受信トレイ、カテゴリ) は除く (F と揃える)
     const ha = h2.closest('.ha') || h2.parentElement;
     const labels = [...(ha?.querySelectorAll('.hN[role="button"]') || [])].filter(shown).map((e) => e.textContent.trim()).filter((n) => n && !systemName(n));
-    return { subject: h2.textContent.trim(), tid: h2.getAttribute('data-legacy-thread-id') || '', messages, labels };
+    return { subject: textOf(h2).trim(), tid: h2.getAttribute('data-legacy-thread-id') || '', messages, labels };
   }
 
   // ! で未読にすると、Gmail はそのスレッドを閉じる (開き直すとまた既読になる)。
@@ -838,8 +859,8 @@
 
   // 書式のあるメールか。文字だけのメール (Gmail では div と br だけになる) は、HTML の表示でも端末風の文字で出す
   const RICH = 'table, img, style, font, b, strong, i, em, u, h1, h2, h3, h4, ul, ol, hr, blockquote, [style], [bgcolor], [color]';
-  // Gmail が足したもの (隠れた引用を開く「…」のボタンの画像など) は数えない
-  const isRich = (el) => [...el.querySelectorAll(RICH)].some((x) => !x.closest('[role="button"], .ajR'));
+  // Gmail が足したもの (隠れた引用を開く「…」のボタンの画像など) と、絵文字の画像は数えない
+  const isRich = (el) => [...el.querySelectorAll(RICH)].some((x) => !x.matches(EMOJI) && !x.closest('[role="button"], .ajR'));
 
   // Gmail が表示した本文の要素を複製して、メッセージ欄に置く (innerHTML は使わない)。
   // Gmail の操作に使う属性やボタンは外し、リンクは新しいタブで開く
@@ -918,6 +939,7 @@
         return;
       }
       if (n.nodeType !== Node.ELEMENT_NODE || /^(STYLE|SCRIPT|HEAD|TITLE)$/.test(n.tagName)) return;
+      if (n.matches(EMOJI)) out += n.alt;
       if (n.tagName === 'BR') out += '\n';
       const block = BLOCK.test(n.tagName);
       if (block) out += '\n';
@@ -2609,8 +2631,8 @@
   // 改行に数えるので、署名の前などに空行が増えてしまう。
   // 引用 (blockquote) の中の各行には "> " を付ける。入れ子の引用は ">> " のように重ねる
   const NOT_TEXT = '[contenteditable="false"], [aria-hidden="true"], [data-placeholder]'; // 空のときに出る案内など
-  const EMOJI = 'img[data-emoji][alt]'; // Gmail の絵文字は画像。文字として読む
-  function visibleLines(root) {
+  // received: 受信したメール (引用に印を付けず、除く要素もない)
+  function visibleLines(root, received = false) {
     const lines = [];
     let cur = '';
     let open = false; // 書きかけの行がある
@@ -2653,7 +2675,7 @@
         cur += n.alt;
         return;
       }
-      if (n.nodeType !== Node.ELEMENT_NODE || n.matches(NOT_TEXT)) return;
+      if (n.nodeType !== Node.ELEMENT_NODE || (!received && n.matches(NOT_TEXT))) return;
       if (n.tagName === 'BR') {
         start();
         cur = cur.replace(/ $/, '');
@@ -2667,7 +2689,7 @@
         end();
         if (n.tagName === 'P') gap = true;
       }
-      if (n.tagName === 'BLOCKQUOTE') {
+      if (n.tagName === 'BLOCKQUOTE' && !received) {
         const quoted = visibleLines(n);
         while (quoted.length && !quoted.at(-1).trim()) quoted.pop();
         for (const l of quoted) {
@@ -2693,8 +2715,8 @@
   // 本文の入力欄の文字。空のときに出る案内 (「/ を押して文書作成サポートを利用する」など) は除く。
   // 引用は、Wanderlust の引用と同じく行の頭に "> " を付けて見せる
   function editorText(editor) {
-    if (!editor.textContent.trim()) return '';
-    return visibleLines(editor).join('\n').replace(/\n+$/, '');
+    const text = visibleLines(editor).join('\n').replace(/\n+$/, '');
+    return text.trim() ? text : '';
   }
 
   // 宛先の欄を、バッファに書いたとおりにそろえる

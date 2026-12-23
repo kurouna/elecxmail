@@ -6366,6 +6366,68 @@
       },
     },
     {
+      name: 'emoji: a body of emoji only is read, and a change to emoji only is noticed',
+      async run() {
+        const html = window.FX.composeHtml;
+        const el = window.FX.el;
+        const smile = () => el('img', { 'data-emoji': 'x', alt: '\u{1F600}', width: 20, height: 20 });
+        try {
+          window.FX.composeHtml = (ed) => ed.replaceChildren(el('div', {}, smile()));
+          const area = await newDraft();
+          ok(area.value.includes('\u{1F600}'), 'emoji');
+          setText(area, `${area.value}ours`);
+          composeBody().replaceChildren(el('div', {}, smile(), smile()));
+          C('x', area);
+          C('s', area);
+          await until(() => $('.exm-prompt')?.textContent.startsWith(t('askOverwrite')), 4000, () => `asks (${echo()})`);
+          answer('y');
+          await until(() => echo() === t('draftSaved'), 4000, () => `saved (${echo()})`);
+          ok(composeBody().innerText.includes('\u{1F600}'), 'written');
+        } finally {
+          window.FX.composeHtml = html;
+        }
+      },
+    },
+    {
+      name: 'emoji: a body with only blank lines is still empty',
+      async run() {
+        const html = window.FX.composeHtml;
+        const el = window.FX.el;
+        try {
+          const blank = () => el('div', { text: '\u00a0' });
+          window.FX.composeHtml = (ed) => ed.replaceChildren(blank(), el('div', {}, el('br')), blank());
+          const area = await newDraft();
+          ok(!area.value.includes('\u00a0') && !area.value.endsWith('\n\n\n'), JSON.stringify(area.value));
+        } finally {
+          window.FX.composeHtml = html;
+        }
+      },
+    },
+    {
+      name: 'emoji: emoji images are shown as text in the list, the headers and the body of a received mail',
+      async run() {
+        const el = window.FX.el;
+        const smile = () => el('img', { 'data-emoji': 'x', alt: '\u{1F600}', width: 20, height: 20 });
+        const seen = (e) => e.getClientRects().length > 0;
+        keys('SPC');
+        await until(() => $('.exm-text'), 3000, 'mail');
+        $('tr.zA .bog').append(' ', smile());
+        $$('h2.hP').find(seen).append(' ', smile());
+        const box = $$('.thread .a3s').find(seen);
+        box.replaceChildren(el('div', {}, 'nice ', smile(), ' day'), el('div', { text: 'next line' }));
+        await until(() => lines()[0].textContent.includes('\u{1F600}'), 3000, 'list');
+        await until(() => $$('.exm-hdr').some((e) => e.textContent.startsWith('Subject') && e.textContent.includes('\u{1F600}')), 3000, 'header');
+        const texts = () => $$('.exm-text').map((e) => e.textContent);
+        await until(() => texts().includes('nice \u{1F600} day'), 3000, () => `body (${texts()})`);
+        ok(texts().includes('next line') && !$('.exm-html'), 'a mail of text only is shown as text');
+        // 書式のあるメールは HTML で出し、M で文字にする
+        box.append(el('blockquote', {}, el('div', { text: 'quoted' })));
+        await until(() => $('.exm-html img[data-emoji]'), 3000, 'HTML');
+        keys('M');
+        await until(() => texts().includes('nice \u{1F600} day') && texts().includes('quoted'), 3000, () => `text (${texts()})`);
+      },
+    },
+    {
       name: 'attach: a keeps the folded quote and what follows it, so its images are not asked about',
       query: 'quoteimg=1',
       async run() {
