@@ -45,7 +45,7 @@
     "message": "Move the cursor (n/p in the summary also shows the message)"
   },
   "help_unread": {
-    "message": "Next / previous unread message"
+    "message": "Next / previous unread message (folder with unread mail in the folder pane)"
   },
   "help_show": {
     "message": "Open the folder / show the message"
@@ -917,6 +917,47 @@
   },
   "partHint": {
     "message": "To open or save it, go back to Gmail with `"
+  },
+  "noMoreUnreadFolder": {
+    "message": "No more folders with unread mail"
+  },
+  "alreadyRead": {
+    "message": "Already read"
+  },
+  "noUnread": {
+    "message": "No unread messages on this page"
+  },
+  "markingRead": {
+    "message": "Marking as read..."
+  },
+  "markingUnread": {
+    "message": "Marking as unread..."
+  },
+  "starring": {
+    "message": "Adding stars..."
+  },
+  "unstarring": {
+    "message": "Removing stars..."
+  },
+  "help_lineBack": {
+    "message": "Scroll the message back by one line (the reverse of Enter)"
+  },
+  "help_targetFlags": {
+    "message": "Mark * lines as unread / as read / add stars / remove stars"
+  },
+  "help_read": {
+    "message": "Mark as read / mark all on this page as read (asks y or n)"
+  },
+  "help_reedit": {
+    "message": "In %drafts, go on writing the saved draft"
+  },
+  "askReadAll": {
+    "message": "Mark all unread messages on this page ($N$) as read?",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      }
+    }
   },
   "attachNote": {
     "message": "[Attached $N$: $NAMES$]",

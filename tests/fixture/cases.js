@@ -6366,6 +6366,226 @@
       },
     },
     {
+      name: 'wl: N and P in the folder pane go to folders with unread mail',
+      async run() {
+        const F = window.FX.data.folders;
+        const cur = () => $$('.exm-folder-buf [data-i]').findIndex((e) => e.classList.contains('exm-cur'));
+        const unread = F.map(([hash, n], i) => (n && hash !== '#drafts' ? i : -1)).filter((i) => i >= 0);
+        ok(unread.length > 1, 'the fixture has two folders with unread mail');
+        keys('Tab');
+        await sleep(100);
+        eq(cur(), unread[0], 'starts at the inbox');
+        for (const i of unread.slice(1)) {
+          keys('N');
+          eq(cur(), i, 'next');
+        }
+        keys('N');
+        eq(cur(), unread.at(-1), 'stays');
+        eq(echo(), t('noMoreUnreadFolder'), 'told');
+        for (const i of unread.slice(0, -1).reverse()) {
+          keys('P');
+          eq(cur(), i, 'previous');
+        }
+        keys('P');
+        eq(echo(), t('noMoreUnreadFolder'), 'told');
+      },
+    },
+    {
+      name: 'wl: - and M-Enter scroll the mail back by a line',
+      async run() {
+        keys('-');
+        await until(() => $('.exm-message-buf .exm-hdr'), 3000, '- shows the mail first');
+        const buf = $('.exm-message-buf');
+        buf.style.flex = 'none';
+        buf.style.height = '60px';
+        buf.scrollTop = 0;
+        key('Enter');
+        key('Enter');
+        const two = buf.scrollTop;
+        ok(two > 0, 'down');
+        keys('-');
+        ok(buf.scrollTop > 0 && buf.scrollTop < two, `one line back (${two} -> ${buf.scrollTop})`);
+        ok(key('Enter', { altKey: true }).defaultPrevented, 'M-Enter is taken');
+        ok(buf.scrollTop < 2, `back (${buf.scrollTop})`);
+      },
+    },
+    {
+      name: 'wl: R marks the mail as read and does not toggle',
+      async run() {
+        const rows = $$('[role=main] tr.zA');
+        const i = rows.findIndex((r) => r.classList.contains('zE'));
+        for (let n = 0; n < i; n++) keys('j');
+        keys('R');
+        await until(() => !rows[i].classList.contains('zE'), 2000, 'read');
+        await sleep(400);
+        const ops = window.FX.readOps.length;
+        keys('R');
+        await sleep(400);
+        eq(window.FX.readOps.length, ops, 'not pressed again');
+        ok(!rows[i].classList.contains('zE'), 'still read');
+        eq(echo(), t('alreadyRead'), 'told');
+      },
+    },
+    {
+      name: 'wl: m ! / m R / m $ work on the lines with * and take the mark away',
+      async run() {
+        const rows = $$('[role=main] tr.zA');
+        const un = (i) => rows[i].classList.contains('zE');
+        const star = (i) => !!rows[i].querySelector('.T-KT-Jp');
+        const others = rows.slice(3).map((r) => r.className);
+        const mark = async () => {
+          keys('m a');
+          for (const _ of rows) keys('k');
+          for (let i = 0; i < 3; i++) keys('j');
+          for (let i = 3; i < rows.length; i++) keys('u j');
+          eq(tmarks().filter((m) => m.trim() === '*').length, 3, 'three lines');
+        };
+        const run = async (seq, label) => {
+          keys(seq);
+          await until(() => echo() === t(label) + t('done'), 6000, () => `${seq} (${echo()})`);
+          eq(tmarks().filter((m) => m.trim()).length, 0, 'marks gone');
+        };
+        await mark();
+        await run('m !', 'markingUnread');
+        ok(un(0) && un(1) && un(2), 'unread');
+        await mark();
+        await run('m R', 'markingRead');
+        ok(!un(0) && !un(1) && !un(2), 'read');
+        const ops = window.FX.readOps.length;
+        await mark();
+        await run('m R', 'markingRead');
+        eq(window.FX.readOps.length, ops, 'read lines are left alone');
+        await mark();
+        await run('m $', 'starring');
+        ok(star(0) && star(1) && star(2), 'starred, also the one that was starred');
+        await mark();
+        await run('C-u m $', 'unstarring');
+        ok(!star(0) && !star(1) && !star(2), 'star removed');
+        eq(rows.slice(3).map((r) => r.className).join(), others.join(), 'other lines are untouched');
+        keys('m R');
+        eq(echo(), t('noTargets'), 'no marks');
+      },
+    },
+    {
+      name: 'wl: m ! on the shown mail keeps it on the screen, and lines with d keep their mark',
+      async run() {
+        keys('SPC');
+        await until(() => $('.exm-message-buf .exm-hdr'), 3000, 'shown');
+        await sleep(300);
+        keys('j d k k *');
+        const shownText = $('.exm-message-buf').textContent;
+        keys('m !');
+        await until(() => echo() === t('markingUnread') + t('done'), 4000, () => echo());
+        await sleep(500);
+        ok($$('[role=main] tr.zA')[0].classList.contains('zE'), 'unread');
+        eq($('.exm-message-buf').textContent, shownText, 'still readable');
+        eq(tmarks().map((m) => m.trim()).filter(Boolean).join(), 'd', 'd stays');
+      },
+    },
+    {
+      name: 'wl: a line that Gmail does not change keeps its * and is told',
+      query: 'readdead=t02',
+      async run() {
+        const rows = $$('[role=main] tr.zA');
+        const i = rows.findIndex((r) => r.dataset.id === 't02');
+        const seq = rows[i].classList.contains('zE') ? 'm R' : 'm !';
+        keys('m a');
+        keys(seq);
+        await until(() => echo() === t('execFailed', '1'), 8000, () => echo());
+        eq(tmarks().map((m) => m.trim()).filter(Boolean).join(), '*', 'one mark stays');
+        eq(tmarks().findIndex((m) => m.trim() === '*'), i, 'on that line');
+      },
+    },
+    {
+      name: 'wl: c marks all lines as read after y, n does nothing',
+      async run() {
+        const n = () => $$('[role=main] tr.zE').length;
+        const all = n();
+        ok(all > 1, 'unread lines');
+        keys('c');
+        await until(() => $('.exm-prompt')?.textContent.startsWith(t('askReadAll', String(all))), 2000, () => `asks (${echo()})`);
+        answer('n');
+        eq(n(), all, 'untouched');
+        keys('c');
+        answer('y');
+        await until(() => echo() === t('markingRead') + t('done'), 8000, () => echo());
+        eq(n(), 0, 'all read');
+        eq(window.FX.readOps.length, all, 'each once');
+        keys('c');
+        eq(echo(), t('noUnread'), 'nothing left');
+        ok(!$('.exm-echo input'), 'does not ask');
+      },
+    },
+    {
+      name: 'wl: C-g stops c after the current line, other keys wait',
+      query: 'readdelay=400',
+      async run() {
+        const n = () => $$('[role=main] tr.zE').length;
+        const all = n();
+        keys('c');
+        answer('y');
+        await sleep(100);
+        keys('j d');
+        keys('C-g');
+        await until(() => echo() === t('quit'), 3000, () => echo());
+        await sleep(900);
+        eq(n(), all - 1, 'one line only');
+        eq(tmarks().filter((m) => m.trim()).length, 0, 'd was not taken');
+        ok(lines()[0].classList.contains('exm-cur'), 'j was not taken');
+      },
+    },
+    {
+      name: 'wl: c and R are keys of the summary',
+      async run() {
+        keys('Tab');
+        await sleep(100);
+        for (const k of ['c', 'R']) {
+          keys(k);
+          eq(echo(), t('summaryOnly'), k);
+        }
+        eq(window.FX.readOps.length, 0, 'nothing done');
+      },
+    },
+    ...['', 'dw=1&'].map((q) => ({
+      name: `${q ? 'win: ' : ''}wl: E in %drafts opens the saved draft again`,
+      query: `${q}drafts=1`,
+      async run() {
+        location.hash = '#drafts';
+        await until(() => $$('.exm-mode').some((e) => e.textContent.includes('%drafts')), 3000, 'drafts');
+        keys('j E');
+        const area = q ? await winReady() : await until(() => ta(), 5000, () => `draft (${echo()})`);
+        const v = area.value;
+        ok(v.includes('saved@example.com') && v.includes('saved body'), v);
+        ok(v.includes(`Subject: ${window.FX.data.rows[1].subject}`), 'the mail of the line');
+        eq(v.slice(area.selectionStart).trimEnd(), 'saved body', 'the cursor is at the body');
+        setText(area, `${v}more`);
+        cc('z', area);
+        await until(() => window.FX.closed, 6000, 'saved');
+        ok(window.FX.closedText.includes('saved body') && window.FX.closedText.includes('more'), 'both texts');
+      },
+    })),
+    {
+      name: 'wl: E in %drafts opens a saved reply that Gmail shows in its thread',
+      query: 'drafts=thread&popdelay=600',
+      async run() {
+        location.hash = '#drafts';
+        await until(() => $$('.exm-mode').some((e) => e.textContent.includes('%drafts')), 3000, 'drafts');
+        keys('E');
+        const area = await until(() => ta(), 6000, () => `draft (${echo()})`);
+        ok(area.value.includes(`Subject: Re: ${window.FX.data.rows[0].subject}`), area.value);
+        ok($('.compose').matches('[role=dialog]'), 'in a compose window');
+      },
+    },
+    {
+      name: 'wl: E outside %drafts still expands the thread',
+      query: 'drafts=1',
+      async run() {
+        keys('E');
+        await sleep(300);
+        ok(!ta() && !$('.compose'), 'no draft');
+      },
+    },
+    {
       name: 'emoji: a body of emoji only is read, and a change to emoji only is noticed',
       async run() {
         const html = window.FX.composeHtml;

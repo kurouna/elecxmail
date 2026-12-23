@@ -45,7 +45,7 @@
     "message": "カーソルを動かす (サマリでは n/p でメールも表示)"
   },
   "help_unread": {
-    "message": "次 / 前の未読メール"
+    "message": "次 / 前の未読メール (フォルダ欄では未読のあるフォルダ)"
   },
   "help_show": {
     "message": "フォルダを開く / メールを表示"
@@ -917,6 +917,47 @@
   },
   "partHint": {
     "message": "開く・保存するには、` で Gmail の画面に戻ってください"
+  },
+  "noMoreUnreadFolder": {
+    "message": "この先に未読のあるフォルダはありません"
+  },
+  "alreadyRead": {
+    "message": "もう既読です"
+  },
+  "noUnread": {
+    "message": "表示中のページに未読メールはありません"
+  },
+  "markingRead": {
+    "message": "既読にしています..."
+  },
+  "markingUnread": {
+    "message": "未読にしています..."
+  },
+  "starring": {
+    "message": "スターを付けています..."
+  },
+  "unstarring": {
+    "message": "スターを外しています..."
+  },
+  "help_lineBack": {
+    "message": "メールを 1 行戻す (Enter の逆)"
+  },
+  "help_targetFlags": {
+    "message": "* の行をまとめて未読 / 既読にする / スターを付ける / 外す"
+  },
+  "help_read": {
+    "message": "既読にする / 表示中のページをすべて既読にする (y で確かめる)"
+  },
+  "help_reedit": {
+    "message": "%drafts で、保存した下書きの続きを書く"
+  },
+  "askReadAll": {
+    "message": "表示中のページの未読メール ($N$ 件) をすべて既読にしますか?",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      }
+    }
   },
   "attachNote": {
     "message": "[添付 $N$: $NAMES$]",

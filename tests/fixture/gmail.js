@@ -22,6 +22,10 @@
 //                    (その 0.6 倍の時に、インラインの入力欄が先に消える。本物の Gmail では、添付のある転送で約 6 秒かかる)
 //   nopop=1          popdelay と一緒に。インラインの入力欄が消えた後、作成ウィンドウが出ない
 //   quoteimg=1       返信の引用の中と、引用の後ろに画像がある
+//   drafts=1         #drafts の行を押すと、書きかけのメールが作成ウィンドウで開く
+//   drafts=thread    #drafts の行を押すと、スレッドが開いて、その中に書きかけの返信の入力欄が出る (popdelay と一緒に)
+//   readdead=t02     その行の既読 / 未読のボタンが効かない
+//   readdelay=ms     既読 / 未読のボタンが、ms だけ遅れて効く
 //   deaf=1           送信ボタンを押しても送れない (作成ウィンドウが残る)
 //   hash=#...        Gmail を開いたときの # (エンコードして渡す)
 //   pickdefault=tomorrow  「日付と時間を選択」の日付の欄に、最初から明日の日付を入れる (夜遅くの Gmail)
@@ -101,6 +105,7 @@
   const tbody = el('tbody');
   const slow = Number(q.get('slow') || 0);
   const rows = q.get('evil') ? [...D.rows, { id: 'tevil', from: 'Evil Sender', subject: 'Evil HTML', snippet: 'evil', at: [12, 14, 9, 0], thread: 'evil' }] : D.rows;
+  fx.readOps = [];
   rows.forEach((r, i) => {
     const noDate = String(i) === q.get('nodate');
     const tr = el(
@@ -124,6 +129,9 @@
       li.addEventListener('click', (ev) => {
         ev.stopPropagation();
         if (li.classList.contains('brr')) {
+          fx.readOps.push(r.id);
+          if (q.get('readdead') === r.id) return;
+          if (q.get('readdelay')) return setTimeout(() => setUnread(r, tr, !r.unread), Number(q.get('readdelay')));
           setUnread(r, tr, !r.unread);
           // Gmail と同じく、開いているスレッドを未読にすると、そのスレッドを閉じる (少し遅れて)
           if (r.unread && openRow?.r === r)
@@ -140,7 +148,14 @@
         else tr.remove();
       });
     }
+    tr.querySelector('td.apU [role="button"]').addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const b = ev.currentTarget;
+      const on = b.classList.toggle('T-KT-Jp');
+      b.setAttribute('aria-label', on ? (lang === 'ja' ? 'スター付き' : 'Starred') : lang === 'ja' ? 'スターなし' : 'Not starred');
+    });
     tr.addEventListener('click', () => {
+      if (q.get('drafts') && location.hash.startsWith('#drafts')) return openSaved(r, tr);
       const wait = Number(q.get('opendelay') || 0);
       if (wait) setTimeout(() => openThread(r, tr), wait);
       else openThread(r, tr);
@@ -698,6 +713,20 @@
       input.value = '';
     });
     return box;
+  }
+  // 「下書き」の行を押したとき
+  function openSaved(r, tr) {
+    if (q.get('drafts') === 'thread') {
+      openThread(r, tr);
+      return openCompose({ to: [r.from, 'saved@example.com'], subject: `Re: ${r.subject}`, quote: 'old', attr: 'someone' });
+    }
+    openCompose();
+    const box = [...document.querySelectorAll('.compose')].at(-1);
+    const to = box.querySelector('[name="to"] input');
+    to.value = 'saved@example.com';
+    to.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    box.querySelector('input[name="subjectbox"]').value = r.subject;
+    box.querySelector('.Am').replaceChildren(el('div', { text: 'saved body' }));
   }
   function openCompose(reply, popped = false) {
     const popdelay = !popped && reply ? Number(q.get('popdelay')) : 0;

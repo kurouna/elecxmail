@@ -38,12 +38,13 @@ These are the keys for the mail list and messages. For drafts, see [Drafts](#dra
 |---|---|
 | `j` `k` / `↓` `↑` | Move the cursor |
 | `n` `p` | Show the next / previous message (moves the cursor in the folder pane) |
-| `N` `P` | Show the next / previous unread message (moves the cursor in the folder pane) |
+| `N` `P` | Show the next / previous unread message (goes to a folder with unread mail in the folder pane) |
 | `Space` | Show the message; if shown, scroll, and go to the next one at the end |
 | `Backspace` / `Shift+Space` | Scroll up |
 | `C-v` | Scroll down one screen |
 | `C-g` | Quit the input or action (stops the rest of `x`) |
 | `Enter` | Open the folder / show the message (scrolls one line if shown) |
+| `-` / `M-Enter` | Scroll the message back by one line |
 | `<` `>` | Top / bottom of the message |
 | `q` | Back to the folder pane |
 | `Tab` `S-Tab` | Switch between the folder and summary panes |
@@ -64,11 +65,14 @@ These are the keys for the mail list and messages. For drafts, see [Drafts](#dra
 | `x` | Execute the marks |
 | `u` / `U` | Unmark this line / unmark lines by mark |
 | `m d` `m o` `m O` `m z` | Turn `*` lines into `d` / `o` / `O` / `z` |
+| `m !` / `m R` / `m $` | Mark `*` lines as unread / as read / star them right away (`C-u m $` removes the stars) |
 | `m a` / `m u` | Mark all lines with `*` / remove all marks |
 | `!` | Toggle read / unread (the mail on the screen stays readable) |
+| `R` | Mark as read |
+| `c` | Mark all mail on this page as read (asks y or n) |
 | `$` | Toggle star |
 | `C-/` (`C-_`) | Undo the last action (Gmail's Undo) |
-| `E` | Expand all messages in the thread |
+| `E` | Expand all messages in the thread (in `%drafts`, go on writing the saved draft) |
 | `M` | Switch between HTML and plain text |
 | `.` | Show the whole of a long message that Gmail clipped |
 | `s` | Refresh |
@@ -151,7 +155,7 @@ Sounds good. See you on Tuesday!
 |---|---|
 | `C-c C-c` | Send (answer with a single `y` or `n`) |
 | `C-c C-k` | Discard the draft (type `yes` or `no` and Enter) |
-| `C-c C-z` | Save the draft and close it |
+| `C-c C-z` | Save the draft and close it (go on with `E` in `%drafts`) |
 | `C-x }` `C-x {` `C-x ^` | Make the draft pane wider / narrower / taller |
 | `C-x C-s` | Save the draft |
 | `` C-c ` `` | Copy the draft into the compose window and go back to Gmail |
@@ -200,7 +204,7 @@ Drafts open in a window without tabs, where these keys work. Turn off "Open draf
 - While the window is open you can read the list and other mail in the Gmail tab. `w` brings the draft window to the front.
 - When saving or completing an address takes long, `C-g` stops waiting.
 - The key list (`?` and `C-?`) shows these editing keys too, unless this setting is off.
-- Closing the window saves the text to Drafts in Gmail (same as `C-c C-z`). The next `w` or `a` starts a new mail or reply. To go on writing the saved one, open it from Drafts on the Gmail screen.
+- Closing the window saves the text to Drafts in Gmail (same as `C-c C-z`). The next `w` or `a` starts a new mail or reply. To go on writing the saved one, press `E` on its line in `%drafts`.
 - After going back to Gmail with `` ` `` or `` C-c ` ``, return to the terminal screen and press `w` to go on writing. `a` or `f` saves the unfinished draft first, then starts the reply or forward.
 - If the draft cannot be saved, the text is kept and you are told. `w` opens it again.
 - To yank text copied in other apps with `C-y`, press "Allow reading the clipboard" in the options (`C-v` pastes without it). Without it, `C-y` still yanks what you killed in the draft. Killed text also goes to the system clipboard, so you can paste it in other apps.
