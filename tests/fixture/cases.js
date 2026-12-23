@@ -77,6 +77,20 @@
 
   // ---- 下書きの専用ウィンドウ (dw=1。ページの中の iframe) ----
   const W = () => window.FX.win;
+  // 専用ウィンドウの「非表示か」「フォーカスがあるか」を差し替える
+  const fakeLook = () => {
+    let hidden = false;
+    let focused = true;
+    const doc = W().document;
+    Object.defineProperty(doc, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') });
+    doc.hasFocus = () => focused;
+    return {
+      set(h, f) {
+        [hidden, focused] = [h, f];
+        doc.dispatchEvent(new (W().Event)('visibilitychange'));
+      },
+    };
+  };
   const w$ = (s) => W()?.document.querySelector(s);
   const wta = () => w$('.exm-draft');
   const wecho = () => w$('.exm-echo')?.textContent || '';
@@ -3500,6 +3514,102 @@
         ok(!window.FX.place, 'other windows and maximized are not');
         window.FX.onBounds({ id: 9, state: 'normal', ...b });
         eq(JSON.stringify(window.FX.place), JSON.stringify({ draftWindowPlace: b }), 'saved');
+      },
+    },
+    {
+      name: 'win: a window left unpainted is nudged by one pixel, without taking the focus or saving the place',
+      query: 'dw=1',
+      async run() {
+        await winDraft();
+        const look = fakeLook();
+        look.set(true, true);
+        await until(() => window.FX.sizes.length >= 2, 4000, 'nudged');
+        eq(JSON.stringify(window.FX.sizes.slice(0, 2)), '[{"height":721},{"height":720}]', 'one pixel more, then back, and nothing else');
+        eq(window.FX.fronted.join(), '', 'the focus is not taken');
+        ok(!window.FX.place, 'the place is not saved');
+        // 裏にある間も同じ状態に見えるので、直るまで続ける
+        await until(() => window.FX.sizes.length >= 4, 4000, 'again while it is still unpainted');
+        look.set(false, true);
+        await sleep(100);
+        const n = window.FX.sizes.length;
+        await sleep(2300);
+        eq(window.FX.sizes.length, n, 'stops when painted');
+        window.FX.onBounds({ ...window.FX.bounds, left: 50 });
+        eq(window.FX.place.draftWindowPlace.left, 50, 'moved by the user: saved');
+      },
+    },
+    {
+      name: 'win: rounding of the window size does not add up over many nudges',
+      query: 'dw=1',
+      async run() {
+        await winDraft();
+        window.FX.sizeGate = (info) => (info.height += 1); // 拡大率のために 1 大きくなる画面
+        fakeLook().set(true, true);
+        await until(() => window.FX.sizes.length >= 6, 6000, 'nudged three times');
+        ok(window.FX.sizes.every((s) => s.height <= 722), `no drift (${window.FX.sizes.map((s) => s.height)})`);
+        ok(!window.FX.place, 'the place is not saved');
+      },
+    },
+    {
+      name: 'win: ordinary hiding, and the moment of coming back, do not nudge the window',
+      query: 'dw=1',
+      async run() {
+        await winDraft();
+        const look = fakeLook();
+        look.set(true, false); // 隠れた、最小化した
+        await sleep(1300);
+        for (let i = 0; i < 8; i++) {
+          look.set(true, true); // 手前に戻る瞬間は、フォーカスが先に来る
+          W().dispatchEvent(new (W().Event)('focus'));
+          await sleep(30);
+          look.set(false, true);
+          await sleep(150);
+          look.set(true, false);
+          await sleep(120);
+        }
+        look.set(false, false); // 見えているが、ほかのウィンドウで打っている
+        await sleep(1300);
+        eq(window.FX.sizes.length, 0, 'not touched');
+      },
+    },
+    {
+      name: 'win: a maximized or minimized window is not nudged, nor is one with an IME conversion',
+      query: 'dw=1',
+      async run() {
+        await winDraft();
+        const area = wta();
+        const compose = (type) => area.dispatchEvent(new (W().CompositionEvent)(type, { bubbles: true }));
+        fakeLook().set(true, true);
+        for (const state of ['maximized', 'minimized', 'fullscreen']) {
+          window.FX.bounds.state = state;
+          await sleep(2300);
+          eq(window.FX.sizes.length, 0, state);
+        }
+        compose('compositionstart');
+        window.FX.bounds.state = 'normal';
+        await sleep(2300);
+        eq(window.FX.sizes.length, 0, 'converting');
+        compose('compositionend');
+        // 長く隠れたページのタイマーは 1 分に 1 回まで減るので、キーを打ったらすぐに動かす
+        key('a', {}, area);
+        await until(() => window.FX.sizes.length === 2, 300, 'the next key nudges it at once');
+      },
+    },
+    {
+      name: 'win: a nudge that fails leaves the draft as it is and is tried again',
+      query: 'dw=1',
+      async run() {
+        await winDraft();
+        const text = wta().value;
+        window.FX.sizeGate = () => {
+          throw new Error('Tabs cannot be edited right now');
+        };
+        fakeLook().set(true, true);
+        await until(() => window.FX.sizes.length, 4000, 'tried');
+        window.FX.sizeGate = null;
+        await until(() => window.FX.bounds.height === 720 && window.FX.sizes.length >= 3, 4000, 'tried again');
+        eq(wta().value, text, 'the draft is kept');
+        eq(window.FX.unhandled.join(), '', 'no error left');
       },
     },
     {

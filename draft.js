@@ -1023,9 +1023,52 @@
   // 動かした場所と大きさを覚えて、次に開くときに使う (background.js)
   self.then(({ id }) =>
     chrome.windows.onBoundsChanged.addListener(({ id: moved, state, left, top, width, height }) => {
-      if (moved === id && state === 'normal') chrome.storage.local.set({ draftWindowPlace: { left, top, width, height } });
+      if (moved !== id || state !== 'normal' || isNudged({ left, top, width, height })) return;
+      chrome.storage.local.set({ draftWindowPlace: { left, top, width, height } });
     }),
   );
+
+  // ---------- 真っ白なウィンドウを描かせる ----------
+
+  // Windows の Chrome は、ほかのアプリの裏で開いたウィンドウを、手前に出しても隠れているとみなしたままにすることがある。
+  // 中身は白いままで、ファイルを選ぶ画面も開かない。大きさを 1 ピクセル変えて戻すと、Chrome が見直す。
+  // このとき、ページは「非表示なのにフォーカスがある」。手前に戻る瞬間 (0.03 秒ほど) にもそうなるので、続いたときだけ動かす。
+  // 裏にある間も同じに見え、手前に出ても知らせは来ないので、直るまで続ける
+  const STUCK_MS = 900;
+  let stuckSince = 0;
+  let composing = false;
+  let nudging = false;
+  let home = null; // 動かす前の場所と大きさ
+
+  // 1 ピクセル動かした分か。画面の拡大率による丸めも含める
+  const isNudged = (b) => !!home && ['left', 'top', 'width'].every((k) => b[k] === home[k]) && Math.abs(b.height - home.height) <= 2;
+
+  async function nudge() {
+    nudging = true;
+    try {
+      const { id } = await self;
+      const { state, left, top, width, height } = await chrome.windows.get(id);
+      if (state !== 'normal') return; // 最大化を解いてしまう
+      if (!isNudged({ left, top, width, height })) home = { left, top, width, height }; // 丸めの誤差を積もらせない
+      await chrome.windows.update(id, { height: home.height + 1 });
+      await chrome.windows.update(id, { height: home.height });
+    } catch {
+      // 閉じるところか、まだ変えられない (次にまた試す)
+    } finally {
+      nudging = false;
+    }
+  }
+  function checkStuck() {
+    if (document.visibilityState !== 'hidden' || !document.hasFocus()) stuckSince = 0;
+    else if (!stuckSince) stuckSince = performance.now();
+    else if (performance.now() - stuckSince >= STUCK_MS && !composing && !nudging) nudge();
+  }
+  setInterval(checkStuck, 1000);
+  document.addEventListener('visibilitychange', checkStuck);
+  // 長く隠れたページのタイマーは 1 分に 1 回まで減るので、キーを打ったときにも見る
+  for (const type of ['focus', 'blur', 'keydown']) addEventListener(type, checkStuck, true);
+  addEventListener('compositionstart', () => (composing = true), true);
+  addEventListener('compositionend', () => (composing = false), true);
 
   connect();
 })();

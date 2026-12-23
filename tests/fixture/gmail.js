@@ -937,6 +937,10 @@
   fx.wins = [];
   fx.fronted = [];
   fx.wire = null;
+  // 専用ウィンドウの場所と大きさ。fx.sizes: 大きさや場所を変えた呼び出し、fx.sizeGate: 変えられないときに例外を投げる
+  fx.bounds = { id: 9, state: 'normal', left: 1, top: 2, width: 760, height: 720 };
+  fx.sizes = [];
+  fx.sizeGate = null;
   fx.openWindow = (key) => {
     const f = el('iframe', { class: 'fake-win', src: `/draftpage.html?tab=1&key=${encodeURIComponent(key)}`, style: 'position:fixed;right:0;bottom:0;width:760px;height:500px;z-index:2147483647' });
     f.closed = false;
@@ -996,7 +1000,15 @@
       },
       windows: {
         getCurrent: async () => ({ id: 9 }),
-        update: async (id) => void (id === 9 && fx.fronted.push('win')),
+        get: async () => ({ ...fx.bounds }),
+        update: async (id, info) => {
+          if (id !== 9) return;
+          if (info.focused) return void fx.fronted.push('win');
+          fx.sizes.push(info);
+          fx.sizeGate?.(info);
+          Object.assign(fx.bounds, info);
+          fx.onBounds?.({ ...fx.bounds });
+        },
         onBoundsChanged: { addListener: (fn) => (fx.onBounds = fn) },
       },
     };
