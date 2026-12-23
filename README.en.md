@@ -313,6 +313,11 @@ Start your screen recording, then click the window to start (about 70 seconds). 
 
 ## Changelog
 
+- **1.2.2** (2026-12-24):
+  - `s` (refresh): fixed it doing nothing, without a message, while a mail was open. It now tells you when it cannot refresh.
+  - Fixed the list and the numbers of the folder before showing for a moment after you move to another folder or page. The summary now says it is waiting for Gmail until the list has loaded.
+  - The total in the folder pane now stays at the number from when you last opened the folder.
+  - Without Gmail's split view, fixed the mode line showing `%inbox`, and `q` and other keys going to the inbox, after opening or reloading Gmail on a mail's URL.
 - **1.2.1** (2026-12-23): Fixed the draft window sometimes staying blank white, with the file picker for attachments not opening, after it went behind another app right as it opened (seen on Windows).
 - **1.2.0** (2026-12-23):
   - Attachments: attach files to a draft with `C-c C-x TAB` or by dropping them. The files of a received mail are listed after its body, and those of a draft in the mode line and in the question before sending. Forwarding mail with attachments, which failed before, now works.
