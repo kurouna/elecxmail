@@ -7015,6 +7015,393 @@
         eq(lines().length, 0, 'no lines of the list before');
       },
     },
+    // 分割表示でない Gmail で、メールを開いたまま行う操作 (一覧に戻って行い、メールに戻る)
+    ...(() => {
+      const smode = () => $('.exm-summary .exm-mode').textContent;
+      const nums = () => smode().match(/\((\S+\/\S+\/\S+)\)/)?.[1];
+      const row = (id) => window.FX.rowEl(id);
+      const isNew = (id) => row(id).classList.contains('zE');
+      const star = (id) => !!row(id).querySelector('.T-KT-Jp');
+      const buf = () => $('.exm-message-buf');
+      const inThread = (id) => location.hash.includes(`/${id}`) && !!$('.thread h2');
+      const open = async (i = 0, id = 't01') => {
+        cursorTo(i);
+        keys('SPC');
+        await until(() => inThread(id) && hdr('From'), 3000, () => `open ${id} (${location.hash})`);
+        await sleep(300);
+      };
+      const small = (top = 45) => {
+        buf().style.flex = 'none';
+        buf().style.height = '60px';
+        buf().scrollTop = top;
+        ok(buf().scrollTop > 20, 'scrolled');
+        return buf().scrollTop;
+      };
+      const finished = () => until(() => echo().includes(t('done')), 8000, () => echo());
+      const backIn = async (id) => {
+        await until(() => inThread(id), 4000, () => `back to ${id} (${location.hash})`);
+        await sleep(300);
+      };
+      const modes = ['nosplit=1', 'nosplit=1&detach=1', 'nosplit=1&listdelay=250', 'nosplit=1&opendelay=250'];
+      const out = [];
+      const add = (name, queries, run) => queries.forEach((query) => out.push({ name: `open mail: ${name} (${query})`, query, run }));
+
+      // 読んでいる位置と、出しているメール
+      const stays = { 'c y': () => !isNew('t02'), 'j * m $': () => star('t02'), 'j * m R': () => !isNew('t02'), 'j * m !': () => isNew('t02'), 'j j $': () => !star('t03') };
+      for (const [seq, done] of Object.entries(stays))
+        add(`${seq} keeps the mail, the position and the lines`, modes, async () => {
+          await open();
+          const top = small();
+          const text = buf().textContent;
+          const opened = window.FX.opened;
+          for (const x of seq.split(' ')) x === 'y' ? answer('y') : keys(x);
+          await finished();
+          ok(done(), 'done in Gmail');
+          await backIn('t01');
+          eq(buf().textContent, text, 'the same mail');
+          eq(buf().scrollTop, top, 'position');
+          eq(lines().length, 14, 'lines');
+          ok(!isNew('t01'), 'the open mail stays read');
+          ok(window.FX.opened <= opened + 1, 'opened again at most once');
+        });
+
+      add('C-u m $ takes the star off and goes back', modes.slice(0, 2), async () => {
+        await open();
+        const top = small();
+        keys('j j * C-u m $');
+        await finished();
+        ok(!star('t03'), 'no star');
+        await backIn('t01');
+        eq(buf().scrollTop, top, 'position');
+      });
+
+      add('the HTML view keeps its position too', modes.slice(0, 2), async () => {
+        await open(4, 't05');
+        if (!$('.exm-message .exm-mode').textContent.includes('HTML')) keys('M');
+        await until(() => $('.exm-message .exm-mode').textContent.includes('HTML'), 2000, 'HTML');
+        const top = small(80);
+        keys('$');
+        await finished();
+        await backIn('t05');
+        ok($('.exm-message .exm-mode').textContent.includes('HTML'), 'still HTML');
+        eq(buf().scrollTop, top, 'position');
+      });
+
+      // ! と m ! で、開いているメールを未読にする
+      for (const seq of ['!', '* p m !', '? !', '? * k m !'])
+        add(`${seq} leaves the open mail unread, and Enter or j k does not open it`, modes, async () => {
+          await open();
+          const text = buf().textContent;
+          let rest = seq;
+          if (seq.startsWith('* p')) {
+            // メールを出しているときの * は、次のメールを出す。p で戻る
+            keys('*');
+            await until(() => inThread('t02'), 3000, 'next');
+            await sleep(300);
+            keys('p');
+            await until(() => inThread('t01'), 3000, 'back to the first');
+            await sleep(300);
+            rest = 'm !';
+          }
+          const opened = window.FX.opened;
+          keys(rest);
+          await until(() => isNew('t01'), 6000, () => `unread (${echo()})`);
+          await sleep(700);
+          ok(isNew('t01'), 'stays unread');
+          ok(!location.hash.includes('/t01'), 'stays on the list');
+          cursorTo(0);
+          if (buf().textContent !== text) key('Enter');
+          await sleep(200);
+          eq(buf().textContent, text, 'readable');
+          keys('j k');
+          await sleep(200);
+          ok(isNew('t01'), 'still unread');
+          eq(window.FX.opened, opened, 'not opened again');
+          ok(nums() === '0/4/1284', `numbers ${nums()}`);
+        });
+      add('! twice makes the mail unread and read again', modes.slice(0, 2), async () => {
+        await open();
+        keys('!');
+        await until(() => isNew('t01'), 6000, 'unread');
+        await sleep(500);
+        keys('!');
+        await until(() => !isNew('t01'), 6000, 'read');
+        await sleep(500);
+        ok(!isNew('t01'), 'stays read');
+      });
+      add('after !, n shows the next mail and not the one kept', modes.slice(0, 2), async () => {
+        await open();
+        keys('!');
+        await until(() => isNew('t01'), 6000, 'unread');
+        await sleep(400);
+        keys('n');
+        await until(() => inThread('t02'), 3000, 'next');
+        await sleep(300);
+        ok(hdr('Subject').includes(window.FX.data.rows[1].subject), 'the next mail');
+        ok(isNew('t01'), 'the first stays unread');
+      });
+      add('! on another line keeps the open mail', modes.slice(0, 2), async () => {
+        await open();
+        const text = buf().textContent;
+        keys('j j !'); // t03 (既読)
+        await until(() => isNew('t03'), 6000, 'unread');
+        await backIn('t01');
+        eq(buf().textContent, text, 'the same mail');
+        ok(isNew('t03'), 'stays unread');
+      });
+      add('$ and then d disposes of the open mail and shows the next', modes.slice(0, 2), async () => {
+        await open();
+        keys('$');
+        await finished();
+        await backIn('t01');
+        keys('d');
+        await until(() => inThread('t02'), 3000, 'next');
+        await sleep(300);
+        ok(hdr('Subject').includes(window.FX.data.rows[1].subject), 'the next mail');
+        keys('x');
+        await until(() => window.FX.acted.length, 6000, 'disposed');
+        eq(window.FX.acted.join(), 'bru:t01', 'the right mail');
+      });
+
+      // 途中でやめる、効かない
+      add('C-g during m R goes back to the mail', ['nosplit=1&readdelay=500', 'nosplit=1&detach=1&readdelay=500'], async () => {
+        await open();
+        const top = small();
+        keys('m a');
+        keys('m R');
+        await sleep(200);
+        key('g', { ctrlKey: true });
+        await until(() => echo() === t('quit'), 4000, () => echo());
+        await backIn('t01');
+        eq(buf().scrollTop, top, 'position');
+        eq(lines().length, 14, 'lines');
+      });
+      add('a button that does nothing is told, and the mail comes back', ['nosplit=1&readdead=t02', 'nosplit=1&detach=1&readdead=t02'], async () => {
+        await open();
+        const top = small();
+        keys('j R');
+        await until(() => echo() === t('execFailed', '1'), 8000, () => echo());
+        await backIn('t01');
+        eq(buf().scrollTop, top, 'position');
+        ok(isNew('t02'), 'still unread');
+      });
+      add('R on the open mail does not leave it', modes.slice(0, 2), async () => {
+        await open();
+        const hash = location.hash;
+        const opened = window.FX.opened;
+        keys('R');
+        eq(echo(), t('alreadyRead'), 'told');
+        await sleep(400);
+        eq(location.hash, hash, 'hash');
+        eq(window.FX.opened, opened, 'not opened again');
+      });
+
+      // F (ラベル)
+      add('F adds a label and keeps the position', modes.slice(0, 3), async () => {
+        await open();
+        const top = small();
+        await editLabels(LB().work);
+        await until(() => window.FX.labelOps.length === 1 && !$('.exm-echo input'), 8000, 'added');
+        await backIn('t01');
+        await until(() => hdr('X-Gmail-Labels'), 3000, 'the new header');
+        eq(buf().scrollTop, top, 'position');
+      });
+      add('F with nothing changed keeps the position', modes.slice(0, 2), async () => {
+        await open();
+        const top = small();
+        const input = await labelsPrompt();
+        key('Enter', {}, input);
+        await backIn('t01');
+        eq(echo(), t('labelsUnchanged'), 'told');
+        eq(buf().scrollTop, top, 'position');
+      });
+      add('F that takes the mail out of the list does not leave it on the screen', modes.slice(0, 2), async () => {
+        await labelView(LB().work);
+        await sleep(200);
+        await open(2, 't03');
+        const text = buf().textContent;
+        await editLabels(LB().travel);
+        await until(() => window.FX.unlabeled.length === 1 && !$('.exm-echo input'), 8000, 'removed');
+        await sleep(400);
+        ok(buf().textContent !== text, 'the mail is gone from the pane');
+        eq(lines().length, 13, 'lines');
+      });
+
+      // 件数と未読の行
+      add('opened mails count as read one by one, and the list agrees', modes, async () => {
+        eq(nums(), '0/4/1284', 'before');
+        await open();
+        window.FX.setCount('#inbox', 3);
+        await until(() => nums() === '0/3/1284', 2000, nums);
+        keys('n');
+        await until(() => inThread('t02'), 4000, 'next');
+        window.FX.setCount('#inbox', 2);
+        await until(() => nums() === '0/2/1284', 2000, nums);
+        eq(lines().filter((l) => l.classList.contains('exm-unread')).length, 2, 'unread lines');
+        keys('q');
+        await until(() => !location.hash.includes('/t02') && $$('[role=main] tr.zA').length, 3000, 'list');
+        await sleep(500);
+        eq(nums(), '0/2/1284', 'on the list');
+        eq(lines().filter((l) => l.classList.contains('exm-unread')).length, 2, 'unread lines on the list');
+        eq(lines().length, 14, 'lines');
+      });
+      add('P does not go back to a mail that was just read', modes.slice(0, 2), async () => {
+        await open();
+        keys('n');
+        await until(() => inThread('t02'), 3000, 'next');
+        await sleep(300);
+        const opened = window.FX.opened;
+        keys('P');
+        await sleep(500);
+        eq(window.FX.opened, opened, 'nothing opened');
+        ok(inThread('t02'), 'stays');
+      });
+      add('in a search and in a label the numbers follow too', modes.slice(0, 2), async () => {
+        for (const [hash, name] of [['#search/foo', '?foo'], ['#label/' + encodeURIComponent(LB().travel), LB().travel]]) {
+          location.hash = hash;
+          await until(() => smode().includes(name), 3000, name);
+          await sleep(300);
+          const n = $$('[role=main] tr.zE').length;
+          eq(nums(), `0/${n}/1284`, `${name} before`);
+          const i = lines().findIndex((l) => l.classList.contains('exm-unread'));
+          const id = $$('[role=main] tr.zA')[i].dataset.id;
+          await open(i, id);
+          window.FX.setCount('#label/' + (window.FX.lang === 'ja' ? '旅行' : 'Travel'), 0);
+          await until(() => nums() === `0/${n - 1}/1284`, 2000, nums);
+          eq(lines().length, 14, 'lines');
+          keys('q');
+          await sleep(500);
+          eq(nums(), `0/${n - 1}/1284`, 'on the list');
+          keys('Tab'); // q でフォルダ欄に移ったので、サマリへ戻る
+        }
+      });
+
+      // 遅い表示
+      add('n n while threads open slowly keeps the lines and the cursor', ['nosplit=1&opendelay=400', 'nosplit=1&detach=1&opendelay=400'], async () => {
+        keys('SPC');
+        await sleep(100);
+        for (let i = 0; i < 6; i++) {
+          eq(lines().length, 14, `lines ${i}`);
+          await sleep(100);
+        }
+        await until(() => inThread('t01'), 3000, 'first');
+        keys('n');
+        await sleep(150);
+        eq(lines().length, 14, 'lines while the next opens');
+        await until(() => inThread('t02'), 4000, 'second');
+        await sleep(300);
+        eq(curAt(), 1, 'cursor');
+        eq(lines().length, 14, 'lines');
+      });
+      add('q during a slow list, then Tab: cursor, marks and numbers stay', ['nosplit=1&listdelay=500', 'nosplit=1&detach=1&listdelay=500'], async () => {
+        keys('j *');
+        cursorTo(3);
+        await open(3, 't04');
+        keys('q');
+        for (let i = 0; i < 4; i++) {
+          await sleep(100);
+          eq(lines().length, 14, `lines ${i}`);
+          ok(nums().endsWith('/1284'), `numbers ${nums()}`);
+        }
+        await sleep(600);
+        keys('Tab');
+        eq(curAt(), 3, 'cursor');
+        eq(tmarks()[1].trim(), '*', 'mark');
+      });
+      add('x from an open mail while the list comes back slowly runs the right mark', ['nosplit=1&listdelay=500', 'nosplit=1&detach=1&listdelay=500'], async () => {
+        await open();
+        keys('d');
+        await until(() => inThread('t02'), 3000, 'next');
+        await sleep(300);
+        keys('x');
+        await until(() => echo().includes(t('done')), 8000, () => echo());
+        eq(window.FX.acted.join(), 'bru:t01', 'acted');
+        await sleep(300);
+        eq(lines().length, 13, 'lines');
+      });
+
+      // %drafts の E
+      add('E in %drafts from an open thread opens the draft', ['nosplit=1&drafts=1', 'nosplit=1&detach=1&drafts=1', 'nosplit=1&drafts=1&listdelay=300'], async () => {
+        // 下書きの行を押すと作成ウィンドウが開くので、スレッドの # には直接移る
+        location.hash = '#drafts';
+        await until(() => smode().includes('%drafts'), 3000, 'drafts');
+        await sleep(200);
+        location.hash = '#drafts/t01';
+        await until(() => inThread('t01'), 3000, 'thread');
+        $('[role=main] table')?.style.setProperty('display', 'none');
+        await sleep(300);
+        keys('E');
+        await until(() => ta(), 9000, () => `draft (${echo()})`);
+        ok(ta().value.includes(window.FX.data.rows[0].subject), 'the draft of the line');
+      });
+      return out;
+    })(),
+    {
+      name: 'review: the unread keys of the folder pane agree with the numbers on the screen',
+      async run() {
+        const F = window.FX.data.folders;
+        const cur = () => $$('.exm-folder-buf [data-i]').findIndex((e) => e.classList.contains('exm-cur'));
+        const shownUnread = () => $$('.exm-folder-buf [data-i]').map((e, i) => (Number(e.querySelector('.exm-count').textContent.split('/')[1]) ? i : -1)).filter((i) => i >= 0);
+        for (const hash of ['#inbox', '#all', '#trash', '#starred', '#drafts']) {
+          location.hash = hash;
+          await until(() => $('.exm-summary .exm-mode').textContent.includes(`%${hash.slice(1)}`), 3000, hash);
+          await sleep(300);
+          keys('q');
+          await sleep(100);
+          const want = shownUnread();
+          ok(want.length > 2, 'folders with unread mail');
+          keys('f');
+          const got = [cur()];
+          for (let i = 0; i < F.length; i++) {
+            keys('N');
+            if (cur() !== got.at(-1)) got.push(cur());
+          }
+          eq(got.join(), want.join(), `f and N in ${hash}`);
+          const back = [cur()];
+          for (let i = 0; i < F.length; i++) {
+            keys('P');
+            if (cur() !== back.at(-1)) back.push(cur());
+          }
+          eq(back.reverse().join(), want.join(), `P in ${hash}`);
+          keys('Tab');
+        }
+      },
+    },
+    {
+      name: 'review: without any unread mail f, N and P stay and say so',
+      async run() {
+        for (const [hash] of window.FX.data.folders) window.FX.setCount(hash, 0);
+        location.hash = '#sent';
+        for (const tr of $$('[role=main] tr.zE')) tr.classList.remove('zE');
+        await until(() => $('.exm-summary .exm-mode').textContent.includes('%sent {T}(0/0/'), 3000, () => $('.exm-summary .exm-mode').textContent);
+        await sleep(200);
+        const cur = () => $$('.exm-folder-buf [data-i]').findIndex((e) => e.classList.contains('exm-cur'));
+        keys('q');
+        const at = cur();
+        for (const [x, msg] of [['f', 'noUnreadFolder'], ['N', 'noMoreUnreadFolder'], ['P', 'noMoreUnreadFolder']]) {
+          keys(x);
+          eq(echo(), t(msg), x);
+          eq(cur(), at, `${x} stays`);
+        }
+      },
+    },
+    {
+      name: 'review: in the split view, m ! from the key list keeps the mail readable',
+      async run() {
+        keys('SPC');
+        await until(() => hdr('From'), 3000, 'open');
+        await sleep(300);
+        const text = $('.exm-message-buf').textContent;
+        keys('? * k m !');
+        await until(() => window.FX.rowEl('t01').classList.contains('zE'), 5000, () => echo());
+        await sleep(500);
+        cursorTo(0);
+        key('Enter');
+        await sleep(200);
+        eq($('.exm-message-buf').textContent, text, 'readable');
+        ok(window.FX.rowEl('t01').classList.contains('zE'), 'unread');
+      },
+    },
     {
       name: 'review: f, N and P find the open folder when only its lines show unread mail',
       async run() {
