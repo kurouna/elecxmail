@@ -372,13 +372,14 @@
       },
     },
     {
-      name: 'focus: N and P move in the folder pane like n and p',
+      name: 'focus: N moves the cursor in the folder pane, not in the summary',
       async run() {
         keys('Tab');
         const cur = () => $('.exm-folder-buf .exm-cur')?.dataset.i;
         const a = cur();
         keys('N');
         ok(cur() !== a, 'N should move the folder cursor');
+        ok(lines()[0].classList.contains('exm-cur'), 'the summary stays');
       },
     },
 
@@ -6407,6 +6408,13 @@
         ok(buf.scrollTop > 0 && buf.scrollTop < two, `one line back (${two} -> ${buf.scrollTop})`);
         ok(key('Enter', { altKey: true }).defaultPrevented, 'M-Enter is taken');
         ok(buf.scrollTop < 2, `back (${buf.scrollTop})`);
+        // C-u の数だけ
+        const line = two / 2;
+        keys('C-u 4');
+        key('Enter');
+        ok(Math.abs(buf.scrollTop - 4 * line) < 3, `C-u 4 Enter (${buf.scrollTop}, ${line})`);
+        keys('C-u 3 -');
+        ok(Math.abs(buf.scrollTop - line) < 3, `C-u 3 - (${buf.scrollTop}, ${line})`);
       },
     },
     {
@@ -6532,6 +6540,220 @@
         eq(n(), all - 1, 'one line only');
         eq(tmarks().filter((m) => m.trim()).length, 0, 'd was not taken');
         ok(lines()[0].classList.contains('exm-cur'), 'j was not taken');
+      },
+    },
+    ...['', '&detach=1'].flatMap((q) => {
+      const query = `nosplit=1${q}`;
+      const open = async () => {
+        keys('SPC');
+        await until(() => location.hash.includes('/t01') && $('.exm-message-buf .exm-hdr'), 3000, 'open');
+        await sleep(300);
+      };
+      const back = () => until(() => location.hash.includes('/t01') && $('.exm-message-buf .exm-hdr'), 4000, () => `back to the mail (${location.hash})`);
+      const row = (id) => window.FX.rowEl(id);
+      return [
+        {
+          name: `wl: without the split view, R and c work while a mail is open, and the list is updated (${query})`,
+          query,
+          async run() {
+            await open();
+            keys('j R'); // t02
+            await until(() => echo() === t('markingRead') + t('done'), 8000, () => echo());
+            ok(!row('t02').classList.contains('zE'), 'read');
+            await back();
+            ok(!lines()[1].classList.contains('exm-unread'), 'shown as read');
+            keys('c');
+            answer('y');
+            await until(() => echo() === t('markingRead') + t('done'), 8000, () => echo());
+            await back();
+            keys('c');
+            eq(echo(), t('noUnread'), 'the list knows');
+          },
+        },
+        {
+          name: `wl: without the split view, ! keeps the open mail on the screen (${query})`,
+          query,
+          async run() {
+            await open();
+            const text = $('.exm-message-buf').textContent;
+            keys('!');
+            await until(() => row('t01').classList.contains('zE'), 6000, () => `unread (${echo()})`);
+            await sleep(600);
+            ok(row('t01').classList.contains('zE'), 'stays unread');
+            eq($('.exm-message-buf').textContent, text, 'still readable');
+          },
+        },
+        {
+          name: `wl: without the split view, $ and m $ work while a mail is open (${query})`,
+          query,
+          async run() {
+            await open();
+            const star = (id) => !!row(id).querySelector('.T-KT-Jp');
+            keys('$');
+            await until(() => star('t01'), 6000, () => `star (${echo()})`);
+            await back();
+            await until(() => echo() === t('starring') + t('done'), 3000, () => echo());
+            keys('$');
+            await until(() => !star('t01'), 6000, () => `the list knows it is starred (${echo()})`);
+            await back();
+            await until(() => echo() === t('unstarring') + t('done'), 3000, () => echo());
+            keys('j *');
+            keys('m $');
+            await until(() => star('t02'), 6000, () => `m $ (${echo()})`);
+            await until(() => echo() === t('starring') + t('done'), 3000, () => echo());
+          },
+        },
+      ];
+    }),
+    {
+      name: 'wl: m ? marks the lines whose sender or subject has the words',
+      async run() {
+        const rows = $$('[role=main] tr.zA').map((tr) => `${tr.querySelector('.yW').textContent}\n${tr.querySelector('.bog').textContent}`);
+        const want = (...ws) => rows.map((r) => (ws.every((w) => r.toLowerCase().includes(w.toLowerCase())) ? '*' : '')).join();
+        const marked = () => tmarks().map((m) => m.trim()).join();
+        const ask = async (v, end = 'Enter') => {
+          keys('m ?');
+          await until(() => $('.exm-prompt')?.textContent === t('promptTargetMatch'), 2000, () => `asks (${echo()})`);
+          const input = $('.exm-echo input');
+          input.value = v;
+          key(end, end === 'g' ? { ctrlKey: true } : {}, input);
+        };
+        const none = rows.map(() => '').join();
+        const from = rows[0].split('\n')[0].trim().split(' ')[0];
+        ok(want(from) !== none, 'a sender');
+        await ask(from, 'g');
+        eq(marked(), none, 'C-g marks nothing');
+        await ask('  ');
+        eq(marked(), none, 'an empty answer marks nothing');
+        await ask(from);
+        eq(marked(), want(from), 'by sender');
+        ok(echo().includes(String(want(from).split('*').length - 1)), `count (${echo()})`);
+        keys('m u');
+        // 件名。大文字・小文字と、全角・半角は区別しない
+        const word = rows.map((r) => r.split('\n')[1].match(/[A-Za-z]{3,}/)?.[0]).find(Boolean);
+        const wide = [...word.toUpperCase()].map((c) => String.fromCharCode(c.charCodeAt(0) + 0xfee0)).join('');
+        for (const w of [word.toUpperCase(), word.toLowerCase(), wide]) {
+          await ask(w);
+          eq(marked(), want(word), `by subject ${w}`);
+          keys('m u');
+        }
+        // 語をすべて含む行だけ
+        const subj = rows[0].split('\n')[1].slice(0, 3);
+        await ask(`${from} ${subj}`);
+        eq(marked(), want(from, subj), 'all words');
+        keys('m u');
+        await ask('no such words');
+        eq(marked(), none, 'no match');
+        eq(echo(), t('noTargetMatch'), 'told');
+      },
+    },
+    {
+      name: 'wl: m ? leaves d lines alone and adds to the * lines',
+      async run() {
+        const who = $$('[role=main] tr.zA')[0].querySelector('.yW').textContent.trim().split(' ')[0];
+        keys('d *');
+        keys('m ?');
+        await until(() => $('.exm-echo input'), 2000, 'asks');
+        const input = $('.exm-echo input');
+        input.value = who;
+        key('Enter', {}, input);
+        eq(tmarks()[0].trim(), 'd', 'd stays');
+        eq(tmarks()[1].trim(), '*', '* stays');
+      },
+    },
+    {
+      name: 'wl: f in the folder pane goes to the first folder with unread mail, and does not forward',
+      async run() {
+        const F = window.FX.data.folders;
+        const cur = () => $$('.exm-folder-buf [data-i]').findIndex((e) => e.classList.contains('exm-cur'));
+        const first = F.findIndex(([hash, n]) => n && hash !== '#drafts');
+        keys('Tab');
+        await sleep(100);
+        for (let i = 0; i < F.length; i++) keys('j');
+        ok(cur() !== first, 'at the end');
+        keys('f');
+        eq(cur(), first, 'first');
+        keys('f');
+        eq(cur(), first, 'stays');
+        await sleep(300);
+        ok(!$('div.Am[role=textbox]'), 'no compose window');
+      },
+    },
+    {
+      name: 'wl: l hides the folder pane, and moving to it shows it again',
+      async run() {
+        const pane = () => $('.exm-folder-buf').getClientRects().length > 0;
+        const left = () => $('.exm-summary-buf').getBoundingClientRect().left - $('.exm-frame').getBoundingClientRect().left;
+        ok(pane() && left() > 50, 'shown');
+        const sel = () => $$('.exm-summary-buf [data-i]').findIndex((e) => e.classList.contains('exm-cur'));
+        keys('j l');
+        ok(!pane(), 'hidden');
+        ok(left() < 3, `the summary takes the width (${left()})`);
+        eq(sel(), 1, 'the cursor stays');
+        keys('l');
+        ok(pane(), 'l shows it');
+        for (const k of ['Tab', 'q']) {
+          keys('l');
+          ok(!pane(), 'hidden again');
+          keys(k);
+          ok(pane(), `${k} shows it`);
+          ok($('.exm-folder-buf .exm-cur'), 'in the folder pane');
+          // フォルダ欄で l を押すと、隠してサマリへ移る
+          keys('l');
+          ok(!pane(), 'l in the folder pane hides it');
+          const at = sel();
+          keys('j');
+          eq(sel(), at + 1, 'the keys go to the summary');
+          keys('k l');
+          ok(pane(), 'shown');
+        }
+        keys('l');
+        keys('C-x }');
+        ok(pane(), 'resizing shows it');
+      },
+    },
+    {
+      name: 'edit: C-c C-d puts [...] in place of the region, C-y brings the text back',
+      query: 'dw=1',
+      async run() {
+        const area = await editDraft(`${HEAD}|> a1\n> a2\n> a3\nend`);
+        const b = HEAD.length;
+        const cd = () => {
+          C('c', area);
+          C('d', area);
+        };
+        cd();
+        eq(wecho(), t('noMark'), 'no mark');
+        key(' ', { ctrlKey: true }, area);
+        C('n', area);
+        C('n', area);
+        cd();
+        eq(area.value.slice(b), '[...]\n> a3\nend', 'whole lines');
+        C('y', area);
+        ok(area.value.includes('> a1\n> a2\n'), 'C-y');
+        C('/', area);
+        C('/', area);
+        eq(area.value.slice(b), '> a1\n> a2\n> a3\nend', 'undone');
+        // 行の途中まで
+        area.setSelectionRange(b + 2, b + 2);
+        key(' ', { ctrlKey: true }, area);
+        C('e', area);
+        cd();
+        eq(area.value.slice(b), '> [...]\n> a2\n> a3\nend', 'a part of a line');
+      },
+    },
+    {
+      name: 'edit: C-c C-d refuses a region with headers or the separator',
+      query: 'dw=1',
+      async run() {
+        const area = await editDraft(`${HEAD}|body`);
+        const before = area.value;
+        C('x', area);
+        key('h', {}, area);
+        C('c', area);
+        C('d', area);
+        eq(area.value, before, 'untouched');
+        eq(wecho(), t('elideBodyOnly'), 'told');
       },
     },
     {

@@ -40,6 +40,7 @@
 //   commalabel=1     「a, b」というラベルを足し、t01 に付けておく
 //   stickyfilter=1   「ラベルを付ける」を開き直しても、前の絞り込みの文字が残る
 //   nosplit=1        分割表示でない Gmail: 行を開くと一覧が隠れ、# にスレッドが付く。一覧の # に戻ると一覧が出る
+//   detach=1         nosplit と一緒に。一覧は隠れるのではなく、画面から外れる
 //   noinbox=1        ゴミ箱の「移動」のメニューに受信トレイがない
 //   inboxtwin=1      「移動」のメニューに、受信トレイと同じ名前のラベルもある
 //   inboxlabel=1     受信トレイを名前に含むラベルを足す (「移動」のメニューで先に並ぶ)
@@ -106,6 +107,7 @@
   const slow = Number(q.get('slow') || 0);
   const rows = q.get('evil') ? [...D.rows, { id: 'tevil', from: 'Evil Sender', subject: 'Evil HTML', snippet: 'evil', at: [12, 14, 9, 0], thread: 'evil' }] : D.rows;
   fx.readOps = [];
+  fx.rowEl = (id) => tbody.querySelector(`tr.zA[data-id="${id}"]`); // 一覧が画面にないときも
   rows.forEach((r, i) => {
     const noDate = String(i) === q.get('nodate');
     const tr = el(
@@ -160,7 +162,7 @@
       if (wait) setTimeout(() => openThread(r, tr), wait);
       else openThread(r, tr);
       if (q.get('nosplit')) {
-        table.style.display = 'none';
+        showTable(false);
         history.pushState(null, '', `${(location.hash || '#inbox').split('/').slice(0, location.hash.startsWith('#label/') || location.hash.startsWith('#search/') ? 2 : 1).join('/')}/${r.id}`);
         dispatchEvent(new HashChangeEvent('hashchange'));
       }
@@ -185,6 +187,12 @@
   );
   const threadPane = el('div', { class: 'thread' });
   const table = el('table', {}, tbody);
+  const showTable = (on) => {
+    table.style.display = on ? '' : 'none';
+    if (!q.get('detach')) return;
+    if (on) main.prepend(table);
+    else table.remove();
+  };
   const total = q.get('total') || '1,284';
   const pager = el('div', { class: 'Dj' }, el('span', { class: 'ts', text: '1' }), '–', el('span', { class: 'ts', text: String(rows.length) }), ' / ', el('span', { class: 'ts', text: total }));
 
@@ -462,7 +470,7 @@
       const n = location.hash.startsWith('#label/') || location.hash.startsWith('#search/') ? 2 : 1;
       const id = parts[n]?.replace(/m$/, ''); // 最後のメールの ID (行の ID + m) でも開く
       if (!id) {
-        table.style.display = '';
+        showTable(true);
         threadPane.replaceChildren();
         openRow = null;
         return;

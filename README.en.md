@@ -49,6 +49,8 @@ These are the keys for the mail list and messages. For drafts, see [Drafts](#dra
 | `q` | Back to the folder pane |
 | `Tab` `S-Tab` | Switch between the folder and summary panes |
 | `g` | Go to a folder (`Tab` completes) |
+| `f` (folder pane) | Go to the first folder with unread mail |
+| `l` | Hide / show the folder pane (moving to it with `q` or `Tab` shows it again) |
 | `/` | Search (Gmail search syntax) |
 | `[` `]` | Previous / next page |
 | `w` | Write a new message |
@@ -66,6 +68,7 @@ These are the keys for the mail list and messages. For drafts, see [Drafts](#dra
 | `u` / `U` | Unmark this line / unmark lines by mark |
 | `m d` `m o` `m O` `m z` | Turn `*` lines into `d` / `o` / `O` / `z` |
 | `m !` / `m R` / `m $` | Mark `*` lines as unread / as read / star them right away (`C-u m $` removes the stars) |
+| `m ?` | Mark lines with `*` whose sender or subject has the words you type (this page only; all words must match) |
 | `m a` / `m u` | Mark all lines with `*` / remove all marks |
 | `!` | Toggle read / unread (the mail on the screen stays readable) |
 | `R` | Mark as read |
@@ -76,7 +79,7 @@ These are the keys for the mail list and messages. For drafts, see [Drafts](#dra
 | `M` | Switch between HTML and plain text |
 | `.` | Show the whole of a long message that Gmail clipped |
 | `s` | Refresh |
-| `C-u` | Give the next command an argument (`C-u a` / `C-u A` reply to all, `C-u 3 j` moves down 3 lines; `C-u` alone is 4) |
+| `C-u` | Give the next command an argument (`C-u a` / `C-u A` reply to all, `C-u 3 j` moves down 3 lines, `C-u 5 Enter` scrolls the message 5 lines; `C-u` alone is 4) |
 | `?` | Show the keys |
 | `C-?` | Keep the keys open in a separate window (press again to close) |
 | `` ` `` / `Q` | Hide the terminal screen (`` ` `` shows it again) |
@@ -127,7 +130,7 @@ Right after `C-x }` and friends, `}` `{` `^` repeat without `C-x` (like Emacs re
 
 Keys are ignored while you type in a text box. Ctrl keys such as `C-v` work with `CapsLock` on.
 
-`a` `A` `C-u a` `C-u A` `f` `d` `e` `o` `z` `Z` `*` `u` `U` `m` `x` `!` `$` act on summary lines, so they do nothing in the folder pane (press `Tab` to move to the summary first).
+`a` `A` `C-u a` `C-u A` `d` `e` `o` `z` `Z` `*` `u` `U` `m` `x` `!` `$` `R` `c` act on summary lines, so they do nothing in the folder pane (press `Tab` to move to the summary first).
 
 ### Key list window
 
@@ -191,6 +194,7 @@ Drafts open in a window without tabs, where these keys work. Turn off "Open draf
 | `C-SPC` (`C-@`) `C-x C-x` `C-x h` | Set the mark / swap cursor and mark / select all |
 | `C-w` `C-k` `M-d` `M-DEL` | Kill the region / to the end of the line / a word / the word before (kills in a row join into one) |
 | `M-w` | Copy the region |
+| `C-c C-d` | Replace the region with `[...]` to shorten a long quote (body only; select with `C-SPC`; `C-y` yanks the removed text) |
 | `C-y` `M-y` | Yank / right after, replace it with the kill before |
 | `C-d` `C-h` `C-o` `C-j` (`C-m`) | Delete a character / the one before / open a line / newline |
 | `C-t` `M-t` | Swap the characters / words around the cursor |

@@ -543,6 +543,22 @@
     return r ? killText(...r, exmEdit.point(ta) === r[0]) : fail('noMark');
   }
 
+  // C-c C-d: リージョンを [...] に置き換える (長い引用を縮める。Emacs の message-elide-region)。消した文は C-y で貼れる
+  function elideRegion() {
+    const r = region();
+    if (!r) return fail('noMark');
+    const [s, e] = r;
+    if (s === e) return false;
+    if (s < exmDraft.startPos(ta.value, 'reply')) return fail('elideBodyOnly');
+    const text = ta.value.slice(s, e);
+    pushKill(text);
+    d.markActive = false;
+    ta.setSelectionRange(s, e);
+    copyOut(text);
+    replaceText(s, e, `[...]${text.endsWith('\n') ? '\n' : ''}`);
+    exmEdit.reveal(ta);
+  }
+
   function killWord(arg) {
     deactivateMark();
     const p = exmEdit.point(ta);
@@ -738,6 +754,7 @@
     'mark-whole-buffer': markWholeBuffer,
     'kill-line': killLine,
     'kill-region': killRegion,
+    'elide-region': elideRegion,
     'kill-word': killWord,
     'backward-kill-word': backwardKillWord,
     'copy-region': copyRegion,

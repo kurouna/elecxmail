@@ -990,6 +990,38 @@
   "markDeactivated": {
     "message": "Mark deactivated"
   },
+  "promptTargetMatch": {
+    "message": "Mark lines with * whose sender or subject has: "
+  },
+  "targetMatched": {
+    "message": "Marked $N$ line(s) with *",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      }
+    }
+  },
+  "noTargetMatch": {
+    "message": "No matching lines on this page"
+  },
+  "noUnreadFolder": {
+    "message": "No folders with unread mail"
+  },
+  "elideBodyOnly": {
+    "message": "Only the message body can be replaced with [...]"
+  },
+  "help_firstUnread": {
+    "message": "First folder with unread mail (in the folder pane)"
+  },
+  "help_toggleFolders": {
+    "message": "Hide / show the folder pane"
+  },
+  "help_targetMatch": {
+    "message": "Mark lines with * by words in the sender or subject"
+  },
+  "help_editElide": {
+    "message": "Replace the region with [...] (body only)"
+  },
   "noMark": {
     "message": "The mark is not set now"
   },

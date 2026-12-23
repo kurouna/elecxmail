@@ -577,6 +577,7 @@
     const W = 2; // 横は 2 文字ずつ
     const H = 3; // 縦は 3% ずつ
     if (key === '}' || key === '{') {
+      showFolders(true);
       const grow = key === '}' ? 1 : -1;
       setLayout({ folderWidth: settings.folderWidth + (where === 'folder' ? grow : -grow) * W }, true);
     } else if (key === '^') {
@@ -1323,18 +1324,38 @@
   }
 
   // - / M-Enter: Enter の逆に、メールを 1 行戻す (まだ出していなければ出す。Wanderlust と同じ)
-  function lineBack() {
-    if (state.focus === 'folder' || state.view === 'help' || isReadable()) ui.message.buf.scrollBy({ top: -lineHeight() });
+  function lineBack(n = 1) {
+    if (state.focus === 'folder' || state.view === 'help' || isReadable()) ui.message.buf.scrollBy({ top: -lineHeight() * n });
     else showCurrent();
   }
 
   // フォルダ欄の N / P: 未読のあるフォルダへ。下書きなどの数は、未読ではなく全数なので見ない
   const COUNT_ALL = ['#drafts', '#scheduled', '#snoozed'];
+  const hasUnread = (f) => !!f.unread && !COUNT_ALL.includes(f.hash);
   function nextUnreadFolder(delta) {
     for (let i = state.folderCur + delta; state.folders[i]; i += delta) {
-      if (state.folders[i].unread && !COUNT_ALL.includes(state.folders[i].hash)) return moveCursor(i - state.folderCur);
+      if (hasUnread(state.folders[i])) return moveCursor(i - state.folderCur);
     }
     echo(t('noMoreUnreadFolder'));
+  }
+
+  // フォルダ欄の f: 最初の未読のあるフォルダへ
+  function firstUnreadFolder() {
+    const i = state.folders.findIndex(hasUnread);
+    if (i < 0) echo(t('noUnreadFolder'));
+    else moveCursor(i - state.folderCur);
+  }
+
+  // l: フォルダ欄を隠す / 出す。隠している間も、フォルダ欄へ移る (q、Tab) か幅を変えると出る。設定には残さない
+  function showFolders(on) {
+    state.noFolders = !on;
+    ui.root.classList.toggle('exm-nofolders', !on);
+  }
+  function toggleFolders() {
+    const on = !!state.noFolders;
+    if (!on) state.focus = 'summary';
+    showFolders(on);
+    refresh(true);
   }
 
   // Space: まだ出していなければ出す。出していればスクロールし、最後まで読んだら次のメールへ
@@ -1584,6 +1605,27 @@
     ensureMarkScope();
     for (const r of state.rows) if (r.id && !RESERVED.includes(markOf(r))) state.marks.set(r.id, { mark: '*', dest: '', tid: r.tid });
     renderSummary();
+  }
+
+  // m ?: 差出人か件名に、入力した語 (空白で区切ればそのすべて) を含む行に * を付ける。大文字・小文字、全角・半角は区別しない
+  function targetMatch() {
+    const fold = (s) => s.normalize('NFKC').toLowerCase();
+    prompt(t('promptTargetMatch'), {
+      onDone(v) {
+        const words = fold(v).split(/\s+/).filter(Boolean);
+        if (!words.length) return;
+        ensureMarkScope();
+        let n = 0;
+        for (const r of state.rows) {
+          const text = fold(`${r.from}\n${r.subject}`);
+          if (!r.id || RESERVED.includes(markOf(r)) || !words.every((w) => text.includes(w))) continue;
+          state.marks.set(r.id, { mark: '*', dest: '', tid: r.tid });
+          n++;
+        }
+        echo(n ? t('targetMatched', String(n)) : t('noTargetMatch'));
+        renderSummary();
+      },
+    });
   }
 
   // * の印の付いた行があるか (なければエコー欄に出す)。m o / m O / m z で、行き先や日時を聞く前に見る
@@ -2564,7 +2606,8 @@
   };
 
   // 行 (ids) を 1 つずつ、もうその状態ならそのままにし、違えばボタンを押して変わったのを確かめる。
-  // C-g で残りをやめる。済んだ行の * は外す (Wanderlust と同じ)
+  // C-g で残りをやめる。済んだ行の * は外す (Wanderlust と同じ)。
+  // 分割表示でない Gmail でスレッドを開いていたら、一覧に戻って行い、スレッドに戻る
   async function flagRows(ids, flag) {
     if (state.busy) return echo(t('marksBusy'), 'exm-warn');
     const { is, button, label } = FLAGS[flag];
@@ -2574,18 +2617,23 @@
     };
     let failed = 0;
     let cancelled = false;
+    let back = parseHash().thread ? location.hash : '';
     setBusy(true);
     state.cancel = false;
     echo(t(label));
     try {
+      // 出しているメールを未読にすると Gmail が閉じるので、読めるように取っておく (! と同じ)。開き直すと既読になるので、戻らない
+      if (flag === 'unread' && ids.includes(state.shownId) && state.view === 'message' && threadIs(state.rows.find((r) => r.id === state.shownId))) {
+        holdThread();
+        back = '';
+      }
+      await showList();
       for (const id of ids) {
         if ((cancelled = state.cancel)) break;
         const r = now(id);
         // Gmail の画面が別の一覧に変わっていたら押さない
         const btn = r && parseHash().folder === state.listFolder && button(findRowEl(id));
         if (btn && !is(r)) {
-          // 出しているメールを未読にすると Gmail が閉じるので、読めるように取っておく (! と同じ)
-          if (flag === 'unread' && state.view === 'message' && state.shownId === id && threadIs(r)) holdThread();
           press(btn);
           await waitFor(() => is(now(id) || r), 3000);
         }
@@ -2599,8 +2647,9 @@
       setBusy(false);
       state.cancel = false;
     }
-    refresh();
+    refresh(); // 一覧が見えているうちに読み直す
     renderSummary();
+    backTo(back);
     if (cancelled) echo(t('quit'));
     else if (failed) echo(t('execFailed', String(failed)), 'exm-warn');
     else echo(t(label) + t('done'));
@@ -2629,6 +2678,9 @@
   // 一覧の行のボタン (カーソルを乗せると出るもの) で、そのスレッドを操作する
   function rowAction(kind) {
     const r = state.rows[state.rowCur];
+    // 分割表示でない Gmail でスレッドを開いていると、一覧が見えない。開いているメールは、一覧で未読のままでも既読になっている
+    if (r && !visibleRowEls().length && parseHash().thread)
+      return flagRows([r.id], kind === 'star' ? (r.starred ? 'unstar' : 'star') : r.unread && !isShown() ? 'read' : 'unread');
     const el = r && findRowEl(r.id);
     if (!el) return echo(t('noTarget'), 'exm-warn');
     const btn = kind === 'star' ? starButton(el) : readButton(el);
@@ -3682,8 +3734,9 @@
   function expandOrReedit() {
     if (state.listFolder !== '#drafts') return expandAll();
     if (state.focus === 'folder') return echo(t('summaryOnly'), 'exm-warn');
-    openDraft(() => {
+    openDraft(async () => {
       const r = state.rows[state.rowCur];
+      await showList();
       const el = r && findRowEl(r.id);
       if (!el || !shown(el)) {
         echo(t('noTarget'), 'exm-warn');
@@ -3801,22 +3854,25 @@
     'next-unread': () => (state.focus === 'folder' ? nextUnreadFolder(1) : nextMessage(1, true)),
     'prev-unread': () => (state.focus === 'folder' ? nextUnreadFolder(-1) : nextMessage(-1, true)),
     space: () => (state.focus === 'folder' ? openFolder() : space()),
-    enter: () => (state.focus === 'folder' ? openFolder() : isReadable() ? ui.message.buf.scrollBy({ top: lineHeight() }) : showCurrent()),
+    enter: ({ arg }) => (state.focus === 'folder' ? openFolder() : isReadable() ? ui.message.buf.scrollBy({ top: lineHeight() * (arg ?? 1) }) : showCurrent()),
     scroll: () => scrollMessage(1),
     'scroll-back': () => scrollMessage(-1),
-    'line-back': lineBack,
+    'line-back': ({ arg }) => lineBack(arg ?? 1),
     top: () => (ui.message.buf.scrollTop = 0),
     bottom: () => (ui.message.buf.scrollTop = ui.message.buf.scrollHeight),
     'other-pane': () => {
       state.focus = state.focus === 'folder' ? 'summary' : 'folder';
+      showFolders(state.focus === 'folder' || !state.noFolders);
       refresh(true);
     },
     folders: () => {
       state.focus = 'folder';
+      showFolders(true);
       if (parseHash().thread) location.hash = listHash(); // 分割表示でない Gmail ではスレッドを閉じて一覧に戻る (同じページへ)
       refresh(true);
     },
     'goto-folder': gotoFolder,
+    'toggle-folders': toggleFolders,
     search,
     'prev-page': () => page(-1),
     'next-page': () => page(1),
@@ -3825,7 +3881,7 @@
     // C-u a / C-u A は全員に返信 (Wanderlust と同じ)
     reply: ({ arg }) => replyAction(arg == null ? 'reply' : 'replyAll'),
     'reply-cite': ({ arg }) => replyAction(arg == null ? 'reply' : 'replyAll', true),
-    forward: () => replyAction('forward'),
+    forward: () => (state.focus === 'folder' ? firstUnreadFolder() : replyAction('forward')),
     'mark-delete': () => setMark('d'),
     'mark-archive': () => setMark('o', '#all'),
     'mark-refile': () => askRefile((dest, o) => setMark('o', dest, o)),
@@ -3852,6 +3908,7 @@
     'target-star': ({ arg }) => flagTargets(arg == null ? 'star' : 'unstar'),
     'target-clear': clearMarks,
     'target-all': targetAll,
+    'target-match': targetMatch,
     'toggle-unread': () => rowAction('toggleUnread'),
     'mark-read': markRead,
     'read-all': readAll,
@@ -3881,7 +3938,7 @@
 
   // サマリの行 (カーソルのメールや印) に使うコマンド。フォルダ欄では使わない (m の続きも)
   const SUMMARY_ONLY = new Set([
-    ...['reply', 'reply-cite', 'forward', 'exec', 'unmark', 'unmark-all', 'toggle-unread', 'mark-read', 'read-all', 'star', 'snooze'],
+    ...['reply', 'reply-cite', 'exec', 'unmark', 'unmark-all', 'toggle-unread', 'mark-read', 'read-all', 'star', 'snooze'],
     ...['mark-delete', 'mark-refile', 'mark-copy', 'mark-archive', 'mark-target', 'mark-snooze', 'label-edit', 'mark-refile-prev', 'mark-copy-prev'],
   ]);
   const summaryOnly = (entry) =>

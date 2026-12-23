@@ -150,6 +150,14 @@ html.exm-on.exm-drafting [role='dialog']:not(:has(input[name='subjectbox'])) {
   grid-template-columns: var(--exm-folder, 28ch) 1fr;
 }
 
+.exm-nofolders .exm-frame {
+  grid-template-columns: 1fr;
+}
+
+.exm-nofolders .exm-frame > .exm-pane {
+  display: none;
+}
+
 .exm-right {
   display: grid;
   grid-template-rows: var(--exm-summary, 38%) minmax(0, 1fr);
