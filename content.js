@@ -2783,6 +2783,35 @@
   const chipAddrs = (root, name) =>
     [...root.querySelectorAll(`div[name="${name}"] [data-hovercard-id]`)].map((c) => c.getAttribute('data-hovercard-id'));
 
+  // 添付 (.dL) の中にあるもの: アップロードの途中のバーと、止めたわけの文
+  const UPLOADING = '[role="progressbar"]';
+  const BLOCKED = '.azq';
+  const hasChip = (d, sel) => d.root.isConnected && !!d.root.querySelector(`.dL ${sel}`);
+  // 付いている添付の大きさの合計 (「2,930 KB」「120K」「1.2 MB」のような文から。おおよそ)
+  const attachedSize = (root) =>
+    [...root.querySelectorAll('.dL .vJ')].reduce((sum, e) => {
+      const [, n, unit] = e.textContent.match(/([\d.,]+)\s*([KM])/) || [];
+      if (!n) return sum;
+      return sum + (unit === 'M' ? parseFloat(n.replace(',', '.')) * 1024 ** 2 : Number(n.replace(/\D/g, '')) * 1024);
+    }, 0);
+
+  // ファイルを Gmail の作成ウィンドウに付ける (Gmail のファイルを選ぶ欄に入れて、選んだと知らせる)。
+  // 付いたら '' (アップロードは続いている)、できなければわけ
+  async function attachFiles(d, files) {
+    if (!d.editor.isConnected) return 'gone';
+    if (files.reduce((n, f) => n + f.size, attachedSize(d.root)) > exmDraft.MAX_ATTACH) return 'tooBig';
+    const input = findUp(d.editor, 'input[type="file"][name="Filedata"]');
+    if (!input) return 'noButton';
+    const count = () => d.root.querySelectorAll('.dL').length;
+    const before = count();
+    const dt = new DataTransfer();
+    for (const f of files) dt.items.add(f);
+    state.cancel = false;
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return (await waitFor(() => count() >= before + files.length, 15000)) ? '' : 'notAttached';
+  }
+
   // 作成ウィンドウに付いている添付の知らせ (「  [添付 2: a.pdf (12K), b.png (3K)]」。文の後ろに続ける)。なければ空
   const attachNote = (root) => {
     if (!root.isConnected) return ''; // 作成ウィンドウが閉じられた
@@ -2791,7 +2820,10 @@
       const name = oneLine(e.querySelector('.vI'));
       return name && name + (size && ` (${size})`);
     }).filter(Boolean);
-    return files.length ? `  ${t('attachNote', String(files.length), exmDraft.short(files.join(', ')))}` : '';
+    if (!files.length) return '';
+    // 一覧は長いと省くので、アップロードの途中か、Gmail が安全のために止めたものがあるかは、後ろに書く
+    const state = root.querySelector(`.dL ${UPLOADING}`) ? ` ${t('attachUploadingMark')}` : root.querySelector(`.dL ${BLOCKED}`) ? ` ${t('attachBlockedMark')}` : '';
+    return `  ${t('attachNote', String(files.length), exmDraft.short(files.join(', ')))}${state}`;
   };
 
   function readCompose(root, editor) {
@@ -3226,6 +3258,7 @@
     });
     d.comp = draftCompleter(d);
     ta.addEventListener('keydown', draftKey);
+    exmDraft.onDropFiles(ta, (files, folder) => (folder ? pushed('unreadable') : draftAttach(d, files)));
     for (const type of ['keypress', 'keyup']) ta.addEventListener(type, (e) => e.stopPropagation());
     showDraft();
     ta.setSelectionRange(d.pos, d.pos);
@@ -3285,7 +3318,7 @@
         if (state.draft !== d) return;
         renderMessageMode();
         // 送信などができないまま閉じられた。文は残っている
-        if (result && !result.ok && !['save', 'complete'].includes(kind)) return pushed(result.reason);
+        if (result && !result.ok && !['save', 'complete', 'attach'].includes(kind)) return pushed(result.reason);
         keepWindowDraft(d);
       },
     });
@@ -3353,6 +3386,12 @@
         const cands = await gmailSuggest(d.root, op.token);
         releaseFocus(d);
         return cands ? { ok: true, cands } : { ok: false, reason: 'noButton' };
+      }
+      if (op.kind === 'attach') {
+        const reason = await attachFiles(d, op.files);
+        releaseFocus(d);
+        tellFiles(); // 結果より先に届ける (すぐに送っても、確認に添付の名前が出るように)
+        return { ok: !reason, reason };
       }
       if (op.kind === 'save') {
         const reason = await pushDraft(op.allow);
@@ -3422,7 +3461,7 @@
   // 専用ウィンドウが閉じられた。手が空いたら、C-c C-z と同じく保存して閉じる (次の w や a を新しく始められるように)
   async function keepWindowDraft(d) {
     const mine = () => state.draft === d && d.link?.phase === 'closed' && state.on && alive();
-    while (mine() && tabBusy()) await sleep(500);
+    while (mine() && (tabBusy() || hasChip(d, UPLOADING))) await sleep(500);
     if (!mine()) return;
     // 何も書いていなければ、黙って片づける (途中で拡張機能が更新されると t() で引けないので、文言は先に取っておく)
     const said = d.text !== d.first && d.editor.isConnected ? t('draftWindowClosed') : '';
@@ -3624,6 +3663,7 @@
     if (d.sending) return echo(t('draftBusy'), 'exm-warn');
     const check = exmDraft.checkSend(d.ta.value);
     if (check.error) return echo(t(...check.error), 'exm-warn');
+    if (!pushed(notReady(d))) return;
     const go = async (allow) => {
       if (state.draft !== d || d.sending) return;
       state.cancel = false;
@@ -3651,6 +3691,30 @@
     const no = () => pushed(reason);
     ask(question, () => again([...allow, reason]), { onNo: no, onCancel: no });
     return false;
+  }
+
+  // 画面内の下書きにファイルを付ける
+  async function draftAttach(d, files) {
+    if (!files.length || state.draft !== d || state.mini) return;
+    if (d.busy || d.sending) return pushed('busy');
+    d.busy = true; // 付くまで打てない (Gmail が、作成ウィンドウにフォーカスを移すことがある)
+    d.ta.readOnly = true;
+    d.comp.close();
+    dropKeys();
+    echo(t('attaching'));
+    const said = t('attached', String(files.length)); // 途中で拡張機能が更新されると引けない
+    let reason = 'error';
+    try {
+      reason = await attachFiles(d, files);
+    } finally {
+      d.busy = false;
+      d.ta.readOnly = false;
+      if (state.draft === d && state.view === 'draft') {
+        d.ta.focus({ preventScroll: true });
+        renderDraftMode();
+      }
+    }
+    if (pushed(reason)) echo(said);
   }
 
   function draftKill() {
@@ -3684,8 +3748,11 @@
   // { ok, reason: できなかったわけ (exmDraft.FAILED), pressed: 送信ボタンを押した後か } を返し、できたら下書きを閉じる
   const DRAFT_DONE = { send: 'sending', kill: 'draftKilled', saveExit: 'draftSaved' };
 
+  // 添付のために、まだ送れないわけ。なければ ''
+  const notReady = (d) => (hasChip(d, UPLOADING) ? 'uploading' : hasChip(d, BLOCKED) ? 'blocked' : '');
+
   async function sendDraft(d, allow) {
-    const reason = await pushDraft(allow);
+    const reason = notReady(d) || (await pushDraft(allow));
     if (reason) return { ok: false, reason };
     await sleep(300);
     const btn = findUp(d.editor, '.T-I.aoO[role="button"]');
@@ -3714,6 +3781,7 @@
   // 書き写した作成ウィンドウを閉じて (Gmail の「下書き」に残る)、下書きを片づける。できたら ''
   async function closeCompose(d) {
     const dialog = d.editor.isConnected && d.root.closest('[role="dialog"]'); // インラインの返信には閉じるボタンがない。Gmail が保存する
+    if (hasChip(d, UPLOADING)) return 'uploading'; // 途中で閉じると、付かないことがある
     if (dialog) {
       state.cancel = false; // 前の C-g で、閉じ終わるのを待たずに進まないように
       await sleep(300);
@@ -3969,6 +4037,10 @@
     quit: () => echo(t('quit')),
     // 下書きバッファ
     send: () => draftSend(),
+    attach: () => {
+      const d = state.draft;
+      exmDraft.pickFiles((files) => draftAttach(d, files));
+    },
     kill: () => draftKill(),
     'save-exit': () => draftSaveExit(),
     save: () => draftSave(),

@@ -6267,6 +6267,293 @@
         await until(() => $('.exm-summary-buf').textContent.includes(t('noMessages')), 2000, 'no messages');
       },
     },
+    // ---- C-c C-x TAB (ファイルの添付) ----
+    ...(() => {
+      const out = [];
+      const mk = (name, text = 'x', type = 'text/plain') => new File([text], name, { type });
+      const sized = (name, size) => mk(name, new Uint8Array(size), 'application/octet-stream');
+      // dw=1 (専用ウィンドウ) と画面内の下書きで、同じことを確かめる
+      const kinds = {
+        pane: { q: '', open: () => newDraft(), win: () => window, area: ta, echo, mode: draftMode, prompt: () => $('.exm-prompt')?.textContent || '', answer: async (k) => answer(k) },
+        window: { q: '&dw=1', open: () => winDraft(), win: W, area: wta, echo: wecho, mode: () => w$('.exm-mode').textContent, prompt: () => w$('.exm-prompt')?.textContent || '', answer: wanswer },
+      };
+      const add = (name, query, run, only) => {
+        for (const [k, u] of Object.entries(kinds)) if (!only || only === k) out.push({ name: `file: ${name} (${k})`, query: `${query}${u.q}`.replace(/^&/, ''), run: () => run(u) });
+      };
+      // ファイルを選ぶ画面の代わりに files を選ぶ (null は取り消し)。出した回数を返す
+      const choose = (u, files) => {
+        const w = u.win();
+        const seen = { n: 0, multiple: false };
+        w.HTMLInputElement.prototype.click = function () {
+          seen.n++;
+          seen.multiple = this.multiple;
+          if (!files) return this.dispatchEvent(new Event('cancel'));
+          const dt = new DataTransfer();
+          for (const f of files) dt.items.add(f);
+          this.files = dt.files;
+          this.dispatchEvent(new Event('change'));
+        };
+        return seen;
+      };
+      const press = (u, last = 'Tab') => {
+        const area = u.area();
+        area.focus();
+        C('c', area);
+        C('x', area);
+        return last === 'Tab' ? key('Tab', { code: 'Tab' }, area) : C('i', area);
+      };
+      const drop = (u, files, types) => {
+        const dt = new DataTransfer();
+        for (const f of files) dt.items.add(f);
+        if (types) dt.setData('text/plain', types);
+        const over = new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true });
+        u.area().dispatchEvent(over);
+        const e = new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true });
+        u.area().dispatchEvent(e);
+        return { over: over.defaultPrevented, drop: e.defaultPrevented };
+      };
+      const up = () => window.FX.uploaded || [];
+      const done = (u, n) => until(() => u.echo() === t('attached', String(n)), 5000, () => `attached (${u.echo()})`);
+      const settled = (u) => until(() => !$('.compose .dL [role=progressbar]') && !u.mode().includes(t('attachUploadingMark')), 5000, () => `uploaded (${u.mode()})`);
+
+      for (const last of ['Tab', 'C-i'])
+        add(`C-c C-x ${last} attaches the chosen files as they are`, '', async (u) => {
+          await u.open();
+          const before = u.area().value;
+          const bytes = Uint8Array.from({ length: 256 }, (_, i) => i);
+          const seen = choose(u, [mk('報告 書.txt', 'こんにちは\n'), mk('b.bin', bytes, 'application/octet-stream'), mk('empty.txt', '')]);
+          const e = press(u, last);
+          ok(e.defaultPrevented, 'the key is ours');
+          eq(seen.n, 1, 'asked once');
+          ok(seen.multiple, 'several files');
+          await done(u, 3);
+          await settled(u);
+          eq(up().map((f) => f.name).join('|'), '報告 書.txt|b.bin|empty.txt', 'names');
+          eq(up()[0].type, 'text/plain', 'type');
+          eq(await up()[0].text(), 'こんにちは\n', 'text');
+          eq([...new Uint8Array(await up()[1].arrayBuffer())].join(), [...bytes].join(), 'bytes');
+          eq(up()[2].size, 0, 'empty file');
+          await until(() => u.mode().includes('報告 書.txt (1K), b.bin (1K)'), 2000, () => `mode line (${u.mode()})`);
+          eq(u.area().value, before, 'the text is untouched');
+          ok(!u.area().readOnly, 'can write');
+          eq(u.win().document.activeElement, u.area(), 'focus');
+        });
+      add('a big file arrives whole, in pieces', '', async (u) => {
+        await u.open();
+        const big = new Uint8Array(3 * 2 ** 20 + 5).map((_, i) => (i * 7 + (i >> 12)) & 255);
+        choose(u, [mk('big.bin', big, 'application/octet-stream')]);
+        press(u);
+        await done(u, 1);
+        const got = new Uint8Array(await up()[0].arrayBuffer());
+        eq(got.length, big.length, 'length');
+        ok(got.every((b, i) => b === big[i]), 'bytes');
+      }, 'window');
+      add('the names are known as soon as it says attached', 'uploaddelay=1000', async (u) => {
+        await u.open();
+        choose(u, [mk('a.txt')]);
+        press(u);
+        const at = await until(() => u.echo() === t('attached', '1') && u.mode(), 5000, () => u.echo());
+        ok(at.includes(`a.txt (1K)] ${t('attachUploadingMark')}`), `mode line (${at})`);
+      });
+      add('a long list of names is cut, and the end of the upload is still seen', 'uploaddelay=800', async (u) => {
+        await u.open();
+        choose(u, [1, 2, 3, 4].map((i) => mk(`a rather long file name ${i}.txt`)));
+        press(u);
+        await done(u, 4);
+        await until(() => u.mode().includes(`…] ${t('attachUploadingMark')}`), 2000, u.mode);
+        await until(() => u.mode().includes('…]') && !u.mode().includes(t('attachUploadingMark')), 3000, u.mode);
+      });
+      add('cancelling the chooser changes nothing', '', async (u) => {
+        await u.open();
+        choose(u, null);
+        press(u);
+        await sleep(200);
+        eq(up().length, 0, 'nothing');
+        ok(!u.area().readOnly, 'can write');
+        ok(!u.mode().includes('['), 'mode line');
+      });
+      add('attaching twice adds to the first', '', async (u) => {
+        await u.open();
+        for (const [i, name] of ['a.txt', 'b.txt'].entries()) {
+          choose(u, [mk(name)]);
+          press(u);
+          await until(() => up().length === i + 1 && !u.area().readOnly, 5000, name);
+        }
+        await settled(u);
+        await until(() => u.mode().includes(t('attachNote', '2', 'a.txt (1K), b.txt (1K)')), 2000, u.mode);
+      });
+      add('files dropped on the draft are attached, text is left to the browser', '', async (u) => {
+        await u.open();
+        const r = drop(u, [mk('a.txt'), mk('b.txt')]);
+        ok(r.over && r.drop, 'the browser does not open the files');
+        await done(u, 2);
+        eq(up().length, 2, 'attached');
+        const plain = drop(u, [], 'hello');
+        ok(!plain.over && !plain.drop, 'text');
+      });
+      add('more than 25 MB is refused', '', async (u) => {
+        await u.open();
+        choose(u, [sized('a.bin', 13 * 2 ** 20), sized('b.bin', 13 * 2 ** 20)]);
+        press(u);
+        await until(() => u.echo() === t('attachTooBig'), 4000, () => u.echo());
+        eq(up().length, 0, 'nothing');
+        ok(!u.area().readOnly, 'can write');
+      });
+      for (const size of ['(20,480 KB)', '（20,480 KB） ', '(20M)', '(20.0 MB)'])
+        add(`the files already there count: ${size}`, '', async (u) => {
+          await u.open();
+          const el = window.FX.el;
+          $('.compose').append(el('div', { class: 'dL' }, el('div', { class: 'vI', text: 'old.bin' }), el('div', { class: 'vJ', text: size })));
+          choose(u, [sized('b.bin', 6 * 2 ** 20)]);
+          press(u);
+          await until(() => u.echo() === t('attachTooBig'), 6000, () => u.echo());
+          choose(u, [sized('c.bin', 2 ** 20)]);
+          press(u);
+          await done(u, 1);
+        }, 'pane');
+      add('nothing is sent while a file is uploading, and it is sent after', 'uploaddelay=1500', async (u) => {
+        await u.open();
+        choose(u, [mk('slow.txt')]);
+        press(u);
+        await done(u, 1);
+        await until(() => u.mode().includes(`slow.txt (1K)] ${t('attachUploadingMark')}`), 2000, () => u.mode());
+        cc('c', u.area());
+        if (u === kinds.window) await u.answer('y');
+        await until(() => u.echo() === t('attachUploading'), 4000, () => u.echo());
+        eq(window.FX.sent, 0, 'not sent');
+        await settled(u);
+        cc('c', u.area());
+        await until(() => u.prompt().includes('slow.txt (1K)'), 2000, 'question');
+        await u.answer('y');
+        await until(() => window.FX.sent === 1, 6000, () => `sent (${u.echo()})`);
+      });
+      add('C-c C-z waits for the upload: it says so and keeps the draft', 'uploaddelay=1500', async (u) => {
+        await u.open();
+        choose(u, [mk('slow.txt')]);
+        press(u);
+        await done(u, 1);
+        cc('z', u.area());
+        await until(() => u.echo() === t('attachUploading'), 5000, () => u.echo());
+        eq(window.FX.closed, 0, 'not closed');
+        await settled(u);
+        cc('z', u.area());
+        await until(() => window.FX.closed === 1, 6000, 'closed');
+      });
+      add('a file that Gmail blocks is marked, and the mail is not sent', '', async (u) => {
+        await u.open();
+        choose(u, [mk('bad.exe')]);
+        press(u);
+        await done(u, 1);
+        await until(() => u.mode().includes(`bad.exe (1K)] ${t('attachBlockedMark')}`), 2000, () => u.mode());
+        cc('c', u.area());
+        if (u === kinds.window) await u.answer('y');
+        await until(() => u.echo() === t('attachBlocked'), 4000, () => u.echo());
+        eq(window.FX.sent, 0, 'not sent');
+      });
+      add('without the file field of Gmail it says so', 'nofile=1', async (u) => {
+        await u.open();
+        choose(u, [mk('a.txt')]);
+        press(u);
+        await until(() => u.echo() === t('noButton'), 4000, () => u.echo());
+        ok(!u.area().readOnly, 'can write');
+      });
+      add('a compose window that is gone is told', '', async (u) => {
+        await u.open();
+        $('.compose').remove();
+        choose(u, [mk('a.txt')]);
+        press(u);
+        await until(() => u.echo() === t('composeGone'), 4000, () => u.echo());
+      });
+      add('when Gmail does not take the files it says so', 'deaffile=1', async (u) => {
+        await u.open();
+        choose(u, [mk('a.txt')]);
+        press(u);
+        await until(() => u.echo() === t('attachFailed'), 18000, () => u.echo());
+        ok(!u.area().readOnly, 'can write');
+      });
+      add('no typing while the files are being attached', 'deaffile=1', async (u) => {
+        const area = await u.open();
+        choose(u, [mk('a.txt')]);
+        press(u);
+        await until(() => u.echo() === t('attaching'), 2000, () => u.echo());
+        ok(area.readOnly, 'read-only');
+        eq(up().length, 0, 'waiting');
+        const r = drop(u, [mk('b.txt')]);
+        ok(r.drop, 'a drop is still ours');
+        eq(u.echo(), t('draftBusy'), 'busy');
+      });
+      add('an attachment kept with C-x C-s and the window closed goes to Drafts after the upload', 'uploaddelay=1500', async (u) => {
+        await u.open();
+        choose(u, [mk('slow.txt')]);
+        press(u);
+        await done(u, 1);
+        W().close();
+        await sleep(700);
+        eq(window.FX.closed, 0, 'waits');
+        await until(() => window.FX.closed === 1, 6000, () => `saved (${echo()})`);
+        eq(window.FX.discarded, 0, 'not discarded');
+      }, 'window');
+      add('C-g stops waiting, and the next attach works', 'deaffile=1', async (u) => {
+        const area = await u.open();
+        choose(u, [mk('a.txt')]);
+        press(u);
+        await until(() => area.readOnly, 2000, 'busy');
+        await sleep(300);
+        C('g', area);
+        await until(() => !area.readOnly, 2000, 'released');
+        eq(u.echo(), t('quit'), 'told');
+      }, 'window');
+      add('a file that cannot be read is told, nothing is attached', '', async (u) => {
+        await u.open();
+        const bad = mk('gone.txt');
+        const w = u.win();
+        w.FileReader.prototype.readAsDataURL = function () {
+          setTimeout(() => this.onerror());
+        };
+        choose(u, [bad]);
+        press(u);
+        await until(() => u.echo() === t('attachUnreadable'), 3000, () => u.echo());
+        eq(up().length, 0, 'nothing');
+        ok(!u.area().readOnly, 'can write');
+      }, 'window');
+      add('without Gmail the window says it is lost', '', async (u) => {
+        await u.open();
+        window.FX.tabPort.disconnect();
+        await until(() => u.echo() === t('draftLost'), 2000, 'lost');
+        const seen = choose(u, [mk('a.txt')]);
+        press(u);
+        eq(seen.n, 0, 'no chooser');
+        ok(drop(u, [mk('a.txt')]).drop, 'the drop does not replace the page');
+        eq(u.echo(), t('draftLost'), 'told');
+      }, 'window');
+      add('the text written before attaching is still sent', '', async (u) => {
+        const area = await u.open();
+        setText(area, `${area.value}\nsee the file`);
+        choose(u, [mk('a.txt')]);
+        press(u);
+        await done(u, 1);
+        await settled(u);
+        let body = '';
+        $('.compose .aoO').addEventListener('click', () => (body = $('.compose .Am').innerText), true);
+        cc('c', area);
+        await until(() => u.prompt().includes('a.txt'), 2000, 'question');
+        await u.answer('y');
+        await until(() => window.FX.sent === 1, 6000, () => `sent (${u.echo()})`);
+        ok(body.includes('see the file'), 'body');
+      });
+      out.push({
+        name: 'file: the key list finds it by the word for attaching',
+        async run() {
+          eq(chipsOfHelp().join(' / '), 'C-c C-x Tab|C-c C-x C-i', 'keys');
+          ok(t('help_attach').includes(window.FX.lang === 'ja' ? '添付' : 'Attach'), 'word');
+        },
+      });
+      const chipsOfHelp = () => {
+        keys('?');
+        return [chipsOf(document, 'help_attach')];
+      };
+      return out;
+    })(),
     // ---- 添付 ----
     {
       name: 'attach: the files of a received mail are listed after its body, with the count in the headers',

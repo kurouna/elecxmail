@@ -223,6 +223,34 @@ const exmDraft = (() => {
     return { complete, key, pick, close };
   }
 
+  // ---------- ファイルの添付 ----------
+  const MAX_ATTACH = 25 * 1024 * 1024; // Gmail が 1 通に付けられる大きさ (超えると Google ドライブのリンクになる)
+
+  // ファイルを選んでもらう。取り消したら何もしない。キーを押した処理の中で呼ぶ (そうでないと Chrome が画面を出さない)
+  let picker = null; // 選んでいる間に消えないように持っておく
+  function pickFiles(done) {
+    picker = document.createElement('input');
+    picker.type = 'file';
+    picker.multiple = true;
+    picker.addEventListener('change', (e) => done([...e.target.files]));
+    picker.click();
+  }
+
+  // target に落としたファイルを受け取る。文字を落としたときは何もしない。done(ファイル, フォルダが混じっているか)
+  function onDropFiles(target, done) {
+    for (const type of ['dragenter', 'dragover', 'drop']) {
+      target.addEventListener(type, (e) => {
+        if (!e.dataTransfer?.types.includes('Files')) return;
+        // 止めないと、Chrome が落としたファイルを開いて、下書きの画面が消える
+        e.preventDefault();
+        e.stopPropagation();
+        if (type !== 'drop') return void (e.dataTransfer.dropEffect = 'copy');
+        const folder = [...e.dataTransfer.items].some((x) => x.webkitGetAsEntry?.()?.isDirectory);
+        done([...e.dataTransfer.files], folder);
+      });
+    }
+  }
+
   // 下書きの操作ができなかったわけの文言 (専用ウィンドウだけのわけは draft.js にある)
   const FAILED = {
     busy: 'draftBusy',
@@ -232,11 +260,16 @@ const exmDraft = (() => {
     images: 'pushImages',
     noButton: 'noButton',
     sendFailed: 'sendFailed',
+    tooBig: 'attachTooBig',
+    notAttached: 'attachFailed',
+    unreadable: 'attachUnreadable',
+    uploading: 'attachUploading',
+    blocked: 'attachBlocked',
   };
 
   // 書き写せなかったわけのうち、聞いて y なら進めてよいものの質問。ほかは空
   const question = (t, reason, images) =>
     reason === 'changed' ? t('askOverwrite') : reason === 'images' ? t('askDropImages', String(images)) : '';
 
-  return { SEP, FAILED, question, ADDRESS_FIELDS, intact, parse, short, checkSend, startPos, protect, completer };
+  return { SEP, FAILED, MAX_ATTACH, pickFiles, onDropFiles, question, ADDRESS_FIELDS, intact, parse, short, checkSend, startPos, protect, completer };
 })();

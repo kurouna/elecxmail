@@ -25,6 +25,7 @@ function exmDraftLink(host) {
   let current = null; // 受けている操作
   let locked = null; // lock の返事を受け取る関数
   let opened = null; // open の結果を待っている関数
+  let parts = { id: 0, list: [] }; // 添付するファイルの中身 (op の前に、分けて届く)
 
   function post(m) {
     try {
@@ -35,6 +36,7 @@ function exmDraftLink(host) {
   }
   // ウィンドウを手放す。この後の切断は無視する
   function release() {
+    parts = { id: 0, list: [] };
     port = null;
     key = '';
     current = null;
@@ -81,6 +83,7 @@ function exmDraftLink(host) {
   function onMessage(m) {
     if (m.type === 'text') host.onText(m.text, m.pos);
     else if (m.type === 'pos') host.onPos(m.pos);
+    else if (m.type === 'file') addPart(m);
     else if (m.type === 'op') startOp(m);
     else if (m.type === 'go') {
       if (phase === 'waiting' && current.id === m.id) {
@@ -93,6 +96,7 @@ function exmDraftLink(host) {
       // 時間切れや取り消しの後に届いた go では、何も始めない
       else if (current?.id !== m.id) post({ type: 'result', id: m.id, ok: false, reason: 'timeout' });
     } else if (m.type === 'cancel') {
+      if (parts.id === m.id) takeParts();
       if (phase === 'waiting' && current.id === m.id) back();
     } else if (m.type === 'locked') locked?.(m);
   }
@@ -101,7 +105,20 @@ function exmDraftLink(host) {
     phase = 'attached';
   };
 
+  // Port は JSON しか運べないので、ファイルの中身は base64 で届く
+  function addPart({ id, index, name, mime, data }) {
+    if (parts.id !== id) parts = { id, list: [] };
+    const file = (parts.list[index] ??= { name, mime, data: [] });
+    file.data.push(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
+  }
+  function takeParts() {
+    const files = parts.list.map((f) => new File(f.data, f.name, { type: f.mime }));
+    parts = { id: 0, list: [] };
+    return files;
+  }
+
   function startOp(op) {
+    if (op.kind === 'attach') op.files = parts.id === op.id ? takeParts() : [];
     if (phase !== 'attached' || host.busy()) return post({ type: 'ack', id: op.id, busy: true });
     host.onText(op.text, op.pos);
     current = op;

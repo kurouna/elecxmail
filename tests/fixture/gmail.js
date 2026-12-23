@@ -818,6 +818,27 @@
       fx.closedText = dialog.querySelector('.Am').innerText; // 「下書き」に残る本文
       dialog.remove();
     });
+    // ファイルを選ぶ欄。Gmail と同じく、アップロードの途中と後で要素を作り直す。uploaddelay: かかる時間、nofile: 欄がない、deaffile: 効かない
+    if (!q.get('nofile')) {
+      const input = el('input', { type: 'file', name: 'Filedata', multiple: '', style: 'display:none' });
+      const chip = (f, ...rest) => el('div', { class: 'dL' }, el('div', { class: 'vI', text: f.name }), el('div', { class: 'vJ', text: `(${Math.max(1, Math.round(f.size / 1024))}K)` }), ...rest);
+      input.addEventListener('change', () => {
+        const got = [...input.files];
+        input.value = '';
+        if (q.get('deaffile')) return;
+        for (const f of got) {
+          (fx.uploaded ??= []).push(f);
+          setTimeout(() => {
+            if (f.name.endsWith('.exe')) return dialog.append(chip(f, el('div', { class: 'azq', text: 'blocked' })));
+            const up = chip(f, el('div', { role: 'progressbar' }));
+            dialog.append(up);
+            dialog.querySelector('.Am').focus(); // Gmail がフォーカスを移しても、下書きに戻ること
+            setTimeout(() => up.replaceWith(chip(f, el('input', { name: 'attach', type: 'hidden' }))), Number(q.get('uploaddelay') || 100));
+          }, 50);
+        }
+      });
+      dialog.append(input);
+    }
     const files = reply?.forward && q.get('att');
     const px = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/%3E';
     const img = (cls, size = 20) => el('img', { class: cls, src: px, width: size, height: size });

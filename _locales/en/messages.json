@@ -970,6 +970,41 @@
       }
     }
   },
+  "help_attach": {
+    "message": "Attach files (choose them; drag and drop works too)"
+  },
+  "attaching": {
+    "message": "Attaching files..."
+  },
+  "attached": {
+    "message": "Attached $N$ file(s)",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      }
+    }
+  },
+  "attachTooBig": {
+    "message": "Attachments can be 25 MB in total"
+  },
+  "attachFailed": {
+    "message": "Could not confirm the attachment. Go back to Gmail with C-c ` and check it"
+  },
+  "attachUnreadable": {
+    "message": "Folders and unreadable files cannot be attached"
+  },
+  "attachUploading": {
+    "message": "Still uploading the attachments. Try again when 'uploading' in the mode line is gone"
+  },
+  "attachBlocked": {
+    "message": "Gmail blocked an attachment. Go back to Gmail with C-c ` and remove it"
+  },
+  "attachUploadingMark": {
+    "message": "uploading"
+  },
+  "attachBlockedMark": {
+    "message": "blocked"
+  },
   "askDropImages": {
     "message": "Images or file links in the body ($N$) will be lost when the text is copied to Gmail. Continue?",
     "placeholders": {

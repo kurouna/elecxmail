@@ -970,6 +970,41 @@
       }
     }
   },
+  "help_attach": {
+    "message": "ファイルを添付する (選ぶ。ドラッグ＆ドロップでも)"
+  },
+  "attaching": {
+    "message": "ファイルを添付しています..."
+  },
+  "attached": {
+    "message": "$N$ 個のファイルを添付しました",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      }
+    }
+  },
+  "attachTooBig": {
+    "message": "添付できるのは合わせて 25 MB までです"
+  },
+  "attachFailed": {
+    "message": "添付できたか確かめられません。C-c ` で Gmail の画面に戻って確かめてください"
+  },
+  "attachUnreadable": {
+    "message": "フォルダや読めないファイルは添付できません"
+  },
+  "attachUploading": {
+    "message": "添付をアップロードしています。モード行の「アップロード中」が消えてから、もう一度押してください"
+  },
+  "attachBlocked": {
+    "message": "Gmail が止めた添付があります。C-c ` で Gmail の画面に戻って外してください"
+  },
+  "attachUploadingMark": {
+    "message": "アップロード中"
+  },
+  "attachBlockedMark": {
+    "message": "添付できません"
+  },
   "askDropImages": {
     "message": "本文を書き写すと、本文の中の画像やファイルのリンク ($N$ 個) が消えます。続けますか?",
     "placeholders": {

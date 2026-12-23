@@ -119,7 +119,8 @@ draft.html (専用ウィンドウ)  <--- Port --->  content.js (Gmail のタブ)
 | タブ → 窓 | `init` / `reject` | 文、カーソルの位置、種類、変更ありか / なし |
 | 窓 → タブ | `text` | 文、カーソルの位置 |
 | 窓 → タブ | `pos` | カーソルの位置だけ (文を変えずに動かしたとき) |
-| 窓 → タブ | `op` | `id`、操作 (`send` `kill` `save` `saveExit` `back` `complete`)、最新の文、上書きしてよいか |
+| 窓 → タブ | `op` | `id`、操作 (`send` `kill` `save` `saveExit` `back` `complete` `attach`)、最新の文、上書きしてよいか |
+| 窓 → タブ | `file` | `attach` の `op` の前に送る。同じ `id`、何番目のファイルか、名前、種類、中身の一部 (base64、1 MB ずつ) |
 | タブ → 窓 | `ack` | 同じ `id`。受けたか、`busy` で断ったか |
 | 窓 → タブ | `go` / `cancel` | 同じ `id`。タブを手前に出したので始めてよい / やめた |
 | タブ → 窓 | `result` | 同じ `id`、`{ ok, reason, pressed }` (補完は候補も) |
@@ -127,7 +128,7 @@ draft.html (専用ウィンドウ)  <--- Port --->  content.js (Gmail のタブ)
 | タブ → 窓 | `unlock` / `focus` / `close` | |
 
 **タブを手前に出す操作** (`send` `kill` `saveExit` `back`): `op` → `ack` → 窓がタブを手前に出す → `go` → 実行 → `result`。
-**裏のまま行う操作** (`save` `complete`): `op` → `ack` → 実行 → `result`。
+**裏のまま行う操作** (`save` `complete` `attach`): `op` → `ack` → 実行 → `result`。
 
 | `result` | 専用ウィンドウ |
 | --- | --- |

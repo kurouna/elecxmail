@@ -158,6 +158,7 @@ Sounds good. See you on Tuesday!
 |---|---|
 | `C-c C-c` | Send (answer with a single `y` or `n`) |
 | `C-c C-k` | Discard the draft (type `yes` or `no` and Enter) |
+| `C-c C-x TAB` (`C-c C-x C-i`) | Attach files (a file chooser opens; you can choose several. Dropping files on the draft works too) |
 | `C-c C-z` | Save the draft and close it (go on with `E` in `%drafts`) |
 | `C-x }` `C-x {` `C-x ^` | Make the draft pane wider / narrower / taller |
 | `C-x C-s` | Save the draft |
@@ -172,7 +173,7 @@ Sounds good. See you on Tuesday!
 - `Ctrl+C` / `Ctrl+X` with text selected copy and cut as usual.
 - `a` (`C-u a`) replies carry the quote Gmail adds by itself (the part folded as "…" in the compose window), still folded.
 - `A` (`C-u A`; reply with citation) unfolds that quote and shows it in the draft buffer as lines starting with `> ` (`>>` for nested quotes). If you edit the body, the quote is sent as plain `> ` text.
-- If the compose window has attachments (when forwarding, for example), the mode line and the question before sending show them, like `[Attached 2: report.pdf (120K), memo.txt (2K)]`.
+- If the compose window has attachments, the mode line and the question before sending show them, like `[Attached 2: report.pdf (120K), memo.txt (2K)]`. `uploading` after them means a file is still uploading, and `blocked` means Gmail blocked a file for security (`.exe`, for example); the draft is not sent while there is either. Attachments can be 25 MB in total. To remove one, use the Gmail screen.
 - If you changed a body that contains images or file links (Google Drive) (when forwarding or replying with `A`, for example), copying it to Gmail would remove them, so you are asked before it is sent or saved. A body you did not change keeps its images and formatting. Images in your own signature are removed without asking.
 - If you went back to Gmail with an unfinished draft and changed the body there, you are asked before the draft overwrites it.
 - The body is copied as plain text. Set Gmail's compose to "Plain text mode" to send exactly what you see.

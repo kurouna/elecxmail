@@ -237,8 +237,17 @@
     const ack = reply('ack', op.id);
     // 結果は、go を送る前から待つ (go が遅れたときの時間切れも届くように)
     const result = reply('result', op.id);
-    post({ type: 'op', id: op.id, kind, front, ...snapshot(), ...extra });
-    const ackSoon = () => Promise.race([ack, new Promise((resolve) => setTimeout(resolve, ACK_MS))]);
+    const { files: list, ...rest } = extra;
+    if (list) {
+      const sent = await sendFiles(op, list);
+      if (phase === 'lost') return lost;
+      if (running !== op) return; // C-g でやめた
+      if (!sent) return { ok: false, reason: 'unreadable' };
+    }
+    post({ type: 'op', id: op.id, kind, front, ...snapshot(), ...rest });
+    // 大きいファイルの後は、受け取るのに時間がかかる
+    const ackMs = ACK_MS + totalSize(list || []) / 5000;
+    const ackSoon = () => Promise.race([ack, new Promise((resolve) => setTimeout(resolve, ackMs))]);
     let got = await ackSoon();
     if (!got && phase !== 'lost' && running === op) {
       // 省エネで止まったタブは、手前に出すと動きだす
@@ -264,6 +273,53 @@
     }
     return (await result) || lost;
   }
+
+  // ---------- 添付 ----------
+  //  ファイルはこのウィンドウで選び、中身を分けて Gmail のタブに送る。付けるのはタブ (content.js の attachFiles)
+
+  const totalSize = (list) => list.reduce((n, f) => n + f.size, 0);
+  const CHUNK = 2 ** 20;
+  const base64 = (blob) =>
+    new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result.slice(r.result.indexOf(',') + 1));
+      r.onerror = () => reject(r.error);
+      r.readAsDataURL(blob);
+    });
+
+  // ファイルの中身を送る。読めないファイルがあれば偽
+  async function sendFiles(op, list) {
+    try {
+      for (const [index, f] of list.entries()) {
+        let at = 0;
+        do {
+          const data = f.size ? await base64(f.slice(at, at + CHUNK)) : '';
+          if (running !== op || phase === 'lost') return false;
+          post({ type: 'file', id: op.id, index, name: f.name, mime: f.type, data });
+          at += CHUNK;
+        } while (at < f.size);
+      }
+      return true;
+    } catch {
+      return false; // 消された、開く権限がないなど
+    }
+  }
+
+  async function attach(list, folder = false) {
+    if (mini) return;
+    if (folder) return warn('attachUnreadable');
+    if (!list.length) return;
+    if (phase === 'lost') return warn('draftLost');
+    if (locked()) return warn('draftBusy');
+    if (totalSize(list) > exmDraft.MAX_ATTACH) return warn('attachTooBig');
+    completer.close();
+    dropKeys();
+    echo(t('attaching'));
+    const r = await run('attach', { files: list });
+    if (r.ok) echo(t('attached', String(list.length)));
+    else warn(REASONS[r.reason] || 'draftFailed');
+  }
+  exmDraft.onDropFiles(window, attach);
 
   // できなかったわけの文言
   const REASONS = {
@@ -784,6 +840,7 @@
     },
     send,
     kill: () => minibuffer.ask(t('askKill'), discard, { full: true }),
+    attach: () => (phase === 'lost' ? warn('draftLost') : exmDraft.pickFiles(attach)),
     'save-exit': () => perform('saveExit'),
     save: () => perform('save'),
     'back-to-gmail': () => perform('back'),
