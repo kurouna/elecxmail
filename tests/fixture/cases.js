@@ -4307,14 +4307,14 @@
         f.contentWindow.__change({ draftWindow: { newValue: false } }, 'sync');
         for (const doc of [document, pip, page]) eq(chipsOf(doc, 'help_editFix'), '(no row)', 'off');
         for (const doc of [pip, page]) {
-          doc.querySelector('.exm-filter').value = 'C-t';
+          doc.querySelector('.exm-filter').value = 'M-t';
           doc.querySelector('.exm-filter').dispatchEvent(new Event('input'));
         }
         change(on);
         f.contentWindow.__change(on, 'sync');
         for (const doc of [document, pip, page]) ok(chipsOf(doc, 'help_editFix').startsWith('C-t|'), 'on');
         for (const doc of [pip, page]) {
-          eq(doc.querySelector('.exm-filter').value, 'C-t', 'filter kept');
+          eq(doc.querySelector('.exm-filter').value, 'M-t', 'filter kept');
           eq([...doc.querySelectorAll('td.k')].filter((x) => !x.parentNode.hidden).length, 1, 'and applied');
         }
         change({ draftBuffer: { newValue: false } });
@@ -6265,6 +6265,221 @@
       async run() {
         for (const r of $$('[role=main] tr.zA')) r.remove();
         await until(() => $('.exm-summary-buf').textContent.includes(t('noMessages')), 2000, 'no messages');
+      },
+    },
+    // ---- m e、M-< M->、C-c C-f (下書きの項目へ移る) ----
+    {
+      name: 'keys3: m e puts the archive mark on the * lines only, and x archives them',
+      async run() {
+        cursorTo(1);
+        keys('* * k k k d'); // t02 と t03 に *、t01 に d
+        keys('m e');
+        eq(tmarks().slice(0, 4).map((x) => x.trim()).join('|'), 'd|o|o|', 'marks');
+        eq(echo(), t('refileTo', '%all'), 'told');
+        keys('x');
+        await until(() => window.FX.acted.length === 3, 8000, () => `acted (${window.FX.acted})`);
+        eq(window.FX.acted.join(), 'bru:t01,brq:t02,brq:t03', 'the same as d and e');
+      },
+    },
+    {
+      name: 'keys3: m e without * lines, and where nothing can be archived',
+      async run() {
+        keys('m e');
+        eq(echo(), t('noTargets'), 'no * lines');
+        await openTrash();
+        await sleep(200);
+        keys('m a');
+        keys('m e');
+        eq(echo(), t('trashMarks'), 'trash');
+        ok(tmarks().every((x) => x.trim() === '*'), 'the * stay');
+        keys('q');
+        keys('m e');
+        eq(echo(), t('summaryOnly'), 'folder pane');
+      },
+    },
+    {
+      name: 'keys3: m e in a label view takes the label off, like e',
+      async run() {
+        await labelView(LB().work);
+        await sleep(200);
+        cursorTo(0);
+        keys('*');
+        keys('m e');
+        eq(echo(), t('unlabelTo', `%${LB().work}`), 'told');
+        eq(tmarks()[0].trim(), 'o', 'mark');
+      },
+    },
+    ...['', 'nosplit=1'].map((query) => ({
+      name: `keys3: M-< and M-> go to the ends of the list without opening a mail (${query})`,
+      query,
+      async run() {
+        const opened = window.FX.opened;
+        const unread = $$('[role=main] tr.zE').length;
+        M('>', window, { shiftKey: true, code: 'Period' });
+        eq(curAt(), 13, 'last');
+        M('>', window, { shiftKey: true, code: 'Period' });
+        eq(curAt(), 13, 'stays');
+        M('<', window, { shiftKey: true, code: 'Comma' });
+        eq(curAt(), 0, 'first');
+        M('<', window, { shiftKey: true, code: 'Comma' });
+        eq(curAt(), 0, 'stays');
+        await sleep(300);
+        eq(window.FX.opened, opened, 'nothing opened');
+        eq($$('[role=main] tr.zE').length, unread, 'nothing read');
+        eq(echo(), '', 'no message');
+      },
+    })),
+    {
+      name: 'keys3: M-< and M-> keep the mail on the screen, < and > still scroll it',
+      async run() {
+        keys('SPC');
+        await until(() => hdr('From'), 3000, 'open');
+        await sleep(300);
+        const buf = $('.exm-message-buf');
+        const text = buf.textContent;
+        buf.style.flex = 'none';
+        buf.style.height = '60px';
+        keys('>');
+        const top = buf.scrollTop;
+        ok(top > 0, '> scrolls');
+        M('>', window, { shiftKey: true, code: 'Period' });
+        eq(curAt(), 13, 'last');
+        eq(buf.scrollTop, top, 'not scrolled');
+        eq(buf.textContent, text, 'the same mail');
+        keys('<');
+        eq(buf.scrollTop, 0, '< scrolls');
+        eq(curAt(), 13, 'the cursor stays');
+      },
+    },
+    {
+      name: 'keys3: M-< and M-> in the folder pane, and in an empty list',
+      async run() {
+        const cur = () => $$('.exm-folder-buf [data-i]').findIndex((e) => e.classList.contains('exm-cur'));
+        const n = $$('.exm-folder-buf [data-i]').length;
+        keys('q');
+        M('>', window, { shiftKey: true, code: 'Period' });
+        eq(cur(), n - 1, 'last folder');
+        M('<', window, { shiftKey: true, code: 'Comma' });
+        eq(cur(), 0, 'first folder');
+        eq(location.hash.replace('#', '') || 'inbox', 'inbox', 'no folder opened');
+        keys('Tab');
+        for (const tr of $$('[role=main] tr.zA')) tr.remove();
+        await until(() => !lines().length, 7000, 'empty');
+        M('>', window, { shiftKey: true, code: 'Period' });
+        M('<', window, { shiftKey: true, code: 'Comma' });
+        eq(lines().length, 0, 'no error');
+      },
+    },
+    {
+      name: 'keys3: M-< and M-> typed on a Mac (Option+Shift gives another character)',
+      async run() {
+        M('˘', window, { shiftKey: true, code: 'Period' });
+        eq(curAt(), 13, 'last');
+        M('¯', window, { shiftKey: true, code: 'Comma' });
+        eq(curAt(), 0, 'first');
+      },
+    },
+    ...(() => {
+      const SEPL = '--text follows this line--';
+      const go = (area, k) => {
+        C('c', area);
+        if (k !== 'body') C('f', area);
+        return C(k === 'body' ? 't' : k, area);
+      };
+      // from の | から k で移ると to になる (| はカーソル)
+      const cases = [
+        ['t: the end of To', 't', `To: a@example.com\nCc: \nSubject: hi\n${SEPL}\nbo|dy`, `To: a@example.com|\nCc: \nSubject: hi\n${SEPL}\nbody`],
+        ['c: the end of Cc', 'c', `To: a@example.com\nCc: \nSubject: hi\n${SEPL}\nbo|dy`, `To: a@example.com\nCc: |\nSubject: hi\n${SEPL}\nbody`],
+        ['s: the end of Subject', 's', `|To: a@example.com\nCc: \nSubject: hi\n${SEPL}\nbody`, `To: a@example.com\nCc: \nSubject: hi|\n${SEPL}\nbody`],
+        ['b: Bcc is added after Cc', 'b', `To: a@example.com\nCc: c@example.com\nSubject: hi\n${SEPL}\nbo|dy`, `To: a@example.com\nCc: c@example.com\nBcc: |\nSubject: hi\n${SEPL}\nbody`],
+        ['b: Bcc is added after To without Cc', 'b', `To: a@example.com\nSubject: hi\n${SEPL}\n|`, `To: a@example.com\nBcc: |\nSubject: hi\n${SEPL}\n`],
+        ['b: an existing Bcc is used', 'b', `To: a@example.com\nbcc: x@example.com\nSubject: hi\n${SEPL}\n|`, `To: a@example.com\nbcc: x@example.com|\nSubject: hi\n${SEPL}\n`],
+        ['b: after the folded lines of Cc', 'b', `To: a@example.com\nCc: c@example.com,\n d@example.com\nSubject: hi\n${SEPL}\n|`, `To: a@example.com\nCc: c@example.com,\n d@example.com\nBcc: |\nSubject: hi\n${SEPL}\n`],
+        ['t: the end of the folded lines', 't', `To: a@example.com,\n b@example.com\nSubject: hi\n${SEPL}\n|`, `To: a@example.com,\n b@example.com|\nSubject: hi\n${SEPL}\n`],
+        ['t: To is added at the top', 't', `Subject: hi\n${SEPL}\n|`, `To: |\nSubject: hi\n${SEPL}\n`],
+        ['s: Subject is added at the end of the headers', 's', `To: a@example.com\n${SEPL}\n|`, `To: a@example.com\nSubject: |\n${SEPL}\n`],
+        ['c: with no headers at all', 'c', `${SEPL}\n|`, `Cc: |\n${SEPL}\n`],
+        ['c: a line of the body is not taken for a header', 'c', `To: a@example.com\nSubject: hi\n${SEPL}\nCc: not a header|`, `To: a@example.com\nCc: |\nSubject: hi\n${SEPL}\nCc: not a header`],
+        ['the start of the body', 'body', `To: a@exa|mple.com\nSubject: hi\n${SEPL}\n\nbody`, `To: a@example.com\nSubject: hi\n${SEPL}\n|\nbody`],
+        ['the start of an empty body', 'body', `To: a@exa|mple.com\nSubject: hi\n${SEPL}\n`, `To: a@example.com\nSubject: hi\n${SEPL}\n|`],
+      ];
+      return cases.map(([name, k, from, to]) => ({
+        name: `keys3: win: C-c C-f / C-c C-t: ${name}`,
+        query: 'dw=1',
+        async run() {
+          const area = await editDraft(from);
+          const before = area.value;
+          ok(go(area, k).defaultPrevented, 'the key is ours');
+          const p = area.selectionStart;
+          eq(area.selectionEnd, p, 'no selection');
+          eq(`${area.value.slice(0, p)}|${area.value.slice(p)}`, to, 'text and cursor');
+          if (area.value === before) return;
+          C('/', area); // 足した行は元に戻せる
+          eq(area.value, before, 'undone');
+        },
+      }));
+    })(),
+    {
+      name: 'keys3: win: an added Bcc is written into Gmail',
+      query: 'dw=1',
+      async run() {
+        const area = await winDraft();
+        C('c', area);
+        C('f', area);
+        C('b', area);
+        W().document.execCommand('insertText', false, 'secret@example.com');
+        ok(area.value.includes('\nBcc: secret@example.com\nSubject:'), area.value);
+        C('x', area);
+        C('s', area);
+        await until(() => wecho() === t('draftSaved'), 5000, wecho);
+        ok($('.compose [name=bcc]').querySelector('[data-hovercard-id="secret@example.com"]') || $('.compose [name=bcc] input').value === 'secret@example.com', 'bcc');
+      },
+    },
+    {
+      name: 'keys3: win: C-c C-f with an unknown key, C-g, and a region that is shown',
+      query: 'dw=1',
+      async run() {
+        const area = await editDraft(`${HEAD}body|`);
+        C('c', area);
+        C('f', area);
+        eq(wecho(), 'C-c C-f-', 'waiting');
+        C('g', area);
+        eq(wecho(), t('quit'), 'quit');
+        C('c', area);
+        C('f', area);
+        C('z', area);
+        eq(wecho(), t('undefinedKey', 'C-c C-f C-z'), 'undefined');
+        // 見せているリージョンは、移った先まで広がる (ほかの移動と同じ)
+        C(' ', area, { code: 'Space' });
+        C('c', area);
+        C('t', area);
+        eq(area.value.slice(area.selectionStart, area.selectionEnd), 'body', 'region');
+      },
+    },
+    {
+      name: 'keys3: the pane draft does not have C-c C-f, and the key list shows the new keys',
+      async run() {
+        keys('?');
+        eq(chipsOf(document, 'help_ends'), 'M-<|M->', 'ends');
+        ok(chipsOf(document, 'help_target').includes('m e'), 'm e');
+        eq(chipsOf(document, 'help_gotoField'), '(no row)', 'only for the window');
+        const area = await newDraft();
+        area.focus();
+        const before = area.value;
+        C('c', area);
+        C('f', area);
+        eq(echo(), t('undefinedKey', 'C-c C-f'), 'undefined');
+        eq(area.value, before, 'unchanged');
+      },
+    },
+    {
+      name: 'keys3: win: the key list shows how to go to the fields and the body',
+      query: 'dw=1',
+      async run() {
+        keys('?');
+        eq(chipsOf(document, 'help_gotoField'), 'C-c C-f C-t|C-c C-f C-c|C-c C-f C-b|C-c C-f C-s', 'fields');
+        eq(chipsOf(document, 'help_gotoBody'), 'C-c C-t', 'body');
+        eq(chipsOf(document, 'help_editBuffer'), 'M-<|M->', 'the draft');
       },
     },
     // ---- C-c C-x TAB (ファイルの添付) ----

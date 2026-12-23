@@ -50,6 +50,9 @@
   "help_show": {
     "message": "フォルダを開く / メールを表示"
   },
+  "help_ends": {
+    "message": "一覧の先頭 / 末尾の行へ (メールは開かない)"
+  },
   "help_scroll": {
     "message": "メールをスクロール (最後まで読んだら Space で次へ) / 先頭 / 末尾"
   },
@@ -440,7 +443,7 @@
     "message": "スヌーズ: すぐ / 印を付ける (日時は 9:00 や 12/24 0900)"
   },
   "help_target": {
-    "message": "* の行に d / o / O / z の印を付ける / すべての行に *"
+    "message": "* の行に d / o / O / e / z の印を付ける / すべての行に *"
   },
   "cannotMarkHere": {
     "message": "$FOLDER$ では d、o、O の印を付けられません (完全に削除になることがあるため)",
@@ -1056,6 +1059,12 @@
   },
   "help_targetMatch": {
     "message": "差出人か件名に語を含む行に * を付ける"
+  },
+  "help_gotoField": {
+    "message": "To / Cc / Bcc / 件名へ (なければ足す)"
+  },
+  "help_gotoBody": {
+    "message": "本文の先頭へ"
   },
   "help_editElide": {
     "message": "リージョンを [...] に置き換える (本文だけ)"

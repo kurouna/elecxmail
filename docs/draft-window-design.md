@@ -284,7 +284,7 @@ kill ring は専用ウィンドウのメモリに持ち、閉じると消える�
 | `draft-text.js` (新) | タブとウィンドウの両方で使う処理: 区切り行、`parseDraft`、`splitAddrs`、`fieldAt`、`formatAddr`、区切り行の保護 |
 | `keymap.js` (新) | `runKeymap` と `resetKeys`。エコー欄、コマンドの表、止める Ctrl のキー (`BROWSER_CTRL`) は、使う側が渡す |
 | `help-keys.js` | キーマップを `draft` (v0.10.0 と同じ) と `draftWindow` に分ける。`draftWindow` は `draft` + 編集のキーから、欄の大きさの C-x { } ^ を除いたもの。編集のキーの行は、設定が ON のときだけ一覧に出す |
-| 同 `exmKeyName` | 日本語入力がオンのとき (`Process`) と Mac の M-< の判定は、draft.js が引数で頼んだときだけ行う。タブで行うと、v0.10.0 とキーの解釈が変わる |
+| 同 `exmKeyName` | 日本語入力がオンのとき (`Process`) と Mac の M-< の判定は、draft.js が引数で頼んだときだけ行う。タブで行うと、v0.10.0 とキーの解釈が変わる (Mac の M-< の判定は、サマリに M-< M-> を足したときに、タブでも行うようにした) |
 | `content.js` | 下書きの読み書きの相手を、画面内の textarea か専用ウィンドウかで差し替えられる形にする (`value`、`lock`、`focus`、`close`)。`pushDraft` などは 1 つのまま。4 章の状態と、フォーカスの扱い |
 | `background.js` | `toggleOwnWindow` を外し、`exm-draft-open`、`exm-sleep`、`autoDiscardable` の切り替えを足す |
 | `defaults.js` `options.html` `options.js` | `draftWindow` と、クリップボードの許可 |

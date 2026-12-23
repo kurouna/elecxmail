@@ -3962,6 +3962,9 @@
   const COMMANDS = {
     down: ({ arg }) => moveCursor(arg ?? 1),
     up: ({ arg }) => moveCursor(-(arg ?? 1)),
+    // M-< / M->: 一覧 (サマリでは今のページ) の端の行へ。メールは開かない
+    'first-line': () => moveCursor(-Infinity),
+    'last-line': () => moveCursor(Infinity),
     next: () => (state.focus === 'folder' ? moveCursor(1) : nextMessage(1, false)),
     prev: () => (state.focus === 'folder' ? moveCursor(-1) : nextMessage(-1, false)),
     'next-unread': () => (state.focus === 'folder' ? nextUnreadFolder(1) : nextMessage(1, true)),
@@ -4010,6 +4013,7 @@
     unmark,
     'unmark-all': unmarkAll,
     'target-delete': () => markTargets('d'),
+    'target-archive': () => markTargets('o', '#all'),
     'target-refile': () => hasTargets() && askRefile((dest, o) => markTargets('o', dest, o), { here: false }),
     'target-copy': () => hasTargets() && askRefile((dest, o) => markTargets('O', dest, o), { here: false, mark: 'O' }),
     'target-snooze': () => {

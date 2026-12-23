@@ -50,6 +50,9 @@
   "help_show": {
     "message": "Open the folder / show the message"
   },
+  "help_ends": {
+    "message": "First / last line of the list (does not open the message)"
+  },
   "help_scroll": {
     "message": "Scroll the message (Space goes to the next at the end) / top / bottom"
   },
@@ -440,7 +443,7 @@
     "message": "Snooze: now / mark (time like 9:00 or 12/24 0900)"
   },
   "help_target": {
-    "message": "Turn * lines into d / o / O / z / mark all lines with *"
+    "message": "Turn * lines into d / o / O / e / z / mark all lines with *"
   },
   "cannotMarkHere": {
     "message": "Cannot put d, o or O marks in $FOLDER$ (it may delete forever)",
@@ -1056,6 +1059,12 @@
   },
   "help_targetMatch": {
     "message": "Mark lines with * by words in the sender or subject"
+  },
+  "help_gotoField": {
+    "message": "Go to To / Cc / Bcc / Subject (added if missing)"
+  },
+  "help_gotoBody": {
+    "message": "Start of the body"
   },
   "help_editElide": {
     "message": "Replace the region with [...] (body only)"

@@ -71,6 +71,28 @@ const exmDraft = (() => {
     return m ? m[1].toLowerCase() : '';
   }
 
+  // 項目 name へ移る先 { at, text, point }。at に text を入れて ('' なら入れない) point へ動く。
+  //  あれば項目の終わり (折り返した行も含む。同じ項目が並ぶときは、送るときに使う最後のもの)、なければ To、Cc、Bcc、Subject の順になる所に足す
+  const FIELDS = [...ADDRESS_FIELDS, 'subject'];
+  function fieldPlace(value, name) {
+    const ends = {};
+    let last = '';
+    let p = 0;
+    for (const line of value.split('\n')) {
+      if (line === SEP) break;
+      const m = line.match(/^([A-Za-z-]+):/);
+      if (m) last = m[1].toLowerCase();
+      if (last && (m || /^\s/.test(line))) ends[last] = p + line.length;
+      p += line.length + 1;
+    }
+    if (Object.hasOwn(ends, name)) return { at: ends[name], text: '', point: ends[name] };
+    const head = `${name[0].toUpperCase()}${name.slice(1)}: `;
+    const before = FIELDS.slice(0, FIELDS.indexOf(name)).filter((f) => Object.hasOwn(ends, f)).map((f) => ends[f]);
+    if (!before.length) return { at: 0, text: `${head}\n`, point: head.length };
+    const at = Math.max(...before);
+    return { at, text: `\n${head}`, point: at + 1 + head.length };
+  }
+
   const formatAddr = ({ name, email }) => {
     if (!name || name === email) return email;
     const n = /[",<>@;:()[\]\\]/.test(name) ? `"${name.replace(/["\\]/g, '\\$&')}"` : name;
@@ -276,5 +298,5 @@ const exmDraft = (() => {
   const question = (t, reason, images) =>
     reason === 'changed' ? t('askOverwrite') : reason === 'images' ? t('askDropImages', String(images)) : '';
 
-  return { SEP, FAILED, MAX_ATTACH, pickFiles, onDropFiles, question, ADDRESS_FIELDS, intact, parse, short, checkSend, startPos, protect, completer };
+  return { SEP, FAILED, MAX_ATTACH, pickFiles, onDropFiles, question, ADDRESS_FIELDS, intact, parse, short, checkSend, startPos, fieldPlace, protect, completer };
 })();

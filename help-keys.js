@@ -23,6 +23,8 @@ const EXM_KEYMAP = {
     'S-Space': 'scroll-back',
     '<': 'top',
     '>': 'bottom',
+    'M-<': 'first-line',
+    'M->': 'last-line',
     E: 'expand',
     M: 'format',
     '.': 'full',
@@ -48,7 +50,7 @@ const EXM_KEYMAP = {
     U: 'unmark-all',
     z: 'snooze',
     Z: 'mark-snooze',
-    m: { d: 'target-delete', o: 'target-refile', O: 'target-copy', z: 'target-snooze', '!': 'target-unread', R: 'target-read', $: 'target-star', u: 'target-clear', a: 'target-all', '?': 'target-match' },
+    m: { d: 'target-delete', o: 'target-refile', O: 'target-copy', e: 'target-archive', z: 'target-snooze', '!': 'target-unread', R: 'target-read', $: 'target-star', u: 'target-clear', a: 'target-all', '?': 'target-match' },
     '!': 'toggle-unread',
     R: 'mark-read',
     c: 'read-all',
@@ -85,7 +87,12 @@ const EXM_KEYMAP = {
 const { 'C-x': _paneOnly, ...exmDraftKeys } = EXM_KEYMAP.draft;
 EXM_KEYMAP.draftWindow = {
   ...exmDraftKeys,
-  'C-c': { ...EXM_KEYMAP.draft['C-c'], 'C-d': 'elide-region' },
+  'C-c': {
+    ...EXM_KEYMAP.draft['C-c'],
+    'C-f': { 'C-t': 'goto-to', 'C-c': 'goto-cc', 'C-b': 'goto-bcc', 'C-s': 'goto-subject' },
+    'C-t': 'goto-body',
+    'C-d': 'elide-region',
+  },
   'C-i': 'complete',
   'C-a': 'beginning-of-line',
   'C-e': 'end-of-line',
@@ -132,9 +139,9 @@ EXM_KEYMAP.draftWindow = {
 
 // 押したキーをキーマップの名前にする。Ctrl は C-、Alt は M-、Command は s- を付ける。
 // Ctrl と一緒の文字は、Shift を押したときだけ大文字 (CapsLock がオンでも C-u のように効く)。C-? は配列によって e.key が ? にならないので位置でも見る
+// Mac の Option+Shift+, (M-<) は e.key が ¯ になるので、キーの位置から決める。e.key が ASCII の記号なら使わない (< が別のキーの配列で、別の文字を M-< にしない)
 // ime は専用ウィンドウだけで真にする (Gmail のタブで行うと、キーの解釈が変わってしまう):
-//  日本語入力がオンのときの Ctrl / Alt とキーは e.key が Process になることがあり、Mac の Option+Shift+, (M-<) は e.key が ¯ になる。
-//  どちらもキーの位置から決める。Mac の方は、e.key が ASCII の記号なら使わない (< が別のキーの配列で、別の文字を M-< にしない)
+//  日本語入力がオンのときの Ctrl / Alt とキーは e.key が Process になることがあり、これもキーの位置から決める
 const EXM_IME_CODES = { Space: 'Space', Slash: '/', Minus: '-', Equal: '=', Comma: ',', Period: '.' };
 const EXM_IME_SHIFTED = { Minus: '_', Comma: '<', Period: '>' };
 function exmImeKey(e) {
@@ -149,7 +156,7 @@ function exmKeyName(e, { ime = false } = {}) {
   let k = { ' ': 'Space', ArrowUp: '↑', ArrowDown: '↓' }[e.key] ?? (ime ? exmImeKey(e) : e.key);
   // Mac の Option+o は e.key が ø になるので、Alt のときは英字でなければ e.code (キーの場所) から文字を決める
   if (e.altKey && !/^[a-z]$/i.test(k) && /^Key[A-Z]$/.test(e.code || '')) k = e.code.slice(3);
-  if (ime && e.altKey && e.shiftKey && !/^[\x20-\x7e]$/.test(k)) k = { Comma: '<', Period: '>' }[e.code] ?? k;
+  if (e.altKey && e.shiftKey && k !== 'Process' && !/^[\x20-\x7e]$/.test(k)) k = { Comma: '<', Period: '>' }[e.code] ?? k;
   if (/^[a-z]$/i.test(k) && (e.ctrlKey || e.altKey || e.metaKey)) k = e.shiftKey ? k.toUpperCase() : k.toLowerCase();
   else if (e.shiftKey && (k === 'Space' || k === 'Tab')) k = `S-${k}`;
   // Command は s- (どのキーマップにもない。Cmd+O などはブラウザに任せる)
@@ -161,6 +168,7 @@ function exmKeyName(e, { ime = false } = {}) {
 const EXM_HELP = [
   ['helpSec_view'],
   ['help_move', ['down', 'up', 'next', 'prev']],
+  ['help_ends', ['first-line', 'last-line']],
   ['help_unread', ['next-unread', 'prev-unread']],
   ['help_show', ['space', 'enter']],
   ['help_scroll', ['space', 'scroll', 'scroll-back', 'top', 'bottom']],
@@ -183,7 +191,7 @@ const EXM_HELP = [
   ['help_exec', ['exec']],
   ['help_unmark', ['unmark', 'unmark-all', 'target-clear']],
   ['help_snooze', ['snooze', 'mark-snooze']],
-  ['help_target', ['target-delete', 'target-refile', 'target-copy', 'target-snooze', 'target-all']],
+  ['help_target', ['target-delete', 'target-refile', 'target-copy', 'target-archive', 'target-snooze', 'target-all']],
   ['help_targetMatch', ['target-match']],
   ['help_targetFlags', ['target-unread', 'target-read', 'target-star', { keys: 'C-u m $' }]],
   ['help_toggleUnread', ['toggle-unread']],
@@ -202,6 +210,8 @@ const EXM_HELP = [
   ['help_back', ['back-to-gmail']],
   ['help_complete', ['complete']],
   ['help_attach', ['attach']],
+  ['help_gotoField', ['goto-to', 'goto-cc', 'goto-bcc', 'goto-subject'], 'draftWindow'],
+  ['help_gotoBody', ['goto-body'], 'draftWindow'],
   ['help_editMove', ['beginning-of-line', 'end-of-line', 'forward-char', 'backward-char', 'next-line', 'previous-line'], 'draftWindow'],
   ['help_editWord', ['forward-word', 'backward-word'], 'draftWindow'],
   ['help_editPara', ['backward-paragraph', 'forward-paragraph', 'back-to-indentation'], 'draftWindow'],

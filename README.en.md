@@ -37,6 +37,7 @@ These are the keys for the mail list and messages. For drafts, see [Drafts](#dra
 | Key | Action |
 |---|---|
 | `j` `k` / `↓` `↑` | Move the cursor |
+| `M-<` `M->` | First / last line of the list (this page only; does not open the message) |
 | `n` `p` | Show the next / previous message (moves the cursor in the folder pane) |
 | `N` `P` | Show the next / previous unread message (goes to a folder with unread mail in the folder pane) |
 | `Space` | Show the message; if shown, scroll, and go to the next one at the end |
@@ -66,7 +67,7 @@ These are the keys for the mail list and messages. For drafts, see [Drafts](#dra
 | `Z` | Put the snooze mark `z` (asks until when; `x` executes) |
 | `x` | Execute the marks |
 | `u` / `U` | Unmark this line / unmark lines by mark |
-| `m d` `m o` `m O` `m z` | Turn `*` lines into `d` / `o` / `O` / `z` |
+| `m d` `m o` `m O` `m e` `m z` | Turn `*` lines into `d` / `o` / `O` / `e` / `z` |
 | `m !` / `m R` / `m $` | Mark `*` lines as unread / as read / star them right away (`C-u m $` removes the stars) |
 | `m ?` | Mark lines with `*` whose sender or subject has the words you type (this page only; all words must match) |
 | `m a` / `m u` | Mark all lines with `*` / remove all marks |
@@ -191,6 +192,8 @@ Drafts open in a window without tabs, where these keys work. Turn off "Open draf
 | `M-f` `M-b` | Forward / back a word |
 | `M-{` `M-}` `M-m` | Paragraph back / forward / first non-blank character |
 | `M-<` `M->` | Start / end of the draft |
+| `C-c C-f C-t` / `C-c C-f C-c` / `C-c C-f C-b` / `C-c C-f C-s` | Go to `To:` / `Cc:` / `Bcc:` / `Subject:` (the line is added if missing) |
+| `C-c C-t` | Start of the body |
 | `C-l` | Scroll the cursor line to the middle |
 | `C-SPC` (`C-@`) `C-x C-x` `C-x h` | Set the mark / swap cursor and mark / select all |
 | `C-w` `C-k` `M-d` `M-DEL` | Kill the region / to the end of the line / a word / the word before (kills in a row join into one) |

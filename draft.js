@@ -472,6 +472,13 @@
     gotoPoint(end ? ta.value.length : 0);
   };
 
+  // C-c C-f C-t など。項目の終わりへ。なければ足す
+  const gotoField = (name) => () => {
+    const { at, text, point } = exmDraft.fieldPlace(ta.value, name);
+    if (text && edit(at, at, text) === false) return false;
+    gotoPoint(point);
+  };
+
   function setMark(arg) {
     // C-u C-SPC: マークへ戻る
     if (arg != null) return d.mark == null ? fail('noMark') : (deactivateMark(), gotoPoint(d.mark));
@@ -810,6 +817,11 @@
     recenter: () => exmEdit.reveal(ta, true),
     'beginning-of-buffer': bufferEdge(false),
     'end-of-buffer': bufferEdge(true),
+    'goto-to': gotoField('to'),
+    'goto-cc': gotoField('cc'),
+    'goto-bcc': gotoField('bcc'),
+    'goto-subject': gotoField('subject'),
+    'goto-body': moveBy((v) => Math.min(exmDraft.startPos(v, 'reply'), v.length)),
     'set-mark': setMark,
     'exchange-point-and-mark': exchangePointAndMark,
     'mark-whole-buffer': markWholeBuffer,
