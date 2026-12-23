@@ -6,7 +6,7 @@
 
 ## 日本語
 
-最終更新日: 2026 年 12 月 22 日
+最終更新日: 2026 年 12 月 23 日
 
 Chrome 拡張機能「elecxmail for Gmail」(以下「本拡張機能」) が扱う情報と、その取り扱いについて説明します。
 
@@ -20,13 +20,15 @@ Chrome 拡張機能「elecxmail for Gmail」(以下「本拡張機能」) が扱
 
 #### 1. Gmail の画面
 
-本拡張機能は、`https://mail.google.com/` で開いた Gmail の画面から、フォルダ (ラベル) の名前と未読数、メール一覧の差出人・件名・日時、開いているメールの差出人・宛先・本文を、ブラウザ内で読み取ります。読み取った情報は、本拡張機能の端末風の画面に表示するためだけに使います。
+本拡張機能は、`https://mail.google.com/` で開いた Gmail の画面から、フォルダ (ラベル) の名前と未読数、メール一覧の差出人・件名・日時、開いているメールの差出人・宛先・本文・添付ファイルの名前と種類と大きさを、ブラウザ内で読み取ります。読み取った情報は、本拡張機能の端末風の画面に表示するためだけに使います。
 
 メールの既読・スター・ゴミ箱への移動などの操作は、Gmail の画面のボタンを押すことで行います。パスワードや OAuth のトークンは扱いません。
 
 Gmail が長いメールを途中で切ったときに、利用者が `.` キーを押すか「メッセージ全体を表示」をクリックした場合だけ、本拡張機能はそのリンク先 (Gmail の印刷用の画面、mail.google.com) をブラウザ内で読み込み、メールの全体を表示します。これは Gmail の画面のリンクを開くのと同じ通信で、読み込む先は Gmail だけです。それ以外に Google のサーバーと直接通信することはありません。
 
 下書きを専用ウィンドウで書くとき (既定。設定でオフにできます) は、下書きの内容を、Gmail のタブと本拡張機能のウィンドウの間でブラウザ内だけで受け渡します。切り取った文は、そのウィンドウを開いている間だけ覚えます。切り取り・コピーのキーを使うと、その文は OS のクリップボードにも入ります (ふつうの切り取り・コピーと同じです)。
+
+下書きに添付するファイルは、利用者がファイルの選択画面で選ぶか、下書きにドラッグ＆ドロップしたものだけを読み取ります。中身はブラウザ内だけで受け渡し、Gmail の作成画面に付けます (Gmail へのアップロードは、Gmail の画面が行います)。本拡張機能がファイルを保存したり、ほかへ送ったりすることはありません。
 
 これらの処理はすべて利用者のブラウザの中で行われ、情報を保存したり外部に送信したりすることはありません。
 
@@ -50,7 +52,7 @@ GitHub の [Issues](https://github.com/kurouna/elecxmail/issues) からご連絡
 
 ## English
 
-Last updated: December 22, 2026
+Last updated: December 23, 2026
 
 This policy explains what information the Chrome extension "elecxmail for Gmail" (the "extension") handles and how.
 
@@ -64,13 +66,15 @@ This policy explains what information the Chrome extension "elecxmail for Gmail"
 
 #### 1. The Gmail page
 
-On Gmail opened at `https://mail.google.com/`, the extension reads, inside your browser, folder (label) names and unread counts, the sender, subject and date of each conversation in the list, and the sender, recipients and body of the open message. This information is used only to show it on the extension's terminal-style screen.
+On Gmail opened at `https://mail.google.com/`, the extension reads, inside your browser, folder (label) names and unread counts, the sender, subject and date of each conversation in the list, and the sender, recipients, body and attachments (name, type and size) of the open message. This information is used only to show it on the extension's terminal-style screen.
 
 Actions such as marking as read, starring and moving to trash are done by pressing buttons on the Gmail page. It handles no passwords or OAuth tokens.
 
 Only when Gmail clips a long message and the user presses `.` or clicks "View entire message" does the extension load that link (Gmail's print view on mail.google.com) in the browser to show the whole message. This is the same request as opening the link in Gmail, and it only goes to Gmail. Otherwise the extension never talks to Google's servers directly.
 
 When drafts are written in their own window (the default; you can turn it off in the settings), the draft is passed between the Gmail tab and the extension's window, inside your browser only. Killed text is remembered only while that window is open. The cut and copy keys also put the text on the system clipboard, as an ordinary cut or copy does.
+
+The extension reads only the files that you choose in the file dialog or drop on the draft to attach them. Their contents are passed inside your browser only and attached to the message in Gmail's compose window (the Gmail page uploads them to Gmail). The extension does not store the files or send them anywhere else.
 
 All of this happens inside your browser. Nothing is stored or sent anywhere.
 
