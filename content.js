@@ -2787,12 +2787,14 @@
   const UPLOADING = '[role="progressbar"]';
   const BLOCKED = '.azq';
   const hasChip = (d, sel) => d.root.isConnected && !!d.root.querySelector(`.dL ${sel}`);
-  // 付いている添付の大きさの合計 (「2,930 KB」「120K」「1.2 MB」のような文から。おおよそ)
+  // 付いている添付の大きさの合計 (「2,930 KB」「120K」「1.5 MB」「2 930 Ko」のような文から。おおよそ)。
+  // 桁の区切り (後ろに数字がちょうど 3 つ続くもの) を外し、残った , は小数点とみなす
   const attachedSize = (root) =>
     [...root.querySelectorAll('.dL .vJ')].reduce((sum, e) => {
-      const [, n, unit] = e.textContent.match(/([\d.,]+)\s*([KM])/) || [];
+      const [, n, unit] = e.textContent.match(/(\d[\d.,\s'’]*)([KMКМ])/i) || [];
       if (!n) return sum;
-      return sum + (unit === 'M' ? parseFloat(n.replace(',', '.')) * 1024 ** 2 : Number(n.replace(/\D/g, '')) * 1024);
+      const value = parseFloat(n.replace(/[\s'’]/g, '').replace(/[.,](?=\d{3}(?!\d))/g, '').replace(',', '.'));
+      return sum + value * (/[MМ]/i.test(unit) ? 1024 ** 2 : 1024);
     }, 0);
 
   // ファイルを Gmail の作成ウィンドウに付ける (Gmail のファイルを選ぶ欄に入れて、選んだと知らせる)。
@@ -3286,12 +3288,12 @@
     if (state.on && (!el || el === document.body || d.root.contains(el))) ui.root.focus({ preventScroll: true });
   }
 
-  // 開いた後で添付が増えたり減ったりしたら、専用ウィンドウに伝える
+  // 開いた後で添付が増えたり減ったり、アップロードが終わったりしたら、専用ウィンドウに伝える
   function tellFiles() {
     const d = state.draft;
     if (!d?.link?.connected) return;
     const files = attachNote(d.root);
-    if (files !== d.files) d.link.files((d.files = files));
+    if (files !== d.files) d.link.files((d.files = files), notReady(d));
   }
 
   const draftLink = (d) =>
@@ -3303,7 +3305,7 @@
         const { note } = d;
         d.note = '';
         d.files = attachNote(d.root);
-        return { text: d.text, pos: d.pos, dirty: d.dirty, files: d.files, note: d.editor.isConnected ? note : 'composeGone' };
+        return { text: d.text, pos: d.pos, dirty: d.dirty, files: d.files, hold: notReady(d), note: d.editor.isConnected ? note : 'composeGone' };
       },
       onText: (text, pos) => {
         d.pos = pos;
@@ -4224,8 +4226,9 @@
   const ours = (n) => !!ui && (ui.root.contains(n) || ui.pill.contains(n));
   // 表示している間だけ見る (setOn で observe / disconnect する)
   observer = new MutationObserver((records) => {
-    if (!state.on || refreshTimer) return;
-    if (records.every((r) => ours(r.target))) return;
+    if (!state.on || records.every((r) => ours(r.target))) return;
+    tellFiles(); // 裏のタブでは下のタイマーが 1 分ほど遅れることがあり、その間は送れないと思わせてしまうので、待たずに伝える
+    if (refreshTimer) return;
     refreshTimer = setTimeout(() => {
       refreshTimer = 0;
       if (alive()) refresh();

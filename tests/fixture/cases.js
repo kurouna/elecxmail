@@ -6399,7 +6399,7 @@
         eq(up().length, 0, 'nothing');
         ok(!u.area().readOnly, 'can write');
       });
-      for (const size of ['(20,480 KB)', '（20,480 KB） ', '(20M)', '(20.0 MB)'])
+      for (const size of ['(20,480 KB)', '（20,480 KB） ', '(20M)', '(20.0 MB)', '(20,0 MB)', '(20.480 KB)', '(20\u202f480 Ko)', '(20\u00a0480 КБ)', '(20’480 KB)', '(20480.5 KB)'])
         add(`the files already there count: ${size}`, '', async (u) => {
           await u.open();
           const el = window.FX.el;
@@ -6411,6 +6411,36 @@
           press(u);
           await done(u, 1);
         }, 'pane');
+      for (const size of ['(2000.5 KB)', '(2,000.5 KB)', '(2000,5 KB)', '(1.5 KB)', '(500 B)', ''])
+        add(`a size with a fraction is not taken for a bigger one: ${size}`, '', async (u) => {
+          await u.open();
+          const el = window.FX.el;
+          $('.compose').append(el('div', { class: 'dL' }, el('div', { class: 'vI', text: 'old.bin' }), el('div', { class: 'vJ', text: size })));
+          choose(u, [sized('b.bin', 6 * 2 ** 20)]);
+          press(u);
+          await done(u, 1);
+        }, 'pane');
+      add('exactly 25 MB is accepted, one byte more is not', '', async (u) => {
+        await u.open();
+        choose(u, [sized('b.bin', 25 * 2 ** 20 + 1)]);
+        press(u);
+        await until(() => u.echo() === t('attachTooBig'), 4000, () => u.echo());
+        choose(u, [sized('a.bin', 25 * 2 ** 20)]);
+        press(u);
+        await until(() => u.echo() === t('attached', '1'), 15000, () => u.echo());
+        eq(up()[0].size, 25 * 2 ** 20, 'size');
+      });
+      add('a dropped folder is refused, and nothing of the drop is attached', '', async (u) => {
+        await u.open();
+        const proto = u.win().DataTransferItem.prototype;
+        const top = DataTransferItem.prototype;
+        for (const x of [proto, top]) x.webkitGetAsEntry = () => ({ isDirectory: true });
+        ok(drop(u, [mk('folder'), mk('a.txt')]).drop, 'the drop is ours');
+        await until(() => u.echo() === t('attachUnreadable'), 2000, () => u.echo());
+        await sleep(200);
+        eq(up().length, 0, 'nothing');
+        ok(!u.area().readOnly, 'can write');
+      });
       add('nothing is sent while a file is uploading, and it is sent after', 'uploaddelay=1500', async (u) => {
         await u.open();
         choose(u, [mk('slow.txt')]);
@@ -6418,9 +6448,9 @@
         await done(u, 1);
         await until(() => u.mode().includes(`slow.txt (1K)] ${t('attachUploadingMark')}`), 2000, () => u.mode());
         cc('c', u.area());
-        if (u === kinds.window) await u.answer('y');
         await until(() => u.echo() === t('attachUploading'), 4000, () => u.echo());
         eq(window.FX.sent, 0, 'not sent');
+        eq(window.FX.fronted.join(), '', 'no other window came to the front');
         await settled(u);
         cc('c', u.area());
         await until(() => u.prompt().includes('slow.txt (1K)'), 2000, 'question');
@@ -6435,6 +6465,7 @@
         cc('z', u.area());
         await until(() => u.echo() === t('attachUploading'), 5000, () => u.echo());
         eq(window.FX.closed, 0, 'not closed');
+        eq(window.FX.fronted.join(), '', 'no other window came to the front');
         await settled(u);
         cc('z', u.area());
         await until(() => window.FX.closed === 1, 6000, 'closed');
@@ -6446,10 +6477,103 @@
         await done(u, 1);
         await until(() => u.mode().includes(`bad.exe (1K)] ${t('attachBlockedMark')}`), 2000, () => u.mode());
         cc('c', u.area());
-        if (u === kinds.window) await u.answer('y');
         await until(() => u.echo() === t('attachBlocked'), 4000, () => u.echo());
         eq(window.FX.sent, 0, 'not sent');
+        eq(window.FX.fronted.join(), '', 'no other window came to the front');
+        // 外せば送れる
+        $('.compose .dL').remove();
+        await until(() => !u.mode().includes('['), 2000, u.mode);
+        cc('c', u.area());
+        await u.answer('y');
+        await until(() => window.FX.sent === 1, 6000, () => `sent (${u.echo()})`);
       });
+      add('a blocked file does not stop saving', '', async (u) => {
+        await u.open();
+        choose(u, [mk('bad.exe')]);
+        press(u);
+        await done(u, 1);
+        cc('z', u.area());
+        await until(() => window.FX.closed === 1, 6000, () => u.echo());
+      });
+      // 窓がまだ知らないときも、タブが断る
+      for (const [name, file, k, told] of [['upload', 'slow.txt', 'c', 'attachUploading'], ['upload', 'slow.txt', 'z', 'attachUploading'], ['blocked file', 'bad.exe', 'c', 'attachBlocked']])
+        add(`the tab itself refuses C-c C-${k} when the window has not heard of the ${name}`, 'uploaddelay=3000', async (u) => {
+          await u.open();
+          window.FX.wire = (who, m) => m.type === 'files';
+          choose(u, [mk(file)]);
+          press(u);
+          await done(u, 1);
+          cc(k, u.area());
+          if (k === 'c') await u.answer('y');
+          await until(() => u.echo() === t(told), 5000, () => u.echo());
+          eq(window.FX.sent + window.FX.closed, 0, 'not sent, not closed');
+          ok(!u.area().readOnly, 'can write');
+        }, 'window');
+      add('a draft that is opened while Gmail uploads knows it', '', async (u) => {
+        const el = window.FX.el;
+        window.FX.composeHtml = (ed) => setTimeout(() => ed.closest('.compose').append(el('div', { class: 'dL' }, el('div', { class: 'vI', text: 'early.txt' }), el('div', { role: 'progressbar' }))));
+        await u.open();
+        await until(() => u.mode().includes(t('attachUploadingMark')), 2000, u.mode);
+        cc('c', u.area());
+        await until(() => u.echo() === t('attachUploading'), 2000, () => u.echo());
+        eq(window.FX.fronted.join(), '', 'no other window came to the front');
+      });
+      add('the end of the upload is told at once, even when the timers of a hidden tab are slow', 'uploaddelay=600', async (u) => {
+        await u.open();
+        choose(u, [mk('slow.txt')]);
+        press(u);
+        await done(u, 1);
+        await sleep(300);
+        const timer = window.setTimeout;
+        window.setTimeout = (fn, ms, ...a) => timer(fn, ms === 120 ? 60000 : ms, ...a);
+        await until(() => u.mode().includes('slow.txt') && !u.mode().includes(t('attachUploadingMark')), 2500, u.mode);
+        window.setTimeout = timer; // 送るときは、タブが手前に出て元の速さに戻る
+        cc('c', u.area());
+        await u.answer('y');
+        await until(() => window.FX.sent === 1, 6000, () => `sent (${u.echo()})`);
+      }, 'window');
+      add('when a later file cannot be read, the tab drops the ones it already got', '', async (u) => {
+        await u.open();
+        const seen = [];
+        window.FX.wire = (who, m) => void (who === 'win' && ['file', 'op', 'cancel'].includes(m.type) && seen.push(`${m.type}:${m.id}`));
+        const proto = u.win().FileReader.prototype;
+        const read = proto.readAsDataURL;
+        let n = 0;
+        proto.readAsDataURL = function (blob) {
+          if (++n === 2) setTimeout(() => this.onerror());
+          else read.call(this, blob);
+        };
+        choose(u, [mk('a.txt'), mk('gone.txt')]);
+        press(u);
+        await until(() => u.echo() === t('attachUnreadable'), 3000, () => u.echo());
+        const id = seen[0].split(':')[1];
+        eq(seen.join(), `file:${id},cancel:${id}`, 'messages');
+        choose(u, [mk('b.txt')]);
+        press(u);
+        await done(u, 1);
+        eq(up().map((f) => f.name).join(), 'b.txt', 'only the new one');
+      }, 'window');
+      add('C-g while the files are being read: nothing is attached, and the next one works', '', async (u) => {
+        const area = await u.open();
+        const proto = u.win().FileReader.prototype;
+        const read = proto.readAsDataURL;
+        proto.readAsDataURL = function (blob) {
+          setTimeout(() => read.call(this, blob), 500);
+        };
+        choose(u, [mk('a.txt')]);
+        press(u);
+        await until(() => area.readOnly, 2000, 'busy');
+        C('g', area);
+        await until(() => !area.readOnly, 2000, 'released');
+        eq(u.echo(), t('quit'), 'told');
+        await sleep(800);
+        eq(up().length, 0, 'nothing');
+        proto.readAsDataURL = read;
+        choose(u, [mk('b.txt')]);
+        press(u);
+        await done(u, 1);
+        eq(up().map((f) => f.name).join(), 'b.txt', 'only the new one');
+      }, 'window');
       add('without the file field of Gmail it says so', 'nofile=1', async (u) => {
         await u.open();
         choose(u, [mk('a.txt')]);

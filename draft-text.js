@@ -232,7 +232,11 @@ const exmDraft = (() => {
     picker = document.createElement('input');
     picker.type = 'file';
     picker.multiple = true;
-    picker.addEventListener('change', (e) => done([...e.target.files]));
+    picker.addEventListener('change', (e) => {
+      picker = null;
+      done([...e.target.files]);
+    });
+    picker.addEventListener('cancel', () => (picker = null));
     picker.click();
   }
 

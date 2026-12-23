@@ -49,6 +49,7 @@
   let running = null;
   let tabLock = false; // タブが最新の文を受け取って書き写している (unlock か close まで打てない)
   let files = ''; // 添付の知らせ (Gmail のタブから。なければ空)
+  let hold = ''; // 添付のために、まだ送れないわけ ('uploading'、'blocked'。Gmail のタブから。なければ空)
   let mini = null; // ミニバッファで入力中のしるし
 
   // Emacs 風の編集: mark はマークの位置 (null はなし)、markActive はマークから point までを選んで見せているか、
@@ -145,6 +146,7 @@
       applyLock();
     } else if (m.type === 'files') {
       files = m.files;
+      hold = m.hold || '';
       renderMode();
     } else if (m.type === 'focus') frontSelf();
     else if (m.type === 'close') window.close();
@@ -155,6 +157,7 @@
     d.before = m.text;
     dirty = m.dirty;
     files = m.files || '';
+    hold = m.hold || '';
     phase = 'live';
     exmDraft.protect(ta, () => warn('readOnly'));
     ta.addEventListener('input', onInput);
@@ -217,7 +220,8 @@
       r = { ok: false, reason: 'noReply' }; // タブを手前に出せない (閉じられたなど)
     }
     if (phase === 'lost' && !r.ok && !r.pressed) r = { ok: false, reason: kind === 'send' ? (op.went ? 'maybeSent' : 'notSent') : 'lost' };
-    if (['noReply', 'aborted'].includes(r.reason)) {
+    // unreadable: 先に送ったファイルの中身を、タブに捨ててもらう
+    if (['noReply', 'aborted', 'unreadable'].includes(r.reason)) {
       for (const type of ['ack', 'result']) waits.delete(`${type}:${op.id}`);
       cancelled.add(op.id);
       post({ type: 'cancel', id: op.id });
@@ -359,6 +363,7 @@
   function send() {
     const check = exmDraft.checkSend(ta.value);
     if (check.error) return warn(...check.error);
+    if (hold && phase !== 'lost') return warn(REASONS[hold]); // タブを手前に出す前に断る (タブでも確かめる)
     minibuffer.ask(`${t('askSend')} → ${check.to}${files}`, () => perform('send'));
   }
 
@@ -841,7 +846,7 @@
     send,
     kill: () => minibuffer.ask(t('askKill'), discard, { full: true }),
     attach: () => (phase === 'lost' ? warn('draftLost') : exmDraft.pickFiles(attach)),
-    'save-exit': () => perform('saveExit'),
+    'save-exit': () => (hold === 'uploading' && phase !== 'lost' ? warn(REASONS[hold]) : perform('saveExit')),
     save: () => perform('save'),
     'back-to-gmail': () => perform('back'),
     'help-window': () => chrome.runtime.sendMessage({ type: 'exm-help-window' }).catch(() => {}),

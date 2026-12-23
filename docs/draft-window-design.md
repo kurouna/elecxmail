@@ -121,6 +121,7 @@ draft.html (専用ウィンドウ)  <--- Port --->  content.js (Gmail のタブ)
 | 窓 → タブ | `pos` | カーソルの位置だけ (文を変えずに動かしたとき) |
 | 窓 → タブ | `op` | `id`、操作 (`send` `kill` `save` `saveExit` `back` `complete` `attach`)、最新の文、上書きしてよいか |
 | 窓 → タブ | `file` | `attach` の `op` の前に送る。同じ `id`、何番目のファイルか、名前、種類、中身の一部 (base64、1 MB ずつ) |
+| タブ → 窓 | `files` | 添付の知らせと、添付のためにまだ送れないわけ (`uploading` `blocked`)。`init` にも入れる。窓はこれを見て、タブを手前に出す前に断る |
 | タブ → 窓 | `ack` | 同じ `id`。受けたか、`busy` で断ったか |
 | 窓 → タブ | `go` / `cancel` | 同じ `id`。タブを手前に出したので始めてよい / やめた |
 | タブ → 窓 | `result` | 同じ `id`、`{ ok, reason, pressed }` (補完は候補も) |
