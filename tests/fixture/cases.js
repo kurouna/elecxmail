@@ -710,6 +710,114 @@
       ];
     })(),
 
+    // ---------- s: 更新。メールを開いている間は Gmail の「更新」ボタンが隠れていて、何も出さずに終わっていた ----------
+    ...(() => {
+      const nu = () => $('.G-atb .nu');
+      const nuShown = () => nu().getClientRects().length > 0;
+      const openMail = async () => {
+        keys('SPC');
+        await until(() => $('.exm-message-buf .exm-hdr') && !nuShown(), 3000, 'mail open, button hidden');
+      };
+      const link = (hash) => {
+        const n = { clicks: 0 };
+        $(`.aeN .TO a[href="${hash}"]`).addEventListener('click', () => n.clicks++);
+        return n;
+      };
+      const syncDone = () => until(() => echo() === t('syncing') + t('done'), 4000, () => `done, got ${echo()}`);
+      return [
+        {
+          name: 'sync: s presses the button in the list, twice in a row',
+          async run() {
+            keys('s');
+            eq(echo(), t('syncing'), 'echo');
+            keys('s');
+            eq(window.FX.syncs, 2, 'presses');
+            await syncDone();
+          },
+        },
+        ...['', 'nosplit=1'].map((query) => ({
+          name: `sync: s refreshes with a mail open, and the mail stays (${query})`,
+          query,
+          async run() {
+            await openMail();
+            const hash = location.hash;
+            const inbox = link('#inbox');
+            keys('s');
+            eq(echo(), t('syncing'), 'echo');
+            eq(window.FX.syncs, 1, 'presses');
+            await syncDone();
+            eq(location.hash, hash, 'hash');
+            eq(inbox.clicks, 0, 'the folder link is not needed');
+            ok($('.exm-message-buf .exm-hdr'), 'the mail stays');
+          },
+        })),
+        {
+          name: 'sync: mail that arrives by s with a mail open is listed',
+          async run() {
+            await openMail();
+            const n = lines().length;
+            window.FX.onSync = () => {
+              const row = $('tr.zA');
+              const copy = row.cloneNode(true);
+              for (const x of [copy, ...copy.querySelectorAll('*')]) for (const a of [...x.attributes]) if (a.value.includes('t01')) x.setAttribute(a.name, a.value.replaceAll('t01', 'new1'));
+              row.before(copy);
+            };
+            keys('s');
+            await until(() => lines().length === n + 1, 3000, 'new line');
+          },
+        },
+        {
+          name: 'sync: a toolbar left hidden by another view is not the one pressed',
+          async run() {
+            await openMail();
+            const old = $('.G-atb').cloneNode(true);
+            old.style.display = 'none';
+            let wrong = 0;
+            old.querySelector('.nu').addEventListener('click', () => wrong++);
+            $('.G-atb').before(old);
+            keys('s');
+            eq(wrong, 0, 'old button');
+            eq(window.FX.syncs, 1, 'presses');
+          },
+        },
+        {
+          name: 'sync: without the button, s presses the link of the open folder',
+          async run() {
+            await openMail();
+            nu().remove();
+            const inbox = link('#inbox');
+            keys('s');
+            eq(inbox.clicks, 1, 'link');
+            await syncDone();
+            ok($('.exm-message-buf .exm-hdr'), 'the mail stays');
+          },
+        },
+        {
+          name: 'sync: without the split view the link would close the mail, so s says it cannot refresh',
+          query: 'nosplit=1',
+          async run() {
+            await openMail();
+            await until(() => location.hash.includes('/t01'), 2000, 'thread hash');
+            nu().remove();
+            const inbox = link('#inbox');
+            keys('s');
+            eq(inbox.clicks, 0, 'link');
+            eq(echo(), t('syncFailed'), 'echo');
+          },
+        },
+        {
+          name: 'sync: with neither the button nor a link, s says it cannot refresh',
+          async run() {
+            nu().remove();
+            location.hash = '#search/zzz';
+            await until(() => $('.exm-summary .exm-mode').textContent.includes('zzz'), 2000, 'search');
+            keys('s');
+            eq(echo(), t('syncFailed'), 'echo');
+          },
+        },
+      ];
+    })(),
+
     {
       name: 'css: the cursor line of the inactive pane is dimmer',
       async run() {

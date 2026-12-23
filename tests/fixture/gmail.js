@@ -262,7 +262,18 @@
   const moveBtn = el('div', { role: 'button', class: 'T-I ns', 'aria-label': M.move, 'data-tooltip': M.move });
   const nvBtn = el('div', { role: 'button', class: 'T-I nv' });
   const moreBtn = el('div', { role: 'button', class: 'T-I nf', 'aria-label': M.more, 'data-tooltip': M.more });
-  const toolbar = el('div', { class: 'G-atb' }, moveBtn, nvBtn, moreBtn);
+  // 「更新」。メールを開いている間は、ツールバーがメール用に替わって隠れるが、押せば更新する (実際の Gmail で調べた形)
+  fx.syncs = 0;
+  fx.onSync = null; // テストで、更新したときに新着を届ける
+  const nuBtn = el('div', { role: 'button', class: 'T-I nu', 'aria-label': lang === 'ja' ? '更新' : 'Refresh' });
+  nuBtn.addEventListener('click', () => {
+    fx.syncs++;
+    fx.onSync?.();
+  });
+  new MutationObserver(() => {
+    nuBtn.style.display = threadPane.childElementCount ? 'none' : '';
+  }).observe(threadPane, { childList: true });
+  const toolbar = el('div', { class: 'G-atb' }, nuBtn, moveBtn, nvBtn, moreBtn);
 
   // ---- 「新しいラベル」のダイアログ (新規作成を選ぶと開く。実際の Gmail で調べた形) ----
   //  名前の欄には絞り込みの文字が入っている。「作成」でラベルができ、then(name) で移動 / 付ける

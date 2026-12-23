@@ -3865,12 +3865,22 @@
     }, 'reedit');
   }
 
+  // s: Gmail の「更新」を押す。メールを開いている間は、分割表示でもツールバーがメール用に替わってボタンが隠れるが、
+  // 隠れたボタンを押しても Gmail は更新し、メールは開いたまま (実際の Gmail で確かめた)。
+  // ボタンがなければ、今のフォルダのリンクを押す (これも更新になる)。ただし、分割表示でないときに開いているメールや
+  // 2 ページ目からの一覧は、リンクで閉じたり 1 ページ目に戻ったりするので押さない
   function sync() {
-    const btn = firstShown('.G-atb .T-I.nu');
-    if (btn) {
-      press(btn);
+    const btns = [...document.querySelectorAll('.G-atb .T-I.nu')];
+    const link = () =>
+      state.listPage > 1 || parseHash().thread
+        ? null
+        : [...document.querySelectorAll('.aeN .TO a[href*="#"]')].find((a) => a.getAttribute('href').replace(/^[^#]*/, '') === state.listFolder);
+    const el = btns.find(shown) || btns.find((b) => shown(b.closest('.G-atb'))) || btns[0] || link();
+    refresh(true); // 端末風の画面も、今の Gmail の画面から読み直す
+    if (el) {
+      press(el);
       progress(t('syncing'), listReady(state.listFolder));
-    } else refresh(true);
+    } else echo(t('syncFailed'), 'exm-warn');
   }
 
   function undo() {

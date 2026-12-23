@@ -121,6 +121,9 @@
   "noButton": {
     "message": "Gmail のボタンが見つかりません"
   },
+  "syncFailed": {
+    "message": "更新できません (Gmail の「更新」ボタンが見つかりません)"
+  },
   "syncing": {
     "message": "更新しています..."
   },

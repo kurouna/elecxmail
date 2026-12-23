@@ -121,6 +121,9 @@
   "noButton": {
     "message": "Gmail's button was not found"
   },
+  "syncFailed": {
+    "message": "Cannot refresh (Gmail's Refresh button was not found)"
+  },
   "syncing": {
     "message": "Refreshing..."
   },
