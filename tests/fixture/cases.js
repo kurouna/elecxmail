@@ -7012,6 +7012,14 @@
           ok(!buf.textContent.includes(t('noThread')), 'no guide while it opens');
           await until(() => hdr('From'), 3000, 'the mail');
         }),
+        add('options: the number boxes say their range and default', '', async () => {
+          const o = await optionsPage({}, { grant: false });
+          for (const [id, min, max, def] of [['fontSize', 10, 24, 14], ['folderWidth', 16, 60, 28], ['summaryHeight', 15, 85, 38]]) {
+            const small = o.doc.getElementById(id).closest('label').querySelector('small');
+            eq(small?.textContent, t('optRange', String(min), String(max), String(def)), id);
+            for (const n of [min, max, def]) ok(small.textContent.includes(String(n)), `${id} ${n}`);
+          }
+        }),
         add('options: 0 gives the smallest number, and an empty box the default', '', async () => {
           const o = await optionsPage({}, { grant: false });
           for (const [id, min] of [['fontSize', 10], ['folderWidth', 16], ['summaryHeight', 15]]) {

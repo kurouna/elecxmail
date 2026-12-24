@@ -279,6 +279,20 @@
   "optSummaryHeight": {
     "message": "サマリ欄の高さ (右側に占める割合 %)"
   },
+  "optRange": {
+    "message": "$MIN$〜$MAX$ (既定は $DEFAULT$)。範囲外の数は、近いほうの端の数になります。",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      },
+      "default": {
+        "content": "$3"
+      }
+    }
+  },
   "help_resize": {
     "message": "いまの欄を広く / 狭く / 縦に大きく (続けて { } ^ でくり返し)"
   },

@@ -279,6 +279,20 @@
   "optSummaryHeight": {
     "message": "Summary pane height (% of the right side)"
   },
+  "optRange": {
+    "message": "$MIN$ to $MAX$ (default $DEFAULT$). A number out of range becomes the nearest limit.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      },
+      "default": {
+        "content": "$3"
+      }
+    }
+  },
   "help_resize": {
     "message": "Widen / narrow / heighten the current pane (repeat with { } ^)"
   },

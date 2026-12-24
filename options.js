@@ -22,10 +22,12 @@ function write(el, value) {
   else el.value = value;
 }
 
-// 数の入力欄の範囲は defaults.js の EXM_LIMITS から
+// 数の入力欄の範囲は defaults.js の EXM_LIMITS から。範囲外の数は直すので、範囲を欄の説明にも出す
 for (const [key, [min, max]] of Object.entries(EXM_LIMITS)) {
   const el = document.getElementById(key);
-  if (el) Object.assign(el, { min, max });
+  if (!el) continue;
+  Object.assign(el, { min, max });
+  el.closest('label').querySelector('small').textContent = t('optRange', ...[min, max, EXM_DEFAULTS[key]].map(String));
 }
 
 chrome.storage.sync.get(EXM_DEFAULTS, (s) => {
