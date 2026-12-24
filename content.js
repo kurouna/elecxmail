@@ -2238,6 +2238,11 @@
     const viaToolbar = (mark, m) => mark === 'O' || (mark === 'o' && (isLabelDest(m.dest) || m.dest === '#inbox' || (m.dest === '#all' && viewLabel())));
     const toolbarAct = (mark, dest, rows, create) => () =>
       mark === 'O' ? copyTo(destLabel(dest), rows, create) : dest === '#inbox' ? moveTo('', false, { inbox: true }) : isLabelDest(dest) ? moveTo(destLabel(dest), create) : removeViewLabel();
+    // 前の操作を待つ間に、ほかの端末などで片付けられた行もある。その行のために、残りの行をまとめて行えなくならないように除く
+    const inList = (id) => {
+      const el = findRowEl(id);
+      return !!el && shown(el);
+    };
     try {
       await showList();
       for (const mark of ['d', 'o', 'O', 'z']) {
@@ -2256,8 +2261,14 @@
             if (m.create) creates.add(m.dest);
           }
         }
-        for (const [dest, ids] of groups) {
+        for (const [dest, all] of groups) {
           if ((cancelled = state.cancel)) break;
+          const ids = all.filter(inList);
+          if (ids.length < all.length) {
+            failed += all.length - ids.length;
+            reason = t('noTarget');
+          }
+          if (!ids.length) continue;
           const stay = mark === 'O';
           let res = await onChecked(ids, toolbarAct(mark, dest, ids.length, creates.has(dest)), { stay });
           batched = true;
@@ -2285,7 +2296,7 @@
         const refused = (m) => parseHash().folder !== state.listFolder || !!markRefused(m.mark, m.dest);
         let rest = list.filter(([, m]) => !viaToolbar(mark, m));
         // 削除とアーカイブは、2 行以上ならツールバーでまとめて行う。ツールバーが使えなければ、下で 1 行ずつ行う
-        const ids = mark === 'z' ? [] : rest.filter(([, m]) => !refused(m)).map(([id]) => id);
+        const ids = mark === 'z' ? [] : rest.filter(([id, m]) => inList(id) && !refused(m)).map(([id]) => id);
         if (ids.length > 1 && !state.cancel) {
           const res = await onChecked(ids, () => pressBar(ids, kind));
           if (res.acted) {
@@ -2317,11 +2328,14 @@
     } finally {
       setBusy(false);
       state.cancel = false;
-      state.holdList = false;
-      state.rowsKey = ''; // 止めていた間の変化を、次の refresh で必ず描く
+      // 最後の行の変化まで読んでから、一度だけ描く
+      try {
+        refresh();
+      } finally {
+        state.holdList = false;
+        renderSummary();
+      }
     }
-    refresh();
-    renderSummary();
     // C-g で止めたときは、残りの印を残したまま失敗として返す (印を聞いてからフォルダを移るときも、移らない)
     // まとめて Gmail で 2 つ以上操作したときは、途中で止めたり失敗したりしても、C-/ で戻せるのは最後だけと伝える
     const undo = batched && gmailOps - ops0 > 1 ? `  ${t('undoLastOnly')}` : '';

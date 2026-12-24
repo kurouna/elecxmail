@@ -6776,6 +6776,50 @@
           await finished();
           eq(seen.join(), '14,11', 'the list');
         }),
+        ...['', 'nobar=1&slow=100', 'nosplit=1'].map((query) =>
+          add(`the list is drawn once, not twice, for one x (${query})`, query, async () => {
+            keys('d d');
+            await sleep(300);
+            let n = 0; // renderSummary は、行をまとめて 1 回で入れ替える
+            const buf = $('.exm-summary-buf');
+            new MutationObserver((recs) => (n += recs.filter((r) => r.target === buf).length)).observe(buf, { childList: true });
+            keys('x');
+            await finished();
+            await sleep(400);
+            eq(lines().length, 12, 'lines');
+            eq(n, 1, 'drawn');
+          }),
+        ),
+        // d の行が消えるのを待つ間に、e の行のひとつがほかの所 (別の端末など) で片付けられる
+        ...[
+          ['the others still go together', 'd e e e x', 'archive:t02,t04', 'bru:t01,brq:t02,brq:t04'],
+          ['the one that is left still goes', 'd e e x', '', 'bru:t01,brq:t02'],
+        ].map(([what, typed, presses, acted]) =>
+          add(`a marked mail that is gone before its turn: ${what}`, 'slow=400', async () => {
+            keys(typed);
+            await until(() => window.FX.acted.length === 1, 3000, 'the d');
+            window.FX.rowEl('t03').remove();
+            await until(() => echo().includes(t('execFailed', '1')), 6000, () => `told (${echo()})`);
+            eq(bulk(), presses, 'presses');
+            eq(window.FX.acted.join(), acted, 'acted');
+            eq(tmarks().join('').trim(), '', 'no marks');
+            eq(checked(), '', 'checks');
+          }),
+        ),
+        ...['o', 'O'].map((mark) =>
+          add(`a marked mail that is gone before its turn: ${mark} to a label still does the others`, 'slow=400', async () => {
+            keys('d');
+            for (let i = 0; i < 3; i++) await refile(`%${LB().travel}`, mark);
+            keys('x');
+            await until(() => window.FX.acted.length === 1, 3000, 'the d');
+            window.FX.rowEl('t03').remove();
+            await until(() => echo().includes(t('execFailed', '1')), 8000, () => `told (${echo()})`);
+            ok(echo().includes(t('noTarget')), `why (${echo()})`);
+            if (mark === 'o') eq(window.FX.moved.join(' '), `${LB().travel}:t02,t04`, 'moved together');
+            else for (const id of ['t02', 't04']) ok(window.FX.labels.get(id).has(LB().travel), id);
+            eq(tmarks().join('').trim(), '', 'no marks');
+          }),
+        ),
         add('a single mail uses the button of its row, and leaves the checks of the user alone', '', async () => {
           $$('[role=main] tr.zA [role=checkbox]')[4].click();
           keys('d x');
