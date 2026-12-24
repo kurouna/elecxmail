@@ -317,6 +317,9 @@ Start your screen recording, then click the window to start (about 70 seconds). 
 
 ## Changelog
 
+- **1.3.1** (2026-12-25):
+  - Fixed a draft with several `To:`, `Cc:` or `Bcc:` lines going only to the recipients of the last one. It now goes to all of them.
+  - Fixed the subject being lost when an empty `Subject:` line was left below it. The last one that is not empty is used.
 - **1.3.0** (2026-12-25):
   - Attachments: each file attached to a draft is now shown as a line in the body (a tag line). Delete the line to take the file off at the next save or send.
   - `x`: two or more deletes or archives are now done in one operation each, so `C-/` brings them back together. When one fails, it now says why.
