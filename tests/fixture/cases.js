@@ -6800,12 +6800,54 @@
             await until(() => window.FX.acted.length === 1, 3000, 'the d');
             window.FX.rowEl('t03').remove();
             await until(() => echo().includes(t('execFailed', '1')), 6000, () => `told (${echo()})`);
+            ok(echo().includes(t('noTarget')), `why (${echo()})`);
             eq(bulk(), presses, 'presses');
             eq(window.FX.acted.join(), acted, 'acted');
             eq(tmarks().join('').trim(), '', 'no marks');
             eq(checked(), '', 'checks');
           }),
         ),
+        // 1 通ずつ行う削除とアーカイブも、できなかった理由を出す
+        ...[['d', 'bru'], ['e', 'brq']].flatMap(([k, cls]) => [
+          add(`${k} on a mail that does not leave the list says why, and keeps the mark`, 'slow=20000', async () => {
+            keys(`${k} x`);
+            await until(() => echo().includes(t('execFailed', '1')), 8000, () => `told (${echo()})`);
+            ok(echo().includes(t('notGone')), `why (${echo()})`);
+            eq(tmarks()[0], k === 'e' ? 'o' : k, 'mark');
+          }),
+          add(`${k} on a mail whose button says something else says why, and does not press it`, '', async () => {
+            window.FX.rowEl('t01').querySelector(`li.${cls}`).dataset.tooltip = '完全に削除';
+            keys(`${k} x`);
+            await until(() => echo().includes(t('execFailed', '1')), 8000, () => `told (${echo()})`);
+            ok(echo().includes(t('noButton')), `why (${echo()})`);
+            eq(window.FX.acted.length, 0, 'not pressed');
+            eq(tmarks()[0], k === 'e' ? 'o' : k, 'mark');
+          }),
+        ]),
+        ...[['e', 'e'], ['o to a label', '']].map(([what, k]) =>
+          add(`when Gmail goes to another list during x, ${what} is not done, and it says why`, 'slow=600', async () => {
+            keys('d');
+            if (k) keys(k);
+            else await refile(`%${LB().work}`);
+            keys('x');
+            await until(() => window.FX.acted.length === 1, 3000, 'the d');
+            location.hash = '#sent';
+            await until(() => echo().includes(t('execFailed', '1')), 8000, () => `told (${echo()})`);
+            ok(echo().includes(t('noTarget')), `why (${echo()})`);
+            eq(window.FX.acted.length + window.FX.moved.length, 1, 'only the d');
+          }),
+        ),
+        // t03 には「仕事」が付いている。受信トレイで付けた e を、移った先の「仕事」の一覧で行うと、アーカイブでなくラベルが外れてしまう
+        add('when Gmail goes to a label view during x, the marks of the inbox are not done there', 'slow=600', async () => {
+          ok(window.FX.labels.get('t03').has(LB().work), 'has the label');
+          keys('d j e x');
+          await until(() => window.FX.acted.length === 1, 3000, 'the d');
+          location.hash = `#label/${encodeURIComponent(LB().work)}`;
+          await until(() => echo().includes(t('execFailed', '1')) || echo().includes(t('done')), 8000, () => `told (${echo()})`);
+          ok(echo().includes(t('noTarget')), `why (${echo()})`);
+          eq(window.FX.unlabeled.length, 0, 'the label stays');
+          ok(window.FX.labels.get('t03').has(LB().work), 'still has it');
+        }),
         ...['o', 'O'].map((mark) =>
           add(`a marked mail that is gone before its turn: ${mark} to a label still does the others`, 'slow=400', async () => {
             keys('d');
@@ -6880,6 +6922,238 @@
           eq(bulk(), 'trash:t01,t02', 'only the first group');
           await until(() => lines().length === 12, 2000, () => lines().length);
           eq(tmarks().slice(0, 2).join(''), 'oo', 'the marks that are left');
+        }),
+      ];
+    })(),
+    // ---- 総チェック (2026-12-24) で見つけたもの ----
+    ...(() => {
+      const add = (name, query, run) => ({ name: `audit: ${name}`, query, run });
+      const twinLine = () => tmarks()[window.FX.data.rows.findIndex((r) => r.id === 't08') - ($('[role=main] tr.zA[data-id="t02"]') ? 0 : 1)].trim();
+      return [
+        // t02 と t08 は同じスレッドの別のメール (スレッド表示がオフの Gmail)
+        add('the mark of a mail that went away does not move to another mail of its thread', 'twin=1', async () => {
+          cursorTo(1);
+          keys('d');
+          eq(tmarks()[1], 'd', 'marked');
+          window.FX.rowEl('t02').remove();
+          await until(() => lines().length === 13, 2000, 'gone');
+          eq(tmarks().join('').trim(), '', 'no marks');
+        }),
+        add('x on a mail that goes away late leaves no mark on another mail of its thread', 'twin=1&slow=3300', async () => {
+          cursorTo(1);
+          keys('d x');
+          await until(() => echo().includes(t('execFailed', '1')), 5000, () => `told (${echo()})`);
+          await until(() => rowGone('t02') && lines().length === 13, 3000, 'gone');
+          await sleep(300);
+          eq(twinLine(), '', 'the other mail');
+        }),
+        add('F on a mail that goes away while typing does not change another mail of its thread', 'twin=1', async () => {
+          cursorTo(1);
+          const input = await labelsPrompt();
+          window.FX.rowEl('t02').remove();
+          await sleep(300);
+          input.value = LB().travel;
+          key('Enter', {}, input);
+          await until(() => echo().includes(t('noTarget')), 6000, () => echo());
+          eq(window.FX.labelOps.length, 0, 'nothing changed');
+        }),
+        ...[['o', () => LB().work], ['O', () => LB().work], ['Z', () => '9:00'], ['z', () => '9:00']].map(([k, v]) =>
+          add(`${k} on a mail that goes away while typing does not take the next one`, '', async () => {
+            cursorTo(2);
+            keys(k);
+            const input = await until(() => $('.exm-echo input'), 1000, 'prompt');
+            window.FX.rowEl('t03').remove();
+            await until(() => lines().length === 13, 2000, 'gone');
+            input.value = v();
+            key('Enter', {}, input);
+            await until(() => echo().includes(t('noTarget')), 6000, () => echo());
+            eq(tmarks().join('').trim(), '', 'no marks');
+            eq(window.FX.snoozed.length, 0, 'nothing snoozed');
+          }),
+        ),
+        add('another mail of the same thread with the same subject is shown from its top', 'twin=1', async () => {
+          const buf = $('.exm-message-buf');
+          cursorTo(1);
+          keys('SPC');
+          await until(() => buf.textContent.includes('t02 line 0'), 3000, 'the first');
+          await sleep(300);
+          buf.scrollTop = 400;
+          cursorTo(7);
+          keys('Enter');
+          await until(() => buf.textContent.includes('t08 line 0'), 3000, 'the second');
+          await sleep(300);
+          ok(buf.scrollTop < 100, `from the top (${buf.scrollTop})`);
+        }),
+        add('the names of the folders have their own color', '', async () => {
+          const e = $('.exm-folder-buf .exm-line:not(.exm-unread) .exm-fname');
+          ok(getComputedStyle(e).color !== getComputedStyle(e.parentElement).color, getComputedStyle(e).color);
+        }),
+        add('dragging the pane border to the left edge gives the smallest width', '', async () => {
+          const bar = $('.exm-split-v');
+          bar.setPointerCapture = () => {};
+          const left = $('.exm-frame').getBoundingClientRect().left;
+          for (const type of ['pointerdown', 'pointermove', 'pointerup']) bar.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, button: 0, clientX: left, clientY: 200 }));
+          ok(echo().includes('16'), echo());
+        }),
+        add('the message pane shows the guide when it starts, and after a draft is closed', '', async () => {
+          const buf = $('.exm-message-buf');
+          ok(buf.textContent.includes(t('noThread')), 'at the start');
+          const area = await newDraft();
+          cc('k', area);
+          const input = await until(() => $('.exm-echo input'), 2000, 'prompt');
+          input.value = 'yes';
+          key('Enter', {}, input);
+          await until(() => !ta(), 4000, 'closed');
+          await until(() => buf.textContent.includes(t('noThread')), 2000, 'after the draft');
+        }),
+        ...['', 'dw=1'].map((query) =>
+          add(`Enter that answers "no" to C-c C-k does not reach the draft (${query})`, query, async () => {
+            const area = query ? await winDraft() : await newDraft();
+            cc('k', area);
+            const input = await until(() => (query ? w$ : $)('.exm-echo input'), 2000, 'prompt');
+            input.value = 'no';
+            ok(key('Enter', {}, input).defaultPrevented, 'prevented');
+          }),
+        ),
+        add('the screen shown on the Gmail settings goes to the inbox, not to the list of an old C-O', '', async () => {
+          const toggle = () => window.FX.listener({ type: 'exm-toggle' }, {}, () => {});
+          location.hash = '#sent';
+          await until(() => $('.exm-summary .exm-mode').textContent.includes('%sent'), 2000, 'list');
+          key('O', { ctrlKey: true, shiftKey: true, code: 'KeyO' });
+          await until(() => location.hash === '#settings/general', 2000, 'settings');
+          location.hash = '#sent';
+          await until(() => html.classList.contains('exm-on'), 2000, 'back');
+          keys('`');
+          await until(() => !html.classList.contains('exm-on'), 2000, 'hidden');
+          location.hash = '#settings/general';
+          await sleep(100);
+          toggle();
+          await until(() => html.classList.contains('exm-on') && !location.hash.startsWith('#settings'), 2000, 'shown');
+          eq(location.hash, '#inbox', 'the inbox');
+        }),
+        add('. shows all of a thread with more than ten clipped mails', 'clip=1', async () => {
+          const th = window.FX.data.threads.lunch;
+          th.messages = Array.from({ length: 12 }, (_, i) => ({ ...th.messages[1], body: `mail ${i}` }));
+          const buf = $('.exm-message-buf');
+          keys('SPC');
+          await until(() => buf.textContent.includes('mail 11'), 3000, 'shown');
+          await sleep(300);
+          keys('.');
+          await until(() => echo().includes(t('done')), 5000, () => echo());
+          eq(buf.textContent.split('END-MARK').length - 1, 12, 'all of them');
+        }),
+        add('z is not confused by a menu of Gmail that was left open', '', async () => {
+          const { el } = window.FX;
+          let pressed = 0;
+          const item = el('div', { class: 'J-N', role: 'menuitem', text: 'old' });
+          item.addEventListener('click', () => pressed++);
+          $('[role=main]').before(el('div', { class: 'J-M', role: 'menu' }, item));
+          keys('z');
+          await snoozeAnswer('9:00');
+          await until(() => window.FX.snoozed.length, 8000, () => `snoozed (${echo()})`);
+          eq(pressed, 0, 'the old menu');
+        }),
+        add('a snooze dialog that comes late is not used for the next mail', 'snoozelate=3300', async () => {
+          keys('Z');
+          await snoozeAnswer('9:00');
+          keys('Z');
+          await snoozeAnswer('18:30');
+          keys('x');
+          await until(() => echo().includes(t('done')) || echo().includes(t('execFailed', '1')), 14000, () => echo());
+          eq(window.FX.snoozed.map((s) => `${s.id} ${s.time}`).join(), 't01 9:00,t02 18:30', 'each at its own time');
+        }),
+        add('C-g while waiting for the snooze dialog closes it when it comes', 'snoozelate=800', async () => {
+          keys('z');
+          await snoozeAnswer('9:00');
+          await sleep(300);
+          key('g', { ctrlKey: true });
+          await until(() => echo() === t('quit'), 4000, () => echo());
+          await sleep(900);
+          ok(!$('.uW2Fw-bHo'), 'no dialog is left');
+          eq(window.FX.snoozed.length, 0, 'not snoozed');
+        }),
+        add('x in a label view does not take another label off when Gmail goes to its view', '', async () => {
+          for (const id of ['t02']) for (const l of [LB().work, LB().reports]) window.FX.labels.get(id).add(l);
+          window.FX.labels.get('t01').add(LB().work);
+          await labelView(LB().work);
+          await sleep(200);
+          const ids = $$('[role=main] tr.zA').map((e) => e.dataset.id);
+          cursorTo(ids.indexOf('t01'));
+          await refile(`%${LB().travel}`);
+          cursorTo(ids.indexOf('t02'));
+          keys('e');
+          eq(tmarks().filter((m) => m.trim()).join(''), 'oo', 'marks');
+          // 1 つ目 (旅行への移動) を行ったところで、別のラベルの一覧へ移る
+          window.FX.moved.push = (...a) => {
+            location.hash = `#label/${encodeURIComponent(LB().reports)}`;
+            return Array.prototype.push.apply(window.FX.moved, a);
+          };
+          keys('x');
+          await until(() => echo().includes(t('execFailed', '1')) || echo().includes(t('done')), 8000, () => echo());
+          eq(window.FX.moved.length, 1, 'the o');
+          eq(window.FX.unlabeled.join(), '', 'no label is taken off');
+        }),
+        add('a question asked while an address is being completed stays', '', async () => {
+          const area = await newDraft('al');
+          area.focus();
+          area.setSelectionRange(6, 6);
+          key('Tab', {}, area);
+          eq(echo(), t('completing'), 'completing');
+          await sleep(30);
+          cc('k', area);
+          const input = await until(() => $('.exm-echo input'), 1000, 'prompt');
+          await sleep(3000);
+          ok(input.isConnected, `still asked (${echo()})`);
+          eq(document.activeElement, input, 'focus');
+        }),
+        add('blank lines at the top of the draft: C-a, C-x C-o and M-^', 'dw=1', async () => {
+          const E = W;
+          let area = await editDraft('|\nTo: a@example.com\n');
+          C('a', area);
+          eq(area.selectionStart, 0, 'C-a');
+          const { exmEdit } = { exmEdit: E().eval('exmEdit') };
+          eq(exmEdit.lineStart('\n\nx', 0), 0, 'lineStart');
+          area = wta();
+          setText(area, `\n\nTo: a@example.com\nSubject: hi\n${SEP}\nx`);
+          area.setSelectionRange(1, 1);
+          C('x', area);
+          C('o', area);
+          eq(area.value, `\nTo: a@example.com\nSubject: hi\n${SEP}\nx`, 'one blank line');
+          C('x', area);
+          C('o', area);
+          eq(area.value, `To: a@example.com\nSubject: hi\n${SEP}\nx`, 'none');
+        }),
+        add('TAB on a blank line at the top goes through the field names without breaking the text', '', async () => {
+          const area = await newDraft();
+          const rest = area.value;
+          area.value = `\n${rest}`;
+          area.dispatchEvent(new Event('input'));
+          area.focus();
+          area.setSelectionRange(0, 0);
+          for (let i = 0; i < 4; i++) {
+            key('Tab', {}, area);
+            await sleep(20);
+          }
+          ok(area.value.endsWith(`\n${rest}`), area.value.slice(0, 60));
+          ok(/^[A-Z][a-z]+: ?\n/.test(area.value), area.value.slice(0, 60));
+        }),
+        add('TAB on a folded line under a blank line at the top does not hang', '', async () => {
+          const area = await newDraft();
+          area.value = `\n x\n${area.value}`;
+          area.dispatchEvent(new Event('input'));
+          area.focus();
+          area.setSelectionRange(3, 3);
+          key('Tab', {}, area);
+          ok(true, 'came back');
+        }),
+        add('the key list opens somewhere else when its place is off the screen', '', async () => {
+          const { bg } = await background();
+          bg.base = { left: 0, top: 700, width: 760, height: 350 };
+          bg.badPlace = true;
+          bg.onMessage({ type: 'exm-help-window' }, { tab: { windowId: 1 } });
+          await until(() => bg.created.length === 2, 2000, 'opened again');
+          eq(bg.created[1].top, undefined, 'without a place');
+          await until(() => bg.session.helpWindowId === 7, 1000, 'remembered');
         }),
       ];
     })(),

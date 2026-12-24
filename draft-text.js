@@ -208,10 +208,13 @@ const exmDraft = (() => {
     return { to: short(all.join(', ')) };
   }
 
+  // 位置 p のある行の先頭 (lastIndexOf は、負の位置を 0 とみなす。先頭が改行だと、p が 0 のときに 1 を返してしまう)
+  const lineHead = (v, p) => (p > 0 ? v.lastIndexOf('\n', p - 1) + 1 : 0);
+
   // カーソルのある行が、どの項目の続きか (折り返した行は前の行の項目)
   function fieldAt(value, pos) {
-    let ls = value.lastIndexOf('\n', pos - 1) + 1;
-    while (ls > 0 && /^[ \t]/.test(value.slice(ls))) ls = value.lastIndexOf('\n', ls - 2) + 1;
+    let ls = lineHead(value, pos);
+    while (ls > 0 && /^[ \t]/.test(value.slice(ls))) ls = lineHead(value, ls - 1);
     const m = value.slice(ls).match(/^([A-Za-z-]+):/);
     return m ? m[1].toLowerCase() : '';
   }
@@ -290,7 +293,7 @@ const exmDraft = (() => {
           edit = null;
           return deny('tagLine');
         }
-        const lineStart = v.lastIndexOf('\n', s - 1) + 1;
+        const lineStart = lineHead(v, s);
         let lineEnd = v.indexOf('\n', s);
         if (lineEnd < 0) lineEnd = v.length;
         if (type === 'deleteContentBackward') s = Math.max(0, s - 1);
@@ -327,8 +330,9 @@ const exmDraft = (() => {
   //  Wanderlust と同じく、To / Cc / Bcc の行では宛先を、行頭では項目名を補完する。
   //  候補が 1 つならそのまま入れ、複数なら *Completions* を出す。続けて TAB で候補を順に入れ、Enter で決める。
   //  ta: 下書きの欄、replace(始まり, 終わり, 文): 欄の文を置き換える、suggest(文字): Gmail に宛先の候補を聞く (分からなければ null)、
-  //  show(候補の一覧 { cands, idx } か null): 一覧を出す / 消す、echo(文, 種類)、t(文言のキー)、alive(): まだこの下書きを書いているか
-  function completer({ ta, replace, suggest, show, echo, t, alive }) {
+  //  show(候補の一覧 { cands, idx } か null): 一覧を出す / 消す、echo(文, 種類)、t(文言のキー)、alive(): まだこの下書きを書いているか、
+  //  asking(): ミニバッファで聞いている途中か (なくてもよい。途中なら、フォーカスを取って取り消してしまわないように、候補は出さない)
+  function completer({ ta, replace, suggest, show, echo, t, alive, asking }) {
     let list = null; // 出している一覧 { start, end, token, cands, idx }
     const put = (text) => {
       replace(list.start, list.end, text);
@@ -349,7 +353,7 @@ const exmDraft = (() => {
       const sepAt = all.slice(0, sep).join('\n').length + (sep > 0 ? 1 : 0);
       // 本文では字下げ (タブ文字を入れる)
       if (sep < 0 || pos >= sepAt || pos !== ta.selectionEnd) return replace(pos, ta.selectionEnd, '\t');
-      const ls = v.lastIndexOf('\n', pos - 1) + 1;
+      const ls = lineHead(v, pos);
       const head = v.slice(ls, pos);
       let token;
       let start;
@@ -368,6 +372,7 @@ const exmDraft = (() => {
         if (!token) return echo(t('noMatch'), 'exm-warn');
         echo(t('completing'));
         const got = await suggest(token);
+        if (asking?.()) return;
         ta.focus({ preventScroll: true });
         ta.setSelectionRange(pos, pos);
         if (!alive() || ta.value !== v) return; // 待っている間に書き換えられた

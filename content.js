@@ -319,6 +319,20 @@
     const hits = [...document.querySelectorAll('[role="main"] tr.zA')].filter((el) => rowIds(el).id === id);
     return hits.find(shown) || hits[0] || null;
   }
+  // その行が、Gmail の一覧に見えているか
+  const rowShown = (id) => {
+    const el = findRowEl(id);
+    return !!el && shown(el);
+  };
+
+  // 覚えておいた行が一覧から消えたとき、同じスレッドに届いた新しいメールの行 (ID が変わったもの) を探す。ひとつに決まらなければ undefined。
+  // known (前にあった行の ID) の行は、同じスレッドでも別のメールなので選ばない (スレッド表示がオフのとき)
+  const movedRow = (rows, tid, known) => {
+    const same = rows.filter((r) => r.tid === tid && !known.has(r.id));
+    return same.length === 1 ? same[0] : undefined;
+  };
+  // 聞いている間に一覧が変わっても取り違えないように、行 r を覚える (targetId と backToRow で、今の行を探す)
+  const rowRef = (r) => ({ id: r.id, tid: r.tid, known: new Set(state.rows.map((x) => x.id)) });
 
   // Gmail でいま開いているものが、この行のメールか。スレッドの ID が同じで、その行の最後のメールが表示されていること。
   // ID が取れなければ件名で比べる
@@ -375,6 +389,7 @@
       // 文字の表示では、Gmail の「[メッセージの一部が表示されています] メッセージ全体を表示」(押せない) を除く。代わりに案内を出す
       if (text && iX) text = text.replace(bodyText(iX).trim(), '').trimEnd();
       return {
+        id: (li.matches('[data-legacy-message-id]') ? li : li.querySelector('[data-legacy-message-id]'))?.getAttribute('data-legacy-message-id') || '',
         clip,
         full: !!full,
         from: from ? `${from.getAttribute('name') || from.textContent.trim()} <${from.getAttribute('email')}>` : '',
@@ -436,7 +451,7 @@
     rowsKey: '',
     listFolder: '', // サマリに出している一覧のフォルダ
     shownId: '', // メッセージ欄に出しているスレッド
-    threadKey: '',
+    threadKey: null, // メッセージ欄に出しているものの目印 (スレッドがなければ ''、まだ何も出していなければ null)
     held: null, // ! で Gmail が閉じた後も出しておくスレッド (holdThread)
     view: 'message', // message | help | draft
     format: null, // メッセージの表示: html | text。M で切り替える (null は設定の既定)
@@ -550,7 +565,8 @@
 
   const clampLayout = (key, v) => {
     const [min, max] = EXM_LIMITS[key];
-    return Math.min(max, Math.max(min, Math.round(Number(v)) || EXM_DEFAULTS[key]));
+    const n = v == null || v === '' || Number.isNaN(Number(v)) ? EXM_DEFAULTS[key] : Math.round(Number(v)); // 0 は最小の大きさにする
+    return Math.min(max, Math.max(min, n));
   };
 
   let layoutTimer = 0;
@@ -644,7 +660,7 @@
     // 「Gmail を開いたら表示する」をオフにしたら、戻るためのボタンも出さない (` かツールバーのボタンで出せる)
     ui.pill.hidden = !settings.enabled;
     ui.root.style.setProperty('--exm-size', `${clampLayout('fontSize', settings.fontSize)}px`);
-    ui.root.style.setProperty('--exm-folder', `${clampLayout('folderWidth', settings.folderWidth)}ch`);
+    ui.root.style.setProperty('--exm-folder-width', `${clampLayout('folderWidth', settings.folderWidth)}ch`);
     ui.root.style.setProperty('--exm-summary', `${clampLayout('summaryHeight', settings.summaryHeight)}%`);
   }
 
@@ -675,6 +691,7 @@
   function leftSettings() {
     if (state.on || !state.backFromSettings || inSettings()) return;
     state.backFromSettings = false;
+    state.beforeSettings = ''; // 次に Gmail の側で設定を開いたときに、この一覧へ戻らないように
     setOn(true);
   }
 
@@ -721,6 +738,7 @@
       // Gmail の設定を開いたままなら、設定を開く前の一覧に戻る (設定の画面には、端末風の画面で見るものがない)
       state.backFromSettings = false;
       if (inSettings()) location.hash = state.beforeSettings || '#inbox';
+      state.beforeSettings = '';
       if (state.draft?.editor.isConnected) forgetGone(state.draft); // Gmail の画面で付け直したファイルがあるかもしれない
       refresh(true);
       const d = state.draft;
@@ -1039,7 +1057,7 @@
 
   // 途中で切られたメールの全体を読み込む。Gmail の「メッセージ全体を表示」のページ (印刷用の画面) を取ってきて、
   // その本文を使う。XHR の document で読むので、innerHTML や DOMParser (Trusted Types で止められる) は使わない
-  function loadFull(href) {
+  function loadFull(href, keep) {
     return new Promise((resolve) => {
       const x = new XMLHttpRequest();
       x.open('GET', href);
@@ -1051,9 +1069,9 @@
         const src = doc?.querySelector('table.message > tbody > tr:last-child > td');
         if (!src) return resolve(false);
         const el = cleanHtml(document.importNode(src, true));
-        // 読み込んだ全体は、新しいものから 10 通だけ覚えておく
+        // 読み込んだ全体は、新しいものから 10 通だけ覚えておく (出しているスレッドのもの keep は、10 通を超えても残す)
         state.full.set(href, { el, text: htmlToText(el) });
-        while (state.full.size > 10) state.full.delete(state.full.keys().next().value);
+        for (const k of [...state.full.keys()]) if (state.full.size > 10 && !keep.has(k)) state.full.delete(k);
         resolve(true);
       };
       x.onerror = x.ontimeout = x.onabort = () => resolve(false);
@@ -1064,12 +1082,14 @@
   // .: 途中で切られたメールの全体を表示する
   async function showFull() {
     if (state.fullLoading) return;
-    const clips = (paneThread()?.messages || []).filter((m) => m.clip && !m.full).map((m) => m.clip);
+    const clipped = (paneThread()?.messages || []).filter((m) => m.clip);
+    const keep = new Set(clipped.map((m) => m.clip));
+    const clips = clipped.filter((m) => !m.full).map((m) => m.clip);
     if (!clips.length) return echo(t('notClipped'));
     state.fullLoading = true;
     echo(t('loadingFull'));
     try {
-      const ok = (await Promise.all(clips.map(loadFull))).every(Boolean);
+      const ok = (await Promise.all(clips.map((c) => loadFull(c, keep)))).every(Boolean);
       // 読み込んでいる間に下書きを始めていたら、下書きのまま (メールは次に表示したときに全体で出る)
       if (state.view !== 'draft') state.view = 'message';
       state.threadKey = '';
@@ -1278,7 +1298,8 @@
       const key = (loading ? '...' : '') + folder + hash.page + state.total + rows.map((r) => r.id + (r.unread ? 'U' : '') + (r.starred ? '$' : '') + r.subject).join('|');
       if (force || key !== state.rowsKey) {
         rowsChanged = true;
-        const curId = state.rows[state.rowCur]?.id;
+        const cursor = state.rows[state.rowCur];
+        const known = new Set(state.rows.map((r) => r.id));
         if (folder !== state.listFolder) state.rowCur = 0;
         state.rows = rows;
         state.rowsKey = key;
@@ -1288,8 +1309,8 @@
         if (!hash.thread || !sameList) state.listPage = hash.page;
         remapMarks(rows);
         // 同じ行を探す。スレッドに新しいメールが届くと行の ID が変わるので、見つからなければ同じスレッドの行
-        let cur = rows.findIndex((r) => r.id === curId);
-        if (cur < 0 && curId) cur = rows.findIndex((r) => r.tid === curId.split('/')[0]);
+        let cur = rows.findIndex((r) => r.id === cursor?.id);
+        if (cur < 0 && cursor) cur = rows.indexOf(movedRow(rows, cursor.tid, known));
         if (cur >= 0) state.rowCur = cur;
         state.rowCur = Math.min(state.rowCur, Math.max(0, rows.length - 1));
       }
@@ -1297,12 +1318,12 @@
 
     if (state.loadingId && threadIs(state.rows.find((r) => r.id === state.loadingId))) state.loadingId = '';
     const th = state.view === 'message' ? paneThread() : null;
-    const tkey = th ? th.subject + th.messages.map((m) => m.from + m.date + (m.body == null ? 'c' : m.body.length) + m.files.map((f) => `/${f.name}${f.type}${f.size}`).join('')).join('|') + `#${th.labels.join(',')}` : '';
+    const tkey = th ? th.subject + th.messages.map((m) => m.id + m.from + m.date + (m.body == null ? 'c' : m.body.length) + m.files.map((f) => `/${f.name}${f.type}${f.size}`).join('')).join('|') + `#${th.labels.join(',')}` : '';
     // メッセージ欄は、中身が変わったときだけ描き直す (描き直す側の操作は threadKey を空にする)。
     // 描き直すと HTML の複製や選んでいる文字が消えるので、欄の切り替えなどでは描き直さない
     if (state.view === 'message' && tkey !== state.threadKey) {
       const prev = state.thread;
-      const same = !!th && !!prev && th.tid === prev.tid && th.subject === prev.subject && th.messages.length === prev.messages.length;
+      const same = !!th && !!prev && th.tid === prev.tid && th.subject === prev.subject && th.messages.length === prev.messages.length && th.messages[0]?.id === prev.messages[0]?.id;
       state.threadKey = tkey;
       state.thread = th;
       if (th) renderThread(th, same);
@@ -1618,11 +1639,24 @@
     else renderSummary();
   }
 
+  // カーソルの行について聞いて、答えてから done を呼ぶとき: 聞いている間にその行が一覧から消えていたら、呼ばずに知らせる
+  // (カーソルは同じ番号の行に残るので、そのまま続けると、繰り上がった別のメールが対象になる)
+  function onSameRow(done) {
+    const ref = rowRef(state.rows[state.rowCur]);
+    return (...args) => {
+      const r = state.rows.find((x) => x.id === ref.id) || movedRow(state.rows, ref.tid, ref.known);
+      if (!r) return echo(t('noTarget'), 'exm-warn');
+      state.rowCur = state.rows.indexOf(r);
+      return done(...args);
+    };
+  }
+
   // o: refile の行き先をミニバッファで聞く。行き先は %all (アーカイブ)、%trash、ラベル。空なら前回の行き先。
   // O (mark が 'O'): 付けるラベルを聞く。空なら前回のラベル
   function askRefile(done, { here = true, mark = 'o' } = {}) {
     if (here) {
       if (!markable()) return echo(t('noTarget'), 'exm-warn');
+      done = onSameRow(done);
       const cur = markOf(state.rows[state.rowCur]);
       if (RESERVED.includes(cur)) return echo(t('alreadyMarked', cur), 'exm-warn');
     }
@@ -1760,23 +1794,28 @@
   }
 
   // スレッドに新しいメールが届くと行の ID (スレッドの ID / 最後のメールの ID) が変わる。
-  // 印の付いた ID が一覧から消えたら、同じスレッドの行がひとつだけならそちらへ印を移す
+  // 印の付いた ID が一覧から消えたら、同じスレッドの新しい行がひとつだけならそちらへ印を移す。
+  // 前からあった行には移さない (スレッド表示がオフだと、消したメールの印が、同じスレッドの別のメールに付いてしまう)
+  let lastIds = new Set(); // 前の一覧の行の ID (空の一覧は除く)
   function remapMarks(rows) {
     // 一覧がいっとき空に見えることがある (Gmail が描き直している途中) ので、空のときは何もしない
-    if (!state.marks.size || !rows.length || state.marksFolder !== markScope()) return;
+    if (!rows.length) return;
     const ids = new Set(rows.map((r) => r.id));
+    const known = lastIds;
+    lastIds = ids;
+    if (!state.marks.size || state.marksFolder !== markScope()) return;
     for (const [id, m] of [...state.marks]) {
       if (ids.has(id)) continue;
-      const same = rows.filter((r) => r.tid === m.tid);
-      if (same.length === 1 && !state.marks.has(same[0].id)) state.marks.set(same[0].id, m);
+      const to = movedRow(rows, m.tid, known);
+      if (to && !state.marks.has(to.id)) state.marks.set(to.id, m);
       state.marks.delete(id);
     }
   }
 
-  // 一覧の行を、カーソルを乗せると出るボタンで操作し、行が一覧から消えるのを待つ
+  // 一覧の行を、カーソルを乗せると出るボタンで操作し、行が一覧から消えるのを待つ。できたら true、だめなら理由の文言を返す
   async function actOnRow(id, kind) {
     const el = findRowEl(id);
-    if (!el || !shown(el)) return false;
+    if (!el || !shown(el)) return t('noTarget');
     // ボタンは class で探し、「削除」「アーカイブ」であることを文言でも確かめる。
     // ゴミ箱などでは同じ場所が「完全に削除」になるので、文言が違えば押さない
     const cand =
@@ -1784,12 +1823,12 @@
         ? el.querySelector('td.bq4 li.bru') || [...el.querySelectorAll('td.bq4 li')].find((li) => isLabel(li, 'trash'))
         : el.querySelector('td.bq4 li.brq') || [...el.querySelectorAll('td.bq4 li')].find((li) => isLabel(li, 'archive')));
     const btn = cand && isLabel(cand, kind) ? cand : null;
-    if (!btn) return false;
+    if (!btn) return t('noButton');
     press(btn);
     gmailOps++;
     if (state.shownId === id) state.shownId = '';
     // 押した後は、C-g でも行が消えるのを待つ (消えた行を失敗に数えないように)
-    return !!(await holdingCancel(() => waitFor(() => !el.isConnected || !shown(el), 3000)));
+    return (await holdingCancel(() => waitFor(() => !el.isConnected || !shown(el), 3000))) ? true : t('notGone');
   }
 
   // ---------- ラベル (チェックした行を、Gmail のツールバーで操作する) ----------
@@ -1891,11 +1930,7 @@
   //  行は要素ではなく ID でそのつど探す (Gmail が一覧を描き直すと、行の要素が入れ替わるため)。
   //  Gmail で操作する前にやめたときは、どの行もできていない (行が見えなかっただけで、できたことにしない)
   async function onChecked(ids, act, { stay = false } = {}) {
-    const visible = (id) => {
-      const el = findRowEl(id);
-      return !!el && shown(el);
-    };
-    const gone = () => new Set(ids.filter((id) => !visible(id)));
+    const gone = () => new Set(ids.filter((id) => !rowShown(id)));
     const idSet = new Set(ids);
     const mineChecked = () => visibleRowEls().filter((el) => isChecked(el) && idSet.has(rowIds(el).id));
     let acted = false;
@@ -2189,9 +2224,10 @@
     return true;
   }
 
-  // ラベルの一覧で、ツールバーの「ラベル「…」を削除」を押す (ボタンの名前に今のラベルの名前が入っていることを確かめる)
-  function removeViewLabel() {
-    const name = viewLabel();
+  // ラベル name の一覧で、ツールバーの「ラベル「…」を削除」を押す (ボタンの名前にラベルの名前が入っていることを確かめる)。
+  // 待っている間に別のラベルの一覧へ移っていたら、押さない (移った先のラベルが外れてしまう)
+  function removeViewLabel(name) {
+    if (viewLabel() !== name) return t('noTarget');
     const quoted = quotedNames(name);
     const btn = [...document.querySelectorAll('.G-atb [role="button"].nv')].find((b) => shown(b) && quoted.some((q) => (b.getAttribute('aria-label') || '').includes(q)));
     if (!btn) return t('noButton');
@@ -2237,12 +2273,12 @@
     // ツールバーでまとめて行う印: ラベルへの refile、ゴミ箱から受信トレイに戻す refile、ラベルの一覧の %all への refile (ラベルを外す)、O (ラベルを付ける)
     const viaToolbar = (mark, m) => mark === 'O' || (mark === 'o' && (isLabelDest(m.dest) || m.dest === '#inbox' || (m.dest === '#all' && viewLabel())));
     const toolbarAct = (mark, dest, rows, create) => () =>
-      mark === 'O' ? copyTo(destLabel(dest), rows, create) : dest === '#inbox' ? moveTo('', false, { inbox: true }) : isLabelDest(dest) ? moveTo(destLabel(dest), create) : removeViewLabel();
-    // 前の操作を待つ間に、ほかの端末などで片付けられた行もある。その行のために、残りの行をまとめて行えなくならないように除く
-    const inList = (id) => {
-      const el = findRowEl(id);
-      return !!el && shown(el);
-    };
+      mark === 'O' ? copyTo(destLabel(dest), rows, create) : dest === '#inbox' ? moveTo('', false, { inbox: true }) : isLabelDest(dest) ? moveTo(destLabel(dest), create) : removeViewLabel(view);
+    // Gmail の画面が別の一覧に変わっていたり、ここでは付けられない印だったりしたら実行しない。その理由 (実行してよければ空)。
+    // 途中で移ると state.listFolder も変わるので、始めの一覧と比べる (移った先にも同じメールがあると、e でラベルが外れたりする)
+    const from = state.listFolder;
+    const view = viewLabel();
+    const refused = (m) => (parseHash().folder !== from ? t('noTarget') : markRefused(m.mark, m.dest));
     try {
       await showList();
       for (const mark of ['d', 'o', 'O', 'z']) {
@@ -2255,15 +2291,19 @@
         const creates = new Set(); // なければ作る行き先 (まとまりのどれかの印が「作る」なら作る)
         for (const [id, m] of list) {
           if (!viaToolbar(mark, m)) continue;
-          if (parseHash().folder !== state.listFolder || markRefused(mark, m.dest)) failed++;
-          else {
+          const why = refused(m);
+          if (why) {
+            failed++;
+            reason = why;
+          } else {
             groups.set(m.dest, [...(groups.get(m.dest) || []), id]);
             if (m.create) creates.add(m.dest);
           }
         }
         for (const [dest, all] of groups) {
           if ((cancelled = state.cancel)) break;
-          const ids = all.filter(inList);
+          // 前の操作を待つ間に、ほかの端末などで片付けられた行もある。その行のために、残りの行をまとめて行えなくならないように除く
+          const ids = parseHash().folder === from ? all.filter(rowShown) : [];
           if (ids.length < all.length) {
             failed += all.length - ids.length;
             reason = t('noTarget');
@@ -2292,11 +2332,9 @@
         }
         if (cancelled) break;
         const kind = mark === 'd' ? 'trash' : 'archive';
-        // Gmail の画面が別の一覧に変わっていたり、ここでは付けられない印だったりしたら実行しない
-        const refused = (m) => parseHash().folder !== state.listFolder || !!markRefused(m.mark, m.dest);
         let rest = list.filter(([, m]) => !viaToolbar(mark, m));
         // 削除とアーカイブは、2 行以上ならツールバーでまとめて行う。ツールバーが使えなければ、下で 1 行ずつ行う
-        const ids = mark === 'z' ? [] : rest.filter(([id, m]) => inList(id) && !refused(m)).map(([id]) => id);
+        const ids = mark === 'z' ? [] : rest.filter(([id, m]) => rowShown(id) && !refused(m)).map(([id]) => id);
         if (ids.length > 1 && !state.cancel) {
           const res = await onChecked(ids, () => pressBar(ids, kind));
           if (res.acted) {
@@ -2310,18 +2348,13 @@
         }
         for (const [id, m] of rest) {
           if ((cancelled = state.cancel)) break;
-          if (refused(m)) failed++;
-          else if (mark === 'z') {
-            const res = await snoozeRow(id, m.dest);
-            if (res === true) state.marks.delete(id);
-            else if (res == null) cancelled = true;
-            else {
-              failed++;
-              reason = res;
-            }
-            if (cancelled) break;
-          } else if (await actOnRow(id, kind)) state.marks.delete(id);
-          else failed++;
+          const res = refused(m) || (await (mark === 'z' ? snoozeRow(id, m.dest) : actOnRow(id, kind)));
+          if ((cancelled = res === null)) break;
+          if (res === true) state.marks.delete(id);
+          else {
+            failed++;
+            reason = res;
+          }
         }
         if (cancelled) break;
       }
@@ -2352,12 +2385,9 @@
   //  「ラベルを付ける」のメニューから今のラベルを読み、ミニバッファにカンマ区切りで出して編集させ、違う分を 1 つずつ反映する。
   //  印は使わず、すぐ反映する (Wanderlust の F と同じ)。読む間と反映する間は busy にする (x と重ならないように)
 
-  // 覚えておいた行 { id, tid } の、今の ID。新しいメールで ID が変わっていたら、同じスレッドの行が 1 つだけのときにその行
-  function targetId({ id, tid }) {
-    const el = findRowEl(id);
-    if (el && shown(el)) return id;
-    const same = visibleRowEls().filter((e) => rowIds(e).tid === tid);
-    return same.length === 1 ? rowIds(same[0]).id : '';
+  // 覚えておいた行 (rowRef) の、今の ID。新しいメールで ID が変わっていたら、同じスレッドの新しい行が 1 つだけのときにその行
+  function targetId({ id, tid, known }) {
+    return rowShown(id) ? id : movedRow(visibleRowEls().map(rowIds), tid, known)?.id || '';
   }
   // 分割表示でない Gmail でスレッドを開いていたときは、その # に戻す
   function backTo(hash) {
@@ -2373,7 +2403,7 @@
     const refused = markRefused('O');
     if (refused) return echo(refused, 'exm-warn');
     const r = state.rows[state.rowCur];
-    const target = { id: r.id, tid: r.tid };
+    const target = rowRef(r);
     const folder = state.listFolder;
     const back = parseHash().thread ? location.hash : '';
     const got = {};
@@ -2451,7 +2481,8 @@
     state.cancel = false;
     echo(t('changingLabels'));
     const ops0 = gmailOps;
-    const view = viewLabel().toLowerCase();
+    const viewed = viewLabel();
+    const view = viewed.toLowerCase();
     const steps = [...add.map((n) => ({ n, want: true, create: creates.includes(n) })), ...del.filter((n) => n.toLowerCase() !== view).map((n) => ({ n, want: false }))];
     const viewStep = del.filter((n) => n.toLowerCase() === view).map((n) => ({ n, want: false }))[0];
     const done = [];
@@ -2463,10 +2494,6 @@
       await showList();
       let id = parseHash().folder === folder ? targetId(target) : '';
       if (!id) reason = t('noTarget');
-      const rowShown = () => {
-        const el = findRowEl(id);
-        return !!el && shown(el);
-      };
       if (id && steps.length) {
         const res = await onChecked(
           [id],
@@ -2477,8 +2504,8 @@
               const r = await setLabel(s.n, s.want, 1, s.create);
               // 押した後に行が一覧から消えたら (検索の一覧で、検索の条件のラベルを外したときなど)、その操作はできたことにして止める。
               // 押す前に消えていたら、その操作はしていない
-              if (r === true || (!rowShown() && gmailOps > ops)) done.push(s);
-              if (!rowShown()) {
+              if (r === true || (!rowShown(id) && gmailOps > ops)) done.push(s);
+              if (!rowShown(id)) {
                 gone = true;
                 return true;
               }
@@ -2497,8 +2524,8 @@
       if (id && viewStep && !failed && !reason && !cancelled && !gone) {
         if (state.cancel) cancelled = true;
         else {
-          id = targetId(target);
-          const res = id ? await onChecked([id], removeViewLabel) : { done: new Set(), reason: t('noTarget') };
+          id = parseHash().folder === folder ? targetId(target) : '';
+          const res = id ? await onChecked([id], () => removeViewLabel(viewed)) : { done: new Set(), reason: t('noTarget') };
           if (res.done.size) done.push(viewStep);
           else if (res.cancelled) cancelled = true;
           else {
@@ -2629,8 +2656,8 @@
     [...root.querySelectorAll('*')].filter((e) => !e.children.length).map((e) => e.textContent.trim()).filter(Boolean);
 
   // Gmail の「日付と時間を選択」の画面 (文字の欄が 2 つあるダイアログ。作成ウィンドウと端末風の画面は除く)
-  const snoozeDialog = () =>
-    [...document.querySelectorAll('[role="dialog"]')].find(
+  const snoozeDialogs = () =>
+    [...document.querySelectorAll('[role="dialog"]')].filter(
       (d) => !ui.root.contains(d) && shown(d) && !d.querySelector('input[name="subjectbox"]') && d.querySelectorAll('input[type="text"]').length >= 2,
     );
 
@@ -2640,16 +2667,22 @@
     if (!el || !shown(el)) return t('noTarget');
     const cand = el.querySelector('td.bq4 li.brv') || [...el.querySelectorAll('td.bq4 li')].find((li) => isLabel(li, 'snooze'));
     if (!cand || !isLabel(cand, 'snooze')) return t('noButton');
+    // メニューも画面も、押す前から開いていたもの (閉じずに残った「移動」のメニューなど) と取り違えない。
+    // 押した後は、C-g でも出るのを待って閉じる (後から出て残ると、次の行のものと取り違える)
+    const menus = () => [...document.querySelectorAll('[role="menu"]')].filter((m) => !ui.root.contains(m) && shown(m) && m.querySelector('[role="menuitem"]'));
+    const oldMenus = new Set(menus());
     press(cand);
-    const menu = await waitFor(
-      () => [...document.querySelectorAll('[role="menu"]')].find((m) => !ui.root.contains(m) && shown(m) && m.querySelector('[role="menuitem"]')),
-      2000,
-    );
+    const menu = await holdingCancel(() => waitFor(() => menus().find((m) => !oldMenus.has(m)), 2000));
     if (!menu) return state.cancel ? null : t('snoozeNoMenu');
+    if (state.cancel) {
+      await closeMenu();
+      return null;
+    }
     // 「日付と時間を選択」(文言で探し、見つからなければメニューの最後の項目)
     const items = [...menu.querySelectorAll('[role="menuitem"]')];
+    const oldDialogs = new Set(snoozeDialogs());
     press(items.find((i) => isLabel(i, 'pickDate')) || items.at(-1));
-    const dlg = await waitFor(snoozeDialog, 3000);
+    const dlg = await holdingCancel(() => waitFor(() => snoozeDialogs().find((d) => !oldDialogs.has(d)), 5000));
     if (!dlg) return state.cancel ? null : t('snoozeNoDialog');
     const button = (key) => [...dlg.querySelectorAll('button, [role="button"]')].find((b) => isLabel(b, key));
     // やめるときは「キャンセル」を押して、画面が閉じるまで待つ (x で次の行をスヌーズするときに、閉じかけの画面を使わないように。
@@ -2663,6 +2696,7 @@
       ui.root.focus({ preventScroll: true });
       return why;
     };
+    if (state.cancel) return giveUp(null);
     const [dateIn, timeIn] = dlg.querySelectorAll('input[type="text"]');
     const before = new Set(leafTexts(dlg));
     setField(dateIn, gmailDateText(dateIn.value, when.date));
@@ -2697,6 +2731,7 @@
       if (RESERVED.includes(cur)) return echo(t('alreadyMarked', cur), 'exm-warn');
       const refused = markRefused('z');
       if (refused) return echo(refused, 'exm-warn');
+      done = onSameRow(done);
     }
     prompt(t('promptSnooze'), {
       complete(v) {
@@ -2714,9 +2749,9 @@
   // z: カーソルの行を、聞いた日時まですぐスヌーズする
   function snoozeNow() {
     if (state.busy) return echo(t('marksBusy'), 'exm-warn');
-    const r = state.rows[state.rowCur];
     askSnooze(async (when) => {
       if (state.busy) return echo(t('marksBusy'), 'exm-warn');
+      const r = state.rows[state.rowCur];
       setBusy(true);
       state.cancel = false;
       let res;
@@ -3375,7 +3410,7 @@
       return ui.root.focus({ preventScroll: true });
     }
     state.view = 'message';
-    state.threadKey = '';
+    state.threadKey = null; // 読んでいるスレッドがなければ、案内を出す
     ui.message.buf.replaceChildren();
     refresh(true);
     ui.root.focus({ preventScroll: true });
@@ -3892,6 +3927,7 @@
       echo,
       t,
       alive: () => state.draft === d,
+      asking: () => !!state.mini,
     });
 
   // 下書きバッファの Emacs 風のキー: C-c C-c 送信、C-c C-k 破棄、C-c C-z 保存して閉じる、C-x C-s 保存

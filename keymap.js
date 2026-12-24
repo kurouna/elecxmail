@@ -139,8 +139,10 @@ function exmMinibuffer({ el, t, echo, mini, setMini, focus }) {
         return;
       }
       if (e.isComposing) return;
-      if (e.key === 'Enter') finish(input.value.trim());
-      else if (quitKey(e)) {
+      if (e.key === 'Enter') {
+        e.preventDefault(); // フォーカスが下書きに戻ってから、改行が入らないように
+        finish(input.value.trim());
+      } else if (quitKey(e)) {
         e.preventDefault();
         finish(null);
         echo(t('quit'));

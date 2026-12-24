@@ -93,7 +93,11 @@ async function toggleHelpWindow(sender) {
   // Gmail のウィンドウの右上に重ねて出す
   const base = sender?.tab ? await chrome.windows.get(sender.tab.windowId).catch(() => null) : null;
   if (base?.left != null && base.top != null && base.width) Object.assign(opts, { left: base.left + base.width - width - 24, top: base.top + 96 });
-  const win = await chrome.windows.create(opts);
+  const win = await chrome.windows.create(opts).catch(() => {
+    // Gmail のウィンドウが画面の下の方にあって、はみ出す
+    const { left, top, ...rest } = opts;
+    return chrome.windows.create(rest);
+  });
   await chrome.storage.session.set({ helpWindowId: win.id });
 }
 

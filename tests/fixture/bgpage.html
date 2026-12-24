@@ -22,6 +22,7 @@
       get: async () => bg.base,
       create: async (o) => {
         bg.created.push(o);
+        if (bg.badPlace && o.top != null) throw new Error('Invalid value for bounds');
         return { id: 7 };
       },
       remove: async (id) => {

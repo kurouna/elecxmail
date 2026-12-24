@@ -52,6 +52,8 @@
 //   lateinbox=ms     ゴミ箱の「移動」のメニューは、受信トレイのない項目で開き、ms 後に受信トレイを加えて並べ直す。
 //                    その前に入れた文字での絞り込みは消える (実際の Gmail。既定 100)
 //   opendelay=ms     行を押してから、スレッドが開くまでの時間 (既定 0)
+//   twin=1           t08 を、t02 と同じスレッドの別のメール (スレッド表示がオフの Gmail) の、同じ件名の長いメールにする
+//   snoozelate=ms    「日付と時間を選択」の画面が、選んでから ms だけ遅れて出る
 //   nobar=1          ツールバーに「削除」「アーカイブ」がない
 //   barlabel=1       ツールバーの「削除」「アーカイブ」が「完全に削除」になっている
 //   bardelay=ms      行にチェックを入れてから、ツールバーのボタンが押せるようになるまでの時間 (実際の Gmail の「アーカイブ」。既定 40)
@@ -74,6 +76,16 @@
   if (q.get('hash')) location.hash = q.get('hash'); // Gmail を開いたときの # (#settings/general など)
   const D = window.MOCK_DATA[lang];
   document.documentElement.lang = lang;
+  if (q.get('twin')) {
+    const [a, b] = ['t02', 't08'].map((id) => D.rows.find((r) => r.id === id));
+    b.tid = a.id;
+    b.subject = a.subject;
+    for (const r of [a, b]) {
+      r.thread = `twin-${r.id}`;
+      const body = Array.from({ length: 200 }, (_, i) => `${r.id} line ${i}`).join('\n');
+      D.threads[r.thread] = { subject: a.subject, messages: [{ from: [r.from, 'someone@example.com'], to: [[D.me.name, D.me.email]], at: r.at, body }] };
+    }
+  }
   const fx = (window.FX = { acted: [], sent: 0, discarded: 0, closed: 0, setCalls: [], listener: null, data: D, lang });
 
   const el = (tag, props = {}, ...kids) => {
@@ -649,6 +661,7 @@
       it.addEventListener('click', () => {
         menu.remove();
         if (b) fx.acted.push(`preset:${r.id}`);
+        else if (q.get('snoozelate')) setTimeout(() => pickDate(r, tr), Number(q.get('snoozelate')));
         else pickDate(r, tr);
       });
       menu.append(it);
@@ -723,7 +736,7 @@
 
   function clipped(div) {
     const delay = q.get('clipdelay') ? `&delay=${q.get('clipdelay')}` : '';
-    if (q.get('clip')) div.append(el('div', { class: 'iX' }, el('span', { text: L.clip }), ' ', el('a', { href: `/print.html?ui=2&view=lg&permmsgid=x${delay}`, target: '_blank', text: L.clipLink })));
+    if (q.get('clip')) div.append(el('div', { class: 'iX' }, el('span', { text: L.clip }), ' ', el('a', { href: `/print.html?ui=2&view=lg&permmsgid=x${(fx.clips = (fx.clips || 0) + 1)}${delay}`, target: '_blank', text: L.clipLink })));
     return div;
   }
 

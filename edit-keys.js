@@ -4,7 +4,8 @@
 // Emacs の line-move-visual と同じ。続けて押す間の横の位置も Chrome が覚えている)
 const exmEdit = (() => {
   // 論理行 (改行から改行まで) の先頭と末尾
-  const lineStart = (v, p) => v.lastIndexOf('\n', p - 1) + 1;
+  // (lastIndexOf は、負の位置を 0 とみなす。先頭が改行だと、p が 0 のときに 1 を返してしまう)
+  const lineStart = (v, p) => (p > 0 ? v.lastIndexOf('\n', p - 1) + 1 : 0);
   const lineEnd = (v, p) => {
     const i = v.indexOf('\n', p);
     return i < 0 ? v.length : i;
@@ -94,7 +95,6 @@ const exmEdit = (() => {
   // Chrome は setSelectionRange では textarea をスクロールしないので、同じ幅・同じ書式の見えない要素に
   // point までの文字を入れて、point の行の高さの位置を測る。
   // 測る要素は毎回新しく作り、中身と書式をページの外で整えてから textarea の隣に置き、測ったらすぐ外す
-  // (ページの中の要素を書き換えると、Gmail の画面の変化として content.js の読み直しが走る)
   // center なら、見えていても point の行を中央に出す (C-l)
   function reveal(ta, center = false) {
     const cs = getComputedStyle(ta);

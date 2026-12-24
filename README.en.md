@@ -171,7 +171,7 @@ Sounds good. See you on Tuesday!
 | `C-g` | Cancel a key prefix or a completion |
 
 - Separate recipients with commas. Add a `Bcc:` line for Bcc.
-- Address completion uses Gmail's own suggestions (your contacts and people you have mailed, up to 8). A sole match is inserted as `Name <address>`. With several, `*Completions*` appears in the top-right pane: press `TAB` again (`Shift+TAB` backwards) to cycle and `Enter` to choose.
+- Address completion uses Gmail's own suggestions (your contacts and people you have mailed, up to 8). A sole match is inserted as `Name <address>`. With several, `*Completions*` appears above the draft (in the top-right pane for the in-page draft): press `TAB` again (`Shift+TAB` backwards) to cycle and `Enter` to choose.
 - The `--text follows this line--` line is read-only.
 - `Ctrl+C` / `Ctrl+X` with text selected copy and cut as usual.
 - `a` (`C-u a`) replies carry the quote Gmail adds by itself (the part folded as "…" in the compose window), still folded.
