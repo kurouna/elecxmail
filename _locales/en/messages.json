@@ -1000,6 +1000,14 @@
       }
     }
   },
+  "tagMisplaced": {
+    "message": "A tag line is there twice, is in the headers, or is joined to other text. Keep it once, on a line of its own in the body: $NAME$",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
   "tagLine": {
     "message": "A tag line cannot be changed in part. Delete the whole line to take the file off"
   },

@@ -51,6 +51,7 @@
   let files = []; // 付いているファイル [{ id, name, size, tag, state, seen }] (Gmail のタブから)
   let plain = []; // タグに見えるだけの行 (draft-text.js)
   const placed = new Set(); // タグ行を入れたファイルの id
+  const auto = exmDraft.autoTags();
   let mini = null; // ミニバッファで入力中のしるし
 
   // Emacs 風の編集: mark はマークの位置 (null はなし)、markActive はマークから point までを選んで見せているか、
@@ -183,13 +184,15 @@
   }
 
   let quiet = false; // 入れているのが、Gmail が足した添付のタグ行だけか (書き写す文は増えないので、「変更あり」にしない)
-  function onInput() {
+  function onInput(e) {
     dirty ||= !quiet;
+    if (auto.changed(e.inputType, files, ta.value)) placeSoon();
+    for (const id of auto.back) placed.delete(id);
     // マークは編集に合わせて動かす (Emacs のマーカーと同じ)。編集したらリージョンは見せない
     if (d.mark != null) d.mark = exmEdit.shift(d.before, ta.value, d.mark);
     d.before = ta.value;
     d.markActive = false;
-    post({ type: 'text', ...snapshot(), quiet });
+    post({ type: 'text', ...snapshot(), quiet, back: [...auto.back] });
     renderModeSoon();
   }
 
@@ -319,28 +322,29 @@
   }
 
   function setFiles(list) {
-    files = list.map((f) => ({ ...f, seen: f.seen || placed.has(f.id) }));
+    files = list.map((f) => ({ ...f, seen: (f.seen || placed.has(f.id)) && !auto.back.has(f.id) }));
   }
   // まだ行のないファイルのタグ行を入れる。pos: 付けたときのカーソルの位置 (なければ本文の終わりに足し、カーソルは動かさない)
   function placeTags(pos = null) {
     if (phase !== 'live' || ta.readOnly || mini || composing) return;
-    const fresh = files.filter((f) => !f.seen);
+    const fresh = files.filter((f) => !f.seen && !auto.back.has(f.id));
     const lines = new Set(ta.value.split('\n'));
     for (const f of fresh) {
       placed.add(f.id);
       f.seen = true;
     }
-    const add = fresh.filter((f) => !lines.has(f.tag)).map((f) => f.tag);
+    const add = fresh.filter((f) => !lines.has(f.tag));
     if (!add.length) return;
     const { selectionStart, selectionEnd, selectionDirection, scrollTop } = ta;
     const { markActive } = d;
-    const { at, text, point } = exmDraft.tagPlace(ta.value, pos, add);
+    const { at, text, point } = exmDraft.tagPlace(ta.value, pos, add.map((f) => f.tag));
     quiet = pos == null;
     replaceText(at, at, text);
     quiet = false;
+    if (pos == null || point < at) ta.scrollTop = scrollTop;
     if (pos == null) {
+      auto.added(add);
       ta.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
-      ta.scrollTop = scrollTop;
       d.markActive = markActive;
     } else gotoPoint(point);
   }

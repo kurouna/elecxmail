@@ -7503,7 +7503,7 @@
         for (const bad of [`${good}${tag('a.txt')}\n`, `${tag('a.txt')}\n${good.replace(`${tag('a.txt')}\n`, '')}`]) {
           setText(area, bad);
           cc('c', area);
-          await until(() => u.echo() === t('attachStray', 'a.txt'), 3000, () => u.echo());
+          await until(() => u.echo() === t('tagMisplaced', 'a.txt'), 3000, () => u.echo());
           setText(area, good);
           u.win().document.querySelector('.exm-echo').textContent = '';
         }
@@ -7602,6 +7602,193 @@
         change('deleteCompositionText', [s + 3, s + 6], [s + 3, s + 6, '']);
         // 前後の文字の入れ替え (macOS の Ctrl+T)。選んでいる範囲と、変わる範囲が違う
         change('insertTranspose', [s + 5, s + 5], [s + 4, s + 6, good[s + 5] + good[s + 4]]);
+      });
+      // Gmail の画面で、作成ウィンドウにファイルを付ける
+      const attachInGmail = async (file) => {
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        const input = $('.compose input[type=file]');
+        input.files = dt.files;
+        input.dispatchEvent(new Event('change'));
+        await until(() => chips().split(',').includes(file.name), 3000, 'added in Gmail');
+        await sleep(200);
+      };
+      const toGmail = async (u) => {
+        cc('`', u.area());
+        await until(() => !html.classList.contains('exm-on'), 6000, () => `Gmail screen (${u.area() ? u.echo() : echo()})`);
+      };
+      // 端末風の画面に戻って、下書きの欄を返す
+      const back = async (u) => {
+        const pane = u.win() === window;
+        await sleep(200);
+        key('`');
+        await until(() => html.classList.contains('exm-on'), 3000, 'back');
+        if (!pane) {
+          keys('w');
+          await winReady();
+        }
+        await sleep(300);
+        return pane ? ta() : W().document.querySelector('textarea');
+      };
+      const late = (name) => {
+        const { el } = window.FX;
+        const x = el('div', { class: 'vq', role: 'button' });
+        const c = el('div', { class: 'dL' }, el('div', { class: 'vI', text: name }), el('div', { class: 'vJ', text: '(1K)' }), x);
+        x.addEventListener('click', () => c.remove());
+        $('.compose').append(c);
+      };
+      add('when a file cannot be taken off, leaving is stopped once and told, then possible, and the text is kept', 'stuckx=1', async (u) => {
+        const area = await u.open();
+        await attachAs(u, mk('a.txt'));
+        setText(area, `${area.value}IMPORTANT\n`);
+        cut(u, tag('a.txt'));
+        cc('`', area);
+        await until(() => u.echo() === t('detachFailed'), 9000, () => `told (${u.area() ? u.echo() : 'left'})`);
+        ok(html.classList.contains('exm-on'), 'stays');
+        await until(() => !area.readOnly, 2000, 'can write');
+        cc('`', area);
+        await until(() => !html.classList.contains('exm-on'), 9000, () => `leaves (${u.echo()})`);
+        key('`');
+        await until(() => html.classList.contains('exm-on'), 3000, 'back');
+        if (u.win() === window) ok(ta().value.includes('IMPORTANT'), 'the text');
+        else {
+          keys('w');
+          ok((await winReady()).value.includes('IMPORTANT'), 'the text');
+        }
+      });
+      add('a file put back on the Gmail screen after it was taken off is kept', '', async (u) => {
+        const kind = u;
+        await u.open();
+        await attachAs(u, mk('a.txt'));
+        cut(u, tag('a.txt'));
+        await save(u);
+        eq(chips(), '', 'off');
+        await toGmail(u);
+        await attachInGmail(mk('a.txt'));
+        const area = await back(kind);
+        ok(area.value.includes(tag('a.txt')), `the line (${u.mode()})`);
+        await save(u);
+        eq(chips(), 'a.txt', 'kept');
+      });
+      add('a cut file that Gmail makes again after the save is taken off when leaving', '', async (u) => {
+        await u.open();
+        await attachAs(u, mk('a.txt'), mk('b.txt'));
+        cut(u, tag('a.txt'));
+        await save(u);
+        eq(chips(), 'b.txt', 'off');
+        late('a.txt');
+        await sleep(400);
+        ok(!u.area().value.includes(tag('a.txt')), 'no line');
+        if (u.win() === window) {
+          await toGmail(u);
+          eq(chips(), 'b.txt', 'off again');
+        } else {
+          let at = '';
+          $('.compose .Ha').addEventListener('click', () => (at = chips()), true);
+          W().close();
+          await until(() => window.FX.closed === 1, 8000, () => `saved (${echo()})`);
+          eq(at, 'b.txt', 'off again');
+        }
+      });
+      add('a tag line joined to other text: not sent, the file stays, and splitting the line mends it', '', async (u) => {
+        const area = await u.open();
+        await attachAs(u, mk('a.txt'));
+        setText(area, area.value.replace(`${tag('a.txt')}\n`, `${tag('a.txt')}Regards,\n`));
+        cc('c', area);
+        await until(() => u.echo() === t('tagMisplaced', 'a.txt') || u.prompt(), 3000, () => u.echo());
+        eq(u.prompt(), '', 'not asked');
+        await save(u);
+        eq(chips(), 'a.txt', 'still attached');
+        const p = area.value.indexOf('Regards,');
+        area.focus();
+        area.setSelectionRange(p, p);
+        u.win().document.execCommand('insertText', false, '\n');
+        let body = '';
+        $('.compose .aoO').addEventListener('click', () => (body = `${chips()}|${composeBody().innerText}`), true);
+        cc('c', area);
+        await u.answer('y');
+        await until(() => window.FX.sent === 1, 6000, () => `sent (${u.echo()})`);
+        ok(body.startsWith('a.txt|') && body.includes('Regards,') && !body.includes('--[['), body);
+      });
+      add('a mail that quotes a tag line can be sent', '', async (u) => {
+        window.FX.composeHtml = (ed) => (ed.innerHTML = `<div>&gt; ${tag('old.txt')}</div>`);
+        const area = await u.open();
+        ok(area.value.includes(`> ${tag('old.txt')}`), 'the quote');
+        setText(area, area.value.replace('To: \n', 'To: alice@example.com\n').replace('> --[[', '> see --[['));
+        cc('c', area);
+        await until(() => u.prompt(), 3000, () => u.echo());
+        await u.answer('y');
+        await until(() => window.FX.sent === 1, 6000, () => `sent (${u.echo()})`);
+      });
+      add('attaching while the cursor is in the headers leaves it there', '', async (u) => {
+        const area = await u.open();
+        setText(area, `${area.value}${'line\n'.repeat(80)}`);
+        const p = area.value.indexOf('\n');
+        area.setSelectionRange(p, p);
+        area.scrollTop = 0;
+        await attachAs(u, mk('a.txt'));
+        ok(area.value.endsWith(`${tag('a.txt')}\n`), 'the line is at the end');
+        eq(area.selectionStart, p, 'cursor');
+        eq(area.selectionEnd, p, 'nothing selected');
+        eq(area.scrollTop, 0, 'not scrolled');
+      });
+      add('undo does not take off a file whose line was added by itself', '', async (u) => {
+        const area = await u.open();
+        const doc = u.win().document;
+        const type = (s) => doc.execCommand('insertText', false, s);
+        area.focus();
+        area.setSelectionRange(area.value.length, area.value.length);
+        type('one');
+        late('late.txt');
+        const line = tag('late.txt');
+        await until(() => area.value.includes(line), 3000, 'the line');
+        type('two');
+        doc.execCommand('undo');
+        doc.execCommand('undo');
+        ok(!area.value.includes(line), 'the undo reaches the line');
+        await sleep(300);
+        ok(u.mode().includes(t('attachMark', '1')), `still counted (${u.mode()})`);
+        doc.execCommand('undo');
+        await sleep(300);
+        ok(!area.value.includes('one'), 'and the text before it');
+        type('new');
+        await until(() => area.value.includes(line), 2000, 'the line is back after typing');
+        // 自分で消したら、外す。消したのを取り消して戻した行は、また同じ
+        cut(u, line);
+        await sleep(200);
+        ok(!u.mode().includes('['), `cut (${u.mode()})`);
+        doc.execCommand('undo');
+        ok(area.value.includes(line), 'undone');
+        doc.execCommand('redo');
+        ok(!area.value.includes(line), 'cut again');
+        await save(u);
+        eq(chips(), '', 'off');
+      });
+      add('a file whose line undo removed is kept when saved at once', '', async (u) => {
+        const area = await u.open();
+        const doc = u.win().document;
+        area.focus();
+        area.setSelectionRange(area.value.length, area.value.length);
+        doc.execCommand('insertText', false, 'one');
+        late('late.txt');
+        await until(() => area.value.includes(tag('late.txt')), 3000, 'the line');
+        doc.execCommand('undo');
+        ok(!area.value.includes(tag('late.txt')), 'undone');
+        await save(u);
+        eq(chips(), 'late.txt', 'kept');
+      });
+      add('a Delete that deleted nothing does not stop the next cut or break undo', '', async (u) => {
+        const area = await u.open();
+        await attachAs(u, mk('a.txt'));
+        const doc = u.win().document;
+        area.focus();
+        area.setSelectionRange(area.value.length, area.value.length);
+        doc.execCommand('insertText', false, 'typed');
+        area.dispatchEvent(new (u.win().InputEvent)('beforeinput', { inputType: 'deleteContentForward', bubbles: true, cancelable: true })); // 消すものがないと、input は来ない
+        await sleep(50);
+        cut(u, tag('a.txt'));
+        doc.execCommand('undo');
+        ok(area.value.includes(tag('a.txt')) && area.value.endsWith('typed'), 'undone');
       });
       add('deleting a word or a line next to a tag does not break it', '', async (u) => {
         const area = await u.open();

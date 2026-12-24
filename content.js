@@ -696,13 +696,13 @@
       } finally {
         state.switching = false;
       }
-    } else if (!on && state.on && state.draft?.dirty) {
+    } else if (!on && state.on && state.draft && unsaved(state.draft)) {
       // 書き写せないと伝えた後は、もう一度押せば Gmail の画面に戻る (Gmail の画面で確かめられるように)
       const leave = state.draft.leaveAnyway;
       state.switching = true;
       try {
         const result = await pushDraft();
-        if (result === 'busy' || (['mismatch', 'changed', 'images'].includes(result) && !leave)) return pushed(result);
+        if (result === 'busy' || (result !== 'gone' && LEAVE_ANYWAY.includes(result) && !leave)) return pushed(result);
       } finally {
         state.switching = false;
       }
@@ -721,6 +721,7 @@
       // Gmail の設定を開いたままなら、設定を開く前の一覧に戻る (設定の画面には、端末風の画面で見るものがない)
       state.backFromSettings = false;
       if (inSettings()) location.hash = state.beforeSettings || '#inbox';
+      if (state.draft?.editor.isConnected) forgetGone(state.draft); // Gmail の画面で付け直したファイルがあるかもしれない
       refresh(true);
       const d = state.draft;
       if (d) {
@@ -729,7 +730,7 @@
           // Gmail の画面で書き換えたときだけ読み直す (バッファの「名前 <アドレス>」などの書き方を残すため)
           const now = readCompose(d.root, d.editor);
           const reread = now !== d.synced && !d.dirty;
-          if (reread) d.plain = exmDraft.tagLines(now);
+          if (reread) d.plain = exmDraft.plainTags(now);
           // Gmail の画面で外したファイルのタグ行を消し、足したファイルの行を入れる
           const text = syncTags(d, reread ? now : draftText(d), reread);
           if (text !== draftText(d)) {
@@ -2869,9 +2870,7 @@
   async function attachFiles(d, files) {
     if (!d.editor.isConnected) return 'gone';
     if (!findUp(d.editor, FILE_INPUT)) return 'noButton'; // 付けられないのに、下で外さない
-    // Gmail から消えて、行もないものは忘れる (これから付ける同じ名前のファイルと取り違えない)
-    const lines = new Set(draftText(d).split('\n'));
-    d.files = d.files.filter((f) => f.chip.isConnected || !f.seen || lines.has(f.tag));
+    forgetGone(d);
     const total = (chips) => files.reduce((n, f) => n + f.size, attachedSize(chips));
     const over = (chips) => total(chips) > exmDraft.MAX_ATTACH;
     if (over(chipsOf(d.root))) {
@@ -2907,6 +2906,12 @@
     for (const f of d.files) f.seen ||= lines.has(f.tag);
   }
 
+  // Gmail から消えて、行もないものは忘れる。これから付ける (付け直した) 同じ名前のファイルを、行を消したものと取り違えないように
+  function forgetGone(d) {
+    const lines = new Set(draftText(d).split('\n'));
+    d.files = d.files.filter((f) => f.chip.isConnected || !f.seen || lines.has(f.tag));
+  }
+
   // Gmail に付いているものを読み直して、d.files をそろえる。作成ウィンドウにあるものだけを返す。
   // 消えたものも d.files に残す: Gmail はアップロードが終わると要素を作り直すので、行が消されていたことを、新しい要素に引き継ぐ
   function scanFiles(d) {
@@ -2924,7 +2929,7 @@
         f = gone.find((x) => x.size === size) || gone.find((x) => !x.seen || lines.has(x.tag));
         if (f) f.chip = chip;
         else {
-          const tag = exmDraft.makeTag(name, (x) => d.plain.includes(x) || d.files.some((y) => y.tag === x));
+          const tag = exmDraft.makeTag(name, (x) => d.plain.some((l) => l.includes(x)) || d.files.some((y) => y.tag === x));
           d.files.push((f = { id: ++fileSeq, chip, name, tag, seen: lines.has(tag) }));
         }
       }
@@ -2936,6 +2941,8 @@
 
   // 行が消されていて、これから外すもの
   const cutFiles = (d) => exmDraft.sortFiles(scanFiles(d), draftText(d)).cut;
+  // 書き写すものがあるか。保存した後で Gmail が要素を作り直して、消したファイルが残っていることもある
+  const unsaved = (d) => d.dirty || cutFiles(d).length > 0;
 
   // 行が消されたファイルを、Gmail の「×」を押して外す。外れたら ''
   async function detachCut(d) {
@@ -2970,19 +2977,20 @@
   function placeTags(d, pos = null) {
     const { ta } = d;
     if (d.link || !ta?.isConnected || ta.readOnly || d.busy || d.sending || d.completing || d.composing || state.mini || !state.on || state.view !== 'draft') return;
-    const add = scanFiles(d).filter((f) => !f.seen);
+    const add = scanFiles(d).filter((f) => !f.seen && !d.auto.back.has(f.id));
     if (!add.length) return;
     for (const f of add) f.seen = true;
-    const { selectionStart, selectionEnd, scrollTop } = ta;
+    const { selectionStart, selectionEnd, selectionDirection, scrollTop } = ta;
     const { at, text, point } = exmDraft.tagPlace(ta.value, pos, add.map((f) => f.tag));
     const { activeElement } = document;
     const { dirty } = d;
     replaceRange(at, at, text);
     if (pos == null) {
       d.dirty = dirty; // Gmail にもうあるものなので、書き写す文は増えない
-      ta.setSelectionRange(selectionStart, selectionEnd);
-      ta.scrollTop = scrollTop;
+      d.auto.added(add);
+      ta.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
     } else ta.setSelectionRange(point, point);
+    if (pos == null || point < at) ta.scrollTop = scrollTop;
     if (activeElement !== ta && ui.root.contains(activeElement)) activeElement.focus({ preventScroll: true });
   }
 
@@ -3266,7 +3274,7 @@
   }
 
   // 書き写せなくても、もう一度押せば Gmail の画面に戻れるもの
-  const LEAVE_ANYWAY = ['mismatch', 'changed', 'gone', 'images'];
+  const LEAVE_ANYWAY = ['mismatch', 'changed', 'gone', 'images', 'notDetached'];
 
   // できなかったわけをエコー欄に出す。わけが空 (できた) なら真
   function pushed(reason, name = '') {
@@ -3398,7 +3406,7 @@
     if (state.cancel) return quit();
     const root = composeRoot(editor);
     const read = readCompose(root, editor);
-    const d = { root, editor, text: read, files: [], plain: exmDraft.tagLines(read), seq: [], uarg: null, dirty: false, busy: false, sending: false, synced: read, syncedBody: editorText(editor), pos: exmDraft.startPos(read, kind) };
+    const d = { root, editor, text: read, files: [], plain: exmDraft.plainTags(read), auto: exmDraft.autoTags(), seq: [], uarg: null, dirty: false, busy: false, sending: false, synced: read, syncedBody: editorText(editor), pos: exmDraft.startPos(read, kind) };
     d.text = d.first = syncTags(d, read);
     state.draft = d;
     leftoverText = t('draftLeftover');
@@ -3419,8 +3427,9 @@
       setTimeout(tellFiles);
     });
     let modeFrame = 0;
-    ta.addEventListener('input', () => {
+    ta.addEventListener('input', (e) => {
       d.dirty = true;
+      if (d.auto.changed(e.inputType, d.files, ta.value)) setTimeout(tellFiles);
       markSeen(d);
       d.leaveAnyway = false; // 書き直したので、書き写せないときはもう一度知らせてから戻る
       // モード行 (** と件名) は、打つたびではなく描画のたびに 1 回だけ直す
@@ -3491,10 +3500,11 @@
         d.told = filesKey(files);
         return { text: d.text, pos: d.pos, dirty: d.dirty, files, plain: d.plain, note: d.editor.isConnected ? note : 'composeGone' };
       },
-      onText: (text, pos, quiet) => {
+      onText: (text, pos, quiet, back = []) => {
         d.pos = pos;
         if (text === d.text) return;
         d.text = text;
+        for (const f of d.files) if (back.includes(f.id)) f.seen = false; // undo で行が消えただけなので、外さない
         markSeen(d);
         if (quiet) return; // 添付のタグ行を足しただけ
         d.dirty = true;
@@ -3506,7 +3516,7 @@
         if (state.draft !== d) return;
         renderMessageMode();
         // 送信などができないまま閉じられた。文は残っている
-        if (result && !result.ok && !['save', 'complete', 'attach'].includes(kind)) return pushed(result.reason);
+        if (result && !result.ok && !['save', 'complete', 'attach'].includes(kind)) return pushed(result.reason, result.name);
         keepWindowDraft(d);
       },
     });
@@ -3611,7 +3621,7 @@
   // Gmail の画面に戻る前に書き写す。戻ってよければ ''。書き写せないと伝えた後の 2 度目は、書き写せなくても戻る (文は残す)
   async function writeBeforeLeaving(d, allow = []) {
     const leave = d.leaveAnyway && !allow.length; // 進めてよいと答えた後の失敗は、初めての失敗
-    const reason = d.dirty ? await pushDraft(allow) : '';
+    const reason = unsaved(d) ? await pushDraft(allow) : '';
     return leave && LEAVE_ANYWAY.includes(reason) ? '' : reason;
   }
 
@@ -3638,7 +3648,7 @@
   async function stashWindowDraft(d) {
     d.closing = true; // 終わるまで、キーとクリックを止める
     try {
-      const reason = d.dirty ? await pushDraft() : '';
+      const reason = unsaved(d) ? await pushDraft() : '';
       if (reason) return reason;
       return await closeCompose(d);
     } catch (e) {
@@ -3956,8 +3966,8 @@
   }
 
   async function sendDraft(d, allow) {
-    const stray = d.root.isConnected && exmDraft.strayTag(draftText(d), scanFiles(d), d.plain);
-    if (stray) return { ok: false, reason: 'stray', name: stray };
+    const bad = d.root.isConnected && exmDraft.tagTrouble(draftText(d), scanFiles(d), d.plain);
+    if (bad) return { ok: false, ...bad };
     const reason = notReady(d) || (await pushDraft(allow));
     if (reason) return { ok: false, reason };
     await sleep(300);

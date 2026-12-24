@@ -24,8 +24,9 @@ const exmDraft = (() => {
   // ---------- 添付のタグ行 ----------
   //  Wanderlust (SEMI の mime-edit) と同じく、付いているファイルを本文の中の 1 行で見せ、行を消すと外す。
   //  本家の 2 行目 (Content-Disposition) は、名前を繰り返すだけなので省く。タグ行は Gmail には渡さない (parse が除く)。
-  //  plain: もともとメールの本文にあった、タグに見える行。ふつうの文として扱う
+  //  plain: もともとメールの本文にあった、タグに見えるものを含む行 (plainTags)。ふつうの文として扱う
   const TAG = /^--\[\[[\w.+-]+\/[\w.+-]+; name="(.*)"\]\[base64\]\]$/;
+  const TAG_IN = /--\[\[[\w.+-]+\/[\w.+-]+; name="(.*?)"\]\[base64\]\]/; // 行の中のどこかにあるもの
   const isTag = (line, plain = []) => TAG.test(line) && !plain.includes(line);
   const MIME = {
     txt: 'text/plain', csv: 'text/csv', html: 'text/html', htm: 'text/html', md: 'text/markdown', ics: 'text/calendar',
@@ -47,13 +48,15 @@ const exmDraft = (() => {
     }
   }
   const tagLines = (text, plain) => text.split('\n').filter((l) => isTag(l, plain));
+  const plainTags = (text) => text.split('\n').filter((l) => TAG_IN.test(l));
 
-  // tags を入れる所 { at, text, point }。本文の pos の行の次 (行頭なら、その前)。pos がないかヘッダーの中なら、本文の終わり
+  // tags を入れる所 { at, text } と、入れた後のカーソルの位置 point。本文の pos の行の次 (行頭なら、その前)。
+  // pos がないかヘッダーの中なら、本文の終わり (宛先などを続けて書けるように、カーソルは pos のまま)
   function tagPlace(value, pos, tags) {
     const block = tags.join('\n');
     if (pos == null || pos < startPos(value, 'reply')) {
       const text = `${value.endsWith('\n') ? '' : '\n'}${block}\n`;
-      return { at: value.length, text, point: value.length + text.length };
+      return { at: value.length, text, point: pos };
     }
     if (pos === 0 || value[pos - 1] === '\n') return { at: pos, text: `${block}\n`, point: pos + block.length + 1 };
     const end = value.indexOf('\n', pos);
@@ -62,19 +65,64 @@ const exmDraft = (() => {
   }
 
   // 付いているファイル files ([{ tag, name, size, state, seen }]) を、文にタグ行があるもの (付けたまま送る) と、
-  // 行が消されたもの (外す) に分ける。まだ文に出していないもの (seen が偽) は外さない
+  // 行が消されたもの (外す) に分ける。まだ文に出していないもの (seen が偽) は外さない。
+  // 行がほかの文字とつながっているだけのときも外さない (送るときに tagTrouble が知らせる)
   function sortFiles(files, text) {
-    const lines = new Set(text.split('\n'));
-    const cut = (f) => f.seen && !lines.has(f.tag);
+    const cut = (f) => f.seen && !text.includes(f.tag);
     return { kept: files.filter((f) => !cut(f)), cut: files.filter(cut) };
   }
-  // 当たるファイルがない、2 度ある、ヘッダーの中にある、などのタグ行の名前。なければ ''
-  function strayTag(text, files, plain) {
+  // このままでは送れないタグ行。{ reason: 'stray' 当たるファイルがない / 'misplaced' 2 度ある、ヘッダーの中にある、
+  // ほかの文字とつながっている (そのままでは文として届く), name }。なければ null
+  function tagTrouble(text, files, plain = []) {
     const all = tagLines(text, plain);
+    const stray = all.find((l) => !files.some((f) => f.tag === l));
+    if (stray) return { reason: 'stray', name: stray.match(TAG)[1] };
     const body = tagLines(text.slice(startPos(text, 'reply')), plain);
-    const bad = all.find((l, i) => !body.includes(l) || all.indexOf(l) !== i || !files.some((f) => f.tag === l));
-    return bad ? bad.match(TAG)[1] : '';
+    const bad = all.find((l, i) => !body.includes(l) || all.indexOf(l) !== i);
+    if (bad) return { reason: 'misplaced', name: bad.match(TAG)[1] };
+    for (const line of text.split('\n')) {
+      const m = !TAG.test(line) && line.match(TAG_IN);
+      if (m && !plain.some((p) => p.includes(m[0]))) return { reason: 'misplaced', name: m[1] };
+    }
+    return null;
   }
+
+  // 頼まれずに足したタグ行 (Gmail が後から付けたファイルのもの) の見張り。undo で文を戻すうちに行も消えるが、
+  // 利用者が消したのではないので、外すものにしない (seen を偽に戻す)。行は、次に文を書いたときに入れ直す
+  // (すぐに入れると、その前の文まで undo できなくなる)
+  function autoTags() {
+    const lines = new Map(); // ファイルの id → { auto: 自分では消していないか, has: 今、行があるか }
+    const back = new Set(); // undo で行が消えていて、まだ入れ直していないファイルの id
+    return {
+      back,
+      added: (files) => files.forEach((f) => lines.set(f.id, { auto: true, has: true })),
+      // 文が変わるたびに呼ぶ。type: input の種類。行を入れ直すときなら真
+      changed(type, files, text) {
+        if (!lines.size) return false;
+        const now = new Set(text.split('\n'));
+        const undo = type === 'historyUndo';
+        for (const f of files) {
+          const line = lines.get(f.id);
+          if (!line) continue;
+          const has = now.has(f.tag);
+          if (has) {
+            back.delete(f.id);
+            f.seen = true;
+            if (undo && !line.has) line.auto = true; // 消したのを取り消した
+          } else if (line.has && !undo) line.auto = false; // 自分で消した
+          else if (line.has && line.auto) {
+            back.add(f.id);
+            f.seen = false;
+          }
+          line.has = has;
+        }
+        if (!back.size || type?.startsWith('history')) return false;
+        back.clear();
+        return true;
+      },
+    };
+  }
+
   // 付けたまま送るファイルのために、まだ送れないわけ
   const filesHold = (files, text) => {
     const { kept } = sortFiles(files, text);
@@ -151,8 +199,8 @@ const exmDraft = (() => {
     const bare = all.find((a) => !a.includes('@'));
     if (bare) return { error: ['needAddress', bare] };
     if (!all.length) return { error: ['noRecipient'] };
-    const stray = files && strayTag(text, files, plain);
-    if (stray) return { error: ['attachStray', stray] };
+    const bad = files && tagTrouble(text, files, plain);
+    if (bad) return { error: [FAILED[bad.reason], bad.name] };
     const hold = files && filesHold(files, text);
     if (hold) return { error: [FAILED[hold]] };
     return { to: short(all.join(', ')) };
@@ -245,12 +293,16 @@ const exmDraft = (() => {
         else if (back) s = s === lineStart ? Math.max(0, s - 1) : lineStart; // 単語・行の削除は、多めに見積もる
         else en = en === lineEnd ? Math.min(v.length, en + 1) : lineEnd;
       } else if (!type.startsWith('delete')) return;
+      // 消すものがないと (文末の Delete など) input は来ない。残すと、次の切り取り (execCommand は beforeinput を起こさない) を、
+      // 古い範囲で確かめてしまう
+      const mine = edit;
+      setTimeout(() => edit === mine && (edit = null));
       const why = damage(v, s, en, ins, plain());
       if (why) {
         // 変換中の入力は止められないので、入った後で戻す (知らせるのもそのとき)
         if (!e.cancelable) return;
         e.preventDefault();
-        edit = null; // 入力は起きない。残すと、次の切り取り (execCommand は beforeinput を起こさない) を、この範囲で確かめてしまう
+        edit = null; // 入力は起きない
         deny(why);
       }
     });
@@ -416,6 +468,7 @@ const exmDraft = (() => {
     blocked: 'attachBlocked',
     notDetached: 'detachFailed',
     stray: 'attachStray',
+    misplaced: 'tagMisplaced',
     outdated: 'tabOutdated',
   };
 
@@ -423,5 +476,5 @@ const exmDraft = (() => {
   const question = (t, reason, images) =>
     reason === 'changed' ? t('askOverwrite') : reason === 'images' ? t('askDropImages', String(images)) : '';
 
-  return { isTag, tagLines, makeTag, tagPlace, sortFiles, strayTag, filesHold, filesMark, filesNote, damage, SEP, FAILED, MAX_ATTACH, pickFiles, onDropFiles, question, ADDRESS_FIELDS, intact, parse, short, checkSend, startPos, fieldPlace, protect, completer };
+  return { plainTags, makeTag, tagPlace, sortFiles, tagTrouble, autoTags, filesHold, filesMark, filesNote, damage, SEP, FAILED, MAX_ATTACH, pickFiles, onDropFiles, question, ADDRESS_FIELDS, parse, short, checkSend, startPos, fieldPlace, protect, completer };
 })();
