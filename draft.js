@@ -48,8 +48,9 @@
   // 頼んでいる操作 { id, front: タブを手前に出す操作か, fronted: 手前に出したか, went: 始めてよいと伝えたか, abort(): 待つのをやめる }
   let running = null;
   let tabLock = false; // タブが最新の文を受け取って書き写している (unlock か close まで打てない)
-  let files = ''; // 添付の知らせ (Gmail のタブから。なければ空)
-  let hold = ''; // 添付のために、まだ送れないわけ ('uploading'、'blocked'。Gmail のタブから。なければ空)
+  let files = []; // 付いているファイル [{ id, name, size, tag, state, seen }] (Gmail のタブから)
+  let plain = []; // タグに見えるだけの行 (draft-text.js)
+  const placed = new Set(); // タグ行を入れたファイルの id
   let mini = null; // ミニバッファで入力中のしるし
 
   // Emacs 風の編集: mark はマークの位置 (null はなし)、markActive はマークから point までを選んで見せているか、
@@ -59,7 +60,10 @@
 
   const locked = () => phase === 'connecting' || !!running || tabLock;
   // 続きを待つ間 (C-x h の h、C-u 3 の 3) も読み取り専用にして、日本語入力の変換を始めさせない
-  const applyLock = () => (ta.readOnly = locked() || exmKeys.isPending(d));
+  function applyLock() {
+    ta.readOnly = locked() || exmKeys.isPending(d);
+    placeSoon(); // 打てない間に届いたファイルの行を入れる
+  }
 
   function echo(text, kind = '') {
     if (mini) return;
@@ -71,7 +75,7 @@
   function renderMode() {
     const name = el('span', 'exm-modename', `  (Draft${phase === 'lost' ? `: ${t('draftDisconnected')}` : ''})`);
     const line = ta.value.slice(0, exmEdit.point(ta)).split('\n').length;
-    mode.replaceChildren(`-:${dirty ? '**' : '--'}-  *draft*  ${exmDraft.parse(ta.value).subject}  L${line}${files}`, name);
+    mode.replaceChildren(`-:${dirty ? '**' : '--'}-  *draft*  ${exmDraft.parse(ta.value).subject}  L${line}${exmDraft.filesMark(t, files, ta.value)}`, name);
   }
   let modeFrame = 0;
   function renderModeSoon() {
@@ -82,7 +86,10 @@
     });
   }
 
-  const minibuffer = exmMinibuffer({ el: echoEl, t, echo, mini: () => mini, setMini: (v) => (mini = v), focus: () => ta.focus({ preventScroll: true }) });
+  const minibuffer = exmMinibuffer({ el: echoEl, t, echo, mini: () => mini, setMini: (v) => {
+    mini = v;
+    placeSoon();
+  }, focus: () => ta.focus({ preventScroll: true }) });
 
   // ---------- Gmail のタブとのやりとり ----------
 
@@ -145,9 +152,9 @@
       tabLock = false;
       applyLock();
     } else if (m.type === 'files') {
-      files = m.files;
-      hold = m.hold || '';
+      setFiles(m.files);
       renderMode();
+      placeSoon();
     } else if (m.type === 'focus') frontSelf();
     else if (m.type === 'close') window.close();
   }
@@ -156,10 +163,11 @@
     ta.value = m.text;
     d.before = m.text;
     dirty = m.dirty;
-    files = m.files || '';
-    hold = m.hold || '';
+    plain = m.plain || [];
+    setFiles(m.files || []);
     phase = 'live';
-    exmDraft.protect(ta, () => warn('readOnly'));
+    exmDraft.protect(ta, warn, () => plain);
+    ta.addEventListener('compositionend', placeSoon);
     ta.addEventListener('input', onInput);
     applyLock();
     // 文を入れるとカーソルは末尾に移り、そのままフォーカスすると末尾まで下がる。宛先と件名が見えるように先頭から出し、
@@ -309,6 +317,38 @@
     }
   }
 
+  function setFiles(list) {
+    files = list.map((f) => ({ ...f, seen: f.seen || placed.has(f.id) }));
+  }
+  // まだ行のないファイルのタグ行を入れる。pos: 付けたときのカーソルの位置 (なければ本文の終わりに足し、カーソルは動かさない)
+  function placeTags(pos = null) {
+    if (phase !== 'live' || ta.readOnly || mini || composing) return;
+    const fresh = files.filter((f) => !f.seen);
+    const lines = new Set(ta.value.split('\n'));
+    for (const f of fresh) {
+      placed.add(f.id);
+      f.seen = true;
+    }
+    const add = fresh.filter((f) => !lines.has(f.tag)).map((f) => f.tag);
+    if (!add.length) return;
+    const { selectionStart, selectionEnd, selectionDirection, scrollTop } = ta;
+    const { markActive } = d;
+    const { at, text, point } = exmDraft.tagPlace(ta.value, pos, add);
+    replaceText(at, at, text);
+    if (pos == null) {
+      ta.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+      ta.scrollTop = scrollTop;
+      d.markActive = markActive;
+    } else gotoPoint(point);
+  }
+  let placeTimer = 0;
+  function placeSoon() {
+    placeTimer ||= setTimeout(() => {
+      placeTimer = 0;
+      placeTags();
+    });
+  }
+
   async function attach(list, folder = false) {
     if (mini) return;
     if (folder) return warn('attachUnreadable');
@@ -319,7 +359,9 @@
     completer.close();
     dropKeys();
     echo(t('attaching'));
+    const pos = exmEdit.point(ta);
     const r = await run('attach', { files: list });
+    if (r.ok) placeTags(pos);
     if (r.ok) echo(t('attached', String(list.length)));
     else warn(REASONS[r.reason] || 'draftFailed');
   }
@@ -351,7 +393,7 @@
     const question = exmDraft.question(t, r.reason, r.images);
     const no = () => warn(REASONS[r.reason]);
     if (question) return minibuffer.ask(question, () => perform(kind, [...allow, r.reason]), { onNo: no, onCancel: no });
-    warn(REASONS[r.reason] || 'draftFailed');
+    warn(REASONS[r.reason] || 'draftFailed', r.name || '');
   }
 
   function discard() {
@@ -361,10 +403,10 @@
   }
 
   function send() {
-    const check = exmDraft.checkSend(ta.value);
+    // 添付のために送れないときも、タブを手前に出す前に断る (タブでも確かめる)
+    const check = exmDraft.checkSend(ta.value, phase === 'lost' ? null : files, plain);
     if (check.error) return warn(...check.error);
-    if (hold && phase !== 'lost') return warn(REASONS[hold]); // タブを手前に出す前に断る (タブでも確かめる)
-    minibuffer.ask(`${t('askSend')} → ${check.to}${files}`, () => perform('send'));
+    minibuffer.ask(`${t('askSend')} → ${check.to}${exmDraft.filesNote(t, files, ta.value)}`, () => perform('send'));
   }
 
   // つながりが切れた後は、書き写していない文はここにしかない。閉じる前に確かめる
@@ -376,7 +418,7 @@
 
   const completer = exmDraft.completer({
     ta,
-    replace: (s, e, text) => replaceText(s, e, text),
+    replace: (s, e, text) => refused(s, e, text) || replaceText(s, e, text),
     async suggest(token) {
       const r = await run('complete', { token });
       if (r.ok) return r.cands;
@@ -583,12 +625,19 @@
     return false;
   };
 
+  // [s, e) を text に置き換えると区切り行や添付のタグ行が崩れるなら、知らせて真
+  function refused(s, e, text) {
+    const why = exmDraft.damage(ta.value, s, e, text, plain);
+    if (why) warn(why);
+    return !!why;
+  }
+
   // [s, e) を切り取る。区切り行を壊すなら断る (Emacs の Text is read-only と同じく、何もしない)。
   // 直前のコマンド (d.last) も切り取りなら、kill ring の同じ 1 件につなぐ
   function killText(s, e, before = false) {
     const v = ta.value;
     if (s === e) return false;
-    if (!exmDraft.intact(v.slice(0, s) + v.slice(e))) return fail('readOnly');
+    if (refused(s, e, '')) return false;
     pushKill(v.slice(s, e), KILL_COMMANDS.has(d.last), before);
     d.markActive = false;
     ta.setSelectionRange(s, e);
@@ -619,11 +668,13 @@
     if (s === e) return false;
     if (s < exmDraft.startPos(ta.value, 'reply')) return fail('elideBodyOnly');
     const text = ta.value.slice(s, e);
+    const short = `[...]${text.endsWith('\n') ? '\n' : ''}`;
+    if (refused(s, e, short)) return false;
     pushKill(text);
     d.markActive = false;
     ta.setSelectionRange(s, e);
     copyOut(text);
-    replaceText(s, e, `[...]${text.endsWith('\n') ? '\n' : ''}`);
+    replaceText(s, e, short);
     exmEdit.reveal(ta);
   }
 
@@ -660,8 +711,7 @@
     d.markActive = false;
     collapse();
     const p = ta.selectionStart;
-    const v = ta.value;
-    if (!exmDraft.intact(v.slice(0, p) + text + v.slice(p))) return fail('readOnly');
+    if (refused(p, p, text)) return false;
     replaceText(p, p, text);
     exmEdit.reveal(ta);
   }
@@ -689,8 +739,7 @@
     if (!['yank', 'yank-pop'].includes(d.last) || !y) return fail('notYank');
     const idx = (yankAt + 1) % killRing.length;
     const text = killRing[idx];
-    const v = ta.value;
-    if (!exmDraft.intact(v.slice(0, y.s) + text + v.slice(y.e))) return fail('readOnly');
+    if (refused(y.s, y.e, text)) return false;
     replaceText(y.s, y.e, text);
     yankAt = idx;
     d.mark = y.s;
@@ -700,8 +749,7 @@
 
   // [s, e) を text に置き換える (区切り行を壊すなら断る)。kill ring には入れない
   function edit(s, e, text) {
-    const v = ta.value;
-    if (!exmDraft.intact(v.slice(0, s) + text + v.slice(e))) return fail('readOnly');
+    if (refused(s, e, text)) return false;
     d.markActive = false;
     replaceText(s, e, text);
     exmEdit.reveal(ta);
@@ -858,7 +906,7 @@
     send,
     kill: () => minibuffer.ask(t('askKill'), discard, { full: true }),
     attach: () => (phase === 'lost' ? warn('draftLost') : exmDraft.pickFiles(attach)),
-    'save-exit': () => (hold === 'uploading' && phase !== 'lost' ? warn(REASONS[hold]) : perform('saveExit')),
+    'save-exit': () => (exmDraft.filesHold(files, ta.value) === 'uploading' && phase !== 'lost' ? warn(REASONS.uploading) : perform('saveExit')),
     save: () => perform('save'),
     'back-to-gmail': () => perform('back'),
     'help-window': () => chrome.runtime.sendMessage({ type: 'exm-help-window' }).catch(() => {}),
@@ -1036,7 +1084,7 @@
   // 裏にある間も同じに見え、手前に出ても知らせは来ないので、直るまで続ける
   const STUCK_MS = 900;
   let stuckSince = 0;
-  let composing = false;
+  let composing = false; // 日本語入力の変換中か (placeTags でも見る)
   let nudging = false;
   let home = null; // 動かす前の場所と大きさ
 

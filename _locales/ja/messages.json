@@ -976,8 +976,38 @@
       }
     }
   },
+  "attachMark": {
+    "message": "[添付 $N$]",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      }
+    }
+  },
+  "attachDrop": {
+    "message": "外す: $NAMES$",
+    "placeholders": {
+      "names": {
+        "content": "$1"
+      }
+    }
+  },
+  "attachStray": {
+    "message": "添付のないタグ行があります。行を消すか、ファイルを付け直してください: $NAME$",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "tagLine": {
+    "message": "添付のタグ行は途中から変えられません。外すときは行ごと消してください"
+  },
+  "detachFailed": {
+    "message": "添付を外せたか確かめられません。C-c ` で Gmail の画面に戻って確かめてください"
+  },
   "help_attach": {
-    "message": "ファイルを添付する (選ぶ。ドラッグ＆ドロップでも)"
+    "message": "ファイルを添付する (選ぶ。ドラッグ＆ドロップでも。外すには本文のタグ行を消す)"
   },
   "attaching": {
     "message": "ファイルを添付しています..."
@@ -1003,7 +1033,7 @@
     "message": "添付をアップロードしています。モード行の「アップロード中」が消えてから、もう一度押してください"
   },
   "attachBlocked": {
-    "message": "Gmail が止めた添付があります。C-c ` で Gmail の画面に戻って外してください"
+    "message": "Gmail が止めた添付があります。本文のタグ行を消して外してください"
   },
   "attachUploadingMark": {
     "message": "アップロード中"

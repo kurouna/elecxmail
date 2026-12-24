@@ -881,10 +881,24 @@
       fx.closedText = dialog.querySelector('.Am').innerText; // 「下書き」に残る本文
       dialog.remove();
     });
+    // 添付の「×」。押すと Gmail と同じく要素が消えて、本文にフォーカスが移る。stuckx: 押しても外れない
+    const cross = (tag = 'div', cls = 'vq') => {
+      const x = el(tag, { class: cls, role: 'button' });
+      x.addEventListener('click', () => {
+        if (q.get('stuckx')) return;
+        const c = x.closest('.dL');
+        (fx.detached ??= []).push(c.querySelector('.vI').textContent);
+        setTimeout(() => {
+          c.remove();
+          dialog.querySelector('.Am')?.focus();
+        }, 50);
+      });
+      return x;
+    };
     // ファイルを選ぶ欄。Gmail と同じく、アップロードの途中と後で要素を作り直す。uploaddelay: かかる時間、nofile: 欄がない、deaffile: 効かない
     if (!q.get('nofile')) {
       const input = el('input', { type: 'file', name: 'Filedata', multiple: '', style: 'display:none' });
-      const chip = (f, ...rest) => el('div', { class: 'dL' }, el('div', { class: 'vI', text: f.name }), el('div', { class: 'vJ', text: `(${Math.max(1, Math.round(f.size / 1024))}K)` }), ...rest);
+      const chip = (f, ...rest) => el('div', { class: 'dL' }, el('div', { class: 'vI', text: f.name }), el('div', { class: 'vJ', text: `(${Math.max(1, Math.round(f.size / 1024))}K)` }), cross(), ...rest);
       input.addEventListener('change', () => {
         const got = [...input.files];
         input.value = '';
@@ -896,7 +910,7 @@
             const up = chip(f, el('div', { role: 'progressbar' }));
             dialog.append(up);
             dialog.querySelector('.Am').focus(); // Gmail がフォーカスを移しても、下書きに戻ること
-            setTimeout(() => up.replaceWith(chip(f, el('input', { name: 'attach', type: 'hidden' }))), Number(q.get('uploaddelay') || 100));
+            setTimeout(() => up.isConnected && up.replaceWith(chip(f, el('input', { name: 'attach', type: 'hidden' }))), Number(q.get('uploaddelay') || 100));
           }, 50);
         }
       });
@@ -915,7 +929,7 @@
       if (q.get('att') === '1') quote.append(img('photo'));
       quote.append(img('beacon', 1));
       quote.before(el('div', { class: 'gmail_signature' }, img('logo')));
-      const file = (name, size) => el('div', { class: 'dL' }, el('div', { class: 'vI', text: name }), el('div', { class: 'vJ', text: lang === 'ja' ? `（${size}） ` : `(${size})` }));
+      const file = (name, size) => el('div', { class: 'dL' }, el('div', { class: 'vI', text: name }), el('div', { class: 'vJ', text: lang === 'ja' ? `（${size}） ` : `(${size})` }), cross());
       dialog.append(file('report.pdf', '120K'), file('memo.txt', '2K'));
     }
     if (reply && !files) {

@@ -7042,8 +7042,9 @@
           eq(await up()[0].text(), 'こんにちは\n', 'text');
           eq([...new Uint8Array(await up()[1].arrayBuffer())].join(), [...bytes].join(), 'bytes');
           eq(up()[2].size, 0, 'empty file');
-          await until(() => u.mode().includes('報告 書.txt (1K), b.bin (1K)'), 2000, () => `mode line (${u.mode()})`);
-          eq(u.area().value, before, 'the text is untouched');
+          await until(() => u.mode().includes(t('attachMark', '3')), 2000, () => `mode line (${u.mode()})`);
+          eq(u.area().value.replace(/^--\[\[.*\n/gm, ''), before, 'only the tag lines are new');
+          eq(u.area().value.match(/^--\[\[.*$/gm).map((l) => l.match(/name="(.*)"/)[1]).join('|'), '報告 書.txt|b.bin|empty.txt', 'a line for each');
           ok(!u.area().readOnly, 'can write');
           eq(u.win().document.activeElement, u.area(), 'focus');
         });
@@ -7062,15 +7063,16 @@
         choose(u, [mk('a.txt')]);
         press(u);
         const at = await until(() => u.echo() === t('attached', '1') && u.mode(), 5000, () => u.echo());
-        ok(at.includes(`a.txt (1K)] ${t('attachUploadingMark')}`), `mode line (${at})`);
+        ok(at.includes(`${t('attachMark', '1')} ${t('attachUploadingMark')}`), `mode line (${at})`);
+        ok(u.area().value.includes('name="a.txt"'), 'the line');
       });
-      add('a long list of names is cut, and the end of the upload is still seen', 'uploaddelay=800', async (u) => {
+      add('the end of the upload is seen in the mode line', 'uploaddelay=800', async (u) => {
         await u.open();
         choose(u, [1, 2, 3, 4].map((i) => mk(`a rather long file name ${i}.txt`)));
         press(u);
         await done(u, 4);
-        await until(() => u.mode().includes(`…] ${t('attachUploadingMark')}`), 2000, u.mode);
-        await until(() => u.mode().includes('…]') && !u.mode().includes(t('attachUploadingMark')), 3000, u.mode);
+        await until(() => u.mode().includes(`${t('attachMark', '4')} ${t('attachUploadingMark')}`), 2000, u.mode);
+        await until(() => u.mode().includes(t('attachMark', '4')) && !u.mode().includes(t('attachUploadingMark')), 3000, u.mode);
       });
       add('cancelling the chooser changes nothing', '', async (u) => {
         await u.open();
@@ -7089,7 +7091,8 @@
           await until(() => up().length === i + 1 && !u.area().readOnly, 5000, name);
         }
         await settled(u);
-        await until(() => u.mode().includes(t('attachNote', '2', 'a.txt (1K), b.txt (1K)')), 2000, u.mode);
+        await until(() => u.mode().includes(t('attachMark', '2')), 2000, u.mode);
+        ok(/name="a\.txt".*\n.*name="b\.txt"/.test(u.area().value), 'the lines');
       });
       add('files dropped on the draft are attached, text is left to the browser', '', async (u) => {
         await u.open();
@@ -7155,7 +7158,7 @@
         choose(u, [mk('slow.txt')]);
         press(u);
         await done(u, 1);
-        await until(() => u.mode().includes(`slow.txt (1K)] ${t('attachUploadingMark')}`), 2000, () => u.mode());
+        await until(() => u.mode().includes(`${t('attachMark', '1')} ${t('attachUploadingMark')}`), 2000, () => u.mode());
         cc('c', u.area());
         await until(() => u.echo() === t('attachUploading'), 4000, () => u.echo());
         eq(window.FX.sent, 0, 'not sent');
@@ -7184,17 +7187,11 @@
         choose(u, [mk('bad.exe')]);
         press(u);
         await done(u, 1);
-        await until(() => u.mode().includes(`bad.exe (1K)] ${t('attachBlockedMark')}`), 2000, () => u.mode());
+        await until(() => u.mode().includes(`${t('attachMark', '1')} ${t('attachBlockedMark')}`), 2000, () => u.mode());
         cc('c', u.area());
         await until(() => u.echo() === t('attachBlocked'), 4000, () => u.echo());
         eq(window.FX.sent, 0, 'not sent');
         eq(window.FX.fronted.join(), '', 'no other window came to the front');
-        // 外せば送れる
-        $('.compose .dL').remove();
-        await until(() => !u.mode().includes('['), 2000, u.mode);
-        cc('c', u.area());
-        await u.answer('y');
-        await until(() => window.FX.sent === 1, 6000, () => `sent (${u.echo()})`);
       });
       add('a blocked file does not stop saving', '', async (u) => {
         await u.open();
@@ -7235,7 +7232,7 @@
         await sleep(300);
         const timer = window.setTimeout;
         window.setTimeout = (fn, ms, ...a) => timer(fn, ms === 120 ? 60000 : ms, ...a);
-        await until(() => u.mode().includes('slow.txt') && !u.mode().includes(t('attachUploadingMark')), 2500, u.mode);
+        await until(() => u.mode().includes(t('attachMark', '1')) && !u.mode().includes(t('attachUploadingMark')), 2500, u.mode);
         window.setTimeout = timer; // 送るときは、タブが手前に出て元の速さに戻る
         cc('c', u.area());
         await u.answer('y');
@@ -7396,6 +7393,306 @@
         await until(() => window.FX.sent === 1, 6000, () => `sent (${u.echo()})`);
         ok(body.includes('see the file'), 'body');
       });
+      // ---- 本文のタグ行 (Wanderlust と同じく、付けると本文に出て、行を消すと外れる) ----
+      const tag = (name, type = 'text/plain') => `--[[${type}; name="${name}"][base64]]`;
+      const chips = () => $$('.compose .dL .vI').map((e) => e.textContent).join();
+      const bodyOf = (area) => area.value.slice(b0(area));
+      const attachAs = async (u, ...list) => {
+        choose(u, list);
+        press(u);
+        await done(u, list.length);
+        await settled(u);
+      };
+      // タグの行を消す (改行は残る)。Emacs のキーのある専用ウィンドウでは C-k、画面内の下書きでは選んで消す
+      const cut = (u, line) => {
+        const area = u.area();
+        const s = area.value.indexOf(line);
+        ok(s >= 0, `a line to cut: ${line}`);
+        area.focus();
+        if (u.win() === window) {
+          area.setSelectionRange(s, s + line.length);
+          document.execCommand('delete');
+        } else {
+          area.setSelectionRange(s, s);
+          C('k', area);
+        }
+        ok(!area.value.includes(line), 'cut');
+      };
+      const save = async (u) => {
+        const end = u.area().value.length; // 選んでいると、C-x は切り取りになる
+        u.area().setSelectionRange(end, end);
+        C('x', u.area());
+        C('s', u.area());
+        await until(() => u.echo() === t('draftSaved'), 6000, () => `saved (${u.echo()})`);
+      };
+      const typed = (area, inputType, data = null) => {
+        const e = new (area.ownerDocument.defaultView.InputEvent)('beforeinput', { inputType, data, bubbles: true, cancelable: true });
+        area.dispatchEvent(e);
+        return e.defaultPrevented;
+      };
+
+      add('the tag is put where the cursor is, on a line of its own', '', async (u) => {
+        const area = await u.open();
+        setText(area, `${area.value.slice(0, b0(area))}one\ntwo\n`);
+        const p = area.value.indexOf('ne\ntwo');
+        area.setSelectionRange(p, p);
+        await attachAs(u, mk('a.txt'), mk('図 1.PNG'));
+        eq(bodyOf(area), `one\n${tag('a.txt')}\n${tag('図 1.PNG', 'image/png')}\ntwo\n`, 'after the line');
+        eq(area.value.slice(area.selectionStart), 'two\n', 'the cursor is after the tags');
+        const s = b0(area);
+        area.setSelectionRange(s, s);
+        await attachAs(u, mk('b.pdf'));
+        ok(bodyOf(area).startsWith(`${tag('b.pdf', 'application/pdf')}\none\n`), 'at the start of a line');
+        area.setSelectionRange(2, 2);
+        await attachAs(u, mk('c.xyz'));
+        ok(area.value.endsWith(`two\n${tag('c.xyz', 'application/octet-stream')}\n`), 'from the headers: at the end');
+        ok(u.mode().includes(t('attachMark', '4')) && !u.mode().includes('a.txt'), `mode line (${u.mode()})`);
+      });
+      add('a tag line that is cut takes the file off when the mail is sent, and no tag is sent', '', async (u) => {
+        const area = await u.open();
+        await attachAs(u, mk('a.txt'), mk('b.pdf'), mk('c.txt'));
+        setText(area, `${area.value}hello\n`);
+        cut(u, tag('b.pdf', 'application/pdf'));
+        eq(chips(), 'a.txt,b.pdf,c.txt', 'not yet');
+        await until(() => u.mode().includes(t('attachMark', '2')), 2000, u.mode);
+        let body = '';
+        $('.compose .aoO').addEventListener('click', () => (body = `${chips()}|${$('.compose .Am').innerText}`), true);
+        cc('c', area);
+        await until(() => u.prompt(), 2000, 'question');
+        ok(u.prompt().includes(t('attachNote', '2', 'a.txt (1K), c.txt (1K)')), `kept (${u.prompt()})`);
+        ok(u.prompt().includes(t('attachDrop', 'b.pdf')), `taken off (${u.prompt()})`);
+        await u.answer('y');
+        await until(() => window.FX.sent === 1, 6000, () => `sent (${u.echo()})`);
+        ok(body.startsWith('a.txt,c.txt|') && body.includes('hello') && !body.includes('--[['), body);
+      });
+      add('undo before saving keeps the file', '', async (u) => {
+        const area = await u.open();
+        await attachAs(u, mk('a.txt'));
+        cut(u, tag('a.txt'));
+        u.win().document.execCommand('undo');
+        ok(area.value.includes(tag('a.txt')), 'the line is back');
+        await save(u);
+        eq(chips(), 'a.txt', 'kept');
+        ok(!composeBody().innerText.includes('--[['), 'no tag in Gmail');
+      });
+      add('saving takes the file off, and a tag that comes back later stops the sending', '', async (u) => {
+        const area = await u.open();
+        await attachAs(u, mk('a.txt'), mk('b.txt'));
+        cut(u, tag('a.txt'));
+        await save(u);
+        eq(chips(), 'b.txt', 'off');
+        eq(u.win().document.activeElement, area, 'focus');
+        u.win().document.execCommand('undo');
+        ok(area.value.includes(tag('a.txt')), 'the line is back');
+        area.setSelectionRange(3, 3);
+        cc('c', area);
+        await until(() => u.echo() === t('attachStray', 'a.txt'), 3000, () => u.echo());
+        eq(window.FX.sent, 0, 'not sent');
+        area.setSelectionRange(area.value.length, area.value.length);
+        // 同じ名前のファイルを付け直せば、その行のものになる
+        await attachAs(u, mk('a.txt', 'new'));
+        eq(area.value.split(tag('a.txt')).length, 2, 'one line');
+        cc('c', area);
+        await u.answer('y');
+        await until(() => window.FX.sent === 1, 6000, () => `sent (${u.echo()})`);
+      });
+      add('a tag that is there twice, or in the headers, stops the sending', '', async (u) => {
+        const area = await u.open();
+        await attachAs(u, mk('a.txt'));
+        const good = area.value;
+        for (const bad of [`${good}${tag('a.txt')}\n`, `${tag('a.txt')}\n${good.replace(`${tag('a.txt')}\n`, '')}`]) {
+          setText(area, bad);
+          cc('c', area);
+          await until(() => u.echo() === t('attachStray', 'a.txt'), 3000, () => u.echo());
+          setText(area, good);
+          u.win().document.querySelector('.exm-echo').textContent = '';
+        }
+        eq(chips(), 'a.txt', 'still there');
+      });
+      add('a tag line is changed only as a whole', '', async (u) => {
+        const area = await u.open();
+        await attachAs(u, mk('a.txt'));
+        setText(area, `${area.value}next\n`);
+        const s = area.value.indexOf(tag('a.txt'));
+        const e = s + tag('a.txt').length;
+        const put = (a, b = a) => area.setSelectionRange(a, b);
+        for (const [a, b, type, data] of [[s, s, 'insertText', 'x'], [s + 5, s + 5, 'insertText', 'x'], [e, e, 'insertText', 'x'], [s + 3, s + 8, 'deleteContentBackward'], [e, e, 'deleteContentBackward'], [s, s, 'deleteContentForward'], [e, e, 'deleteContentForward'], [e + 1, e + 1, 'deleteContentBackward'], [s + 4, e + 3, 'insertText', 'x']]) {
+          put(a, b);
+          ok(typed(area, type, data), `refused: ${type} ${a - s}-${b - s}`);
+          eq(u.echo(), t('tagLine'), 'told');
+        }
+        for (const [a, b, type, data] of [[s, e, 'deleteContentBackward'], [s, e + 1, 'insertText', 'x'], [s, s, 'insertLineBreak'], [e, e, 'insertLineBreak'], [e + 1, e + 1, 'insertText', 'x']]) {
+          put(a, b);
+          ok(!typed(area, type, data), `allowed: ${type} ${a - s}-${b - s}`);
+        }
+      });
+      add('a tag line can be cut right after a key in it was refused', '', async (u) => {
+        const area = await u.open();
+        await attachAs(u, mk('a.txt'));
+        const p = area.value.indexOf(tag('a.txt')) + 5;
+        area.setSelectionRange(p, p);
+        ok(typed(area, 'insertText', 'x'), 'refused');
+        cut(u, tag('a.txt'));
+      });
+      add('TAB does not break a tag line', '', async (u) => {
+        const area = await u.open();
+        await attachAs(u, mk('a.txt'));
+        const good = area.value;
+        const p = good.indexOf(tag('a.txt')) + 5;
+        area.setSelectionRange(p, p);
+        key('Tab', { code: 'Tab' }, area);
+        await until(() => u.echo() === t('tagLine'), 2000, () => u.echo());
+        eq(area.value, good, 'untouched');
+      });
+      add('a compose window that is gone is told, not a tag without a file', '', async (u) => {
+        const area = await u.open();
+        await attachAs(u, mk('a.txt'));
+        $('.compose').remove();
+        await sleep(300);
+        ok(area.value.includes(tag('a.txt')), 'the line stays');
+        cc('c', area);
+        await u.answer('y');
+        await until(() => u.echo() === t('composeGone'), 4000, () => u.echo());
+      });
+      add('without Gmail, sending says it is lost, not that a tag has no file', 'uploaddelay=60000', async (u) => {
+        const area = await u.open();
+        choose(u, [mk('a.txt')]);
+        press(u);
+        await done(u, 1);
+        window.FX.tabPort.disconnect();
+        await until(() => u.echo() === t('draftLost'), 2000, 'lost');
+        cc('c', area);
+        await u.answer('y');
+        await until(() => u.echo() === t('draftLost') || u.echo() === t('draftNotSent'), 2000, () => u.echo());
+      }, 'window');
+      add('the Emacs keys do not break a tag line', '', async (u) => {
+        const area = await u.open();
+        await attachAs(u, mk('a.txt'));
+        setText(area, `${area.value}next\n`);
+        const good = area.value;
+        const s = good.indexOf(tag('a.txt'));
+        const e = s + tag('a.txt').length;
+        const go = (p, ...ks) => {
+          area.setSelectionRange(p, p);
+          for (const k of ks) k();
+          eq(area.value, good, `untouched (${u.echo()})`);
+          eq(u.echo(), t('tagLine'), 'told');
+        };
+        go(s + 6, () => C('k', area));
+        go(s + 6, () => C('d', area));
+        go(e, () => C('d', area));
+        go(e + 1, () => C('h', area));
+        go(s, () => M('d', area));
+        go(s + 6, () => M('u', area));
+        go(s + 6, () => C('t', area));
+        go(s + 6, () => C('o', area));
+        go(s + 6, () => key('Tab', { code: 'Tab' }, area));
+        // リージョンが途中から
+        go(s + 6, () => C(' ', area, { code: 'Space' }), () => area.setSelectionRange(s + 6, e + 2), () => C('w', area));
+      }, 'window');
+      add('files with the same name have their own lines', '', async (u) => {
+        const area = await u.open();
+        await attachAs(u, mk('a.txt', 'first'), mk('a.txt', 'second'));
+        ok(area.value.includes(`${tag('a.txt')}\n${tag('a.txt<2>')}\n`), 'two lines');
+        const second = $$('.compose .dL')[1];
+        cut(u, tag('a.txt'));
+        await save(u);
+        eq(chips(), 'a.txt', 'one left');
+        ok(second.isConnected, 'the first is gone');
+        // 外す前に、同じ名前の新しいファイルを付ける
+        cut(u, tag('a.txt<2>'));
+        await attachAs(u, mk('a.txt', 'third'));
+        ok(area.value.includes(tag('a.txt')), 'a new line');
+        await save(u);
+        eq(chips(), 'a.txt', 'one left again');
+        ok(!second.isConnected, 'the old one is gone');
+      });
+      for (const [name, file, query] of [['is uploading', 'slow.txt', 'uploaddelay=60000'], ['Gmail blocks', 'bad.exe', '']])
+        add(`a file that ${name} is taken off by its line, and the mail is sent`, query, async (u) => {
+          await u.open();
+          choose(u, [mk(file)]);
+          press(u);
+          await done(u, 1);
+          cut(u, tag(file, file.endsWith('.exe') ? 'application/octet-stream' : 'text/plain'));
+          cc('c', u.area());
+          await until(() => u.prompt().includes(t('attachDrop', file)), 3000, () => `question (${u.echo()})`);
+          await u.answer('y');
+          await until(() => window.FX.sent === 1, 6000, () => `sent (${u.echo()})`);
+          eq(window.FX.detached.join(), file, 'off');
+        });
+      add('when Gmail does not take the file off, nothing is sent', 'stuckx=1', async (u) => {
+        await u.open();
+        await attachAs(u, mk('a.txt'));
+        cut(u, tag('a.txt'));
+        cc('c', u.area());
+        await u.answer('y');
+        await until(() => u.echo() === t('detachFailed'), 9000, () => u.echo());
+        eq(window.FX.sent, 0, 'not sent');
+        ok(!u.area().readOnly, 'can write');
+      });
+      add('a file whose line is cut does not count for the 25 MB', '', async (u) => {
+        await u.open();
+        await attachAs(u, sized('a.bin', 20 * 2 ** 20));
+        cut(u, tag('a.bin', 'application/octet-stream'));
+        choose(u, [sized('b.bin', 10 * 2 ** 20)]);
+        press(u);
+        await until(() => u.echo() === t('attached', '1'), 15000, () => u.echo());
+        eq(chips(), 'b.bin', 'the old one made room');
+      });
+      add('files that Gmail adds later get a line at the end, and the cursor stays', '', async (u) => {
+        const area = await u.open();
+        setText(area, `${area.value}text\n`);
+        area.focus();
+        area.setSelectionRange(3, 3);
+        const el = window.FX.el;
+        $('.compose').append(el('div', { class: 'dL' }, el('div', { class: 'vI', text: 'late.pdf' })));
+        await until(() => area.value.endsWith(`text\n${tag('late.pdf', 'application/pdf')}\n`), 3000, () => area.value);
+        eq(area.selectionStart, 3, 'cursor');
+      });
+      add('files are not put into the text while a question is open', '', async (u) => {
+        const area = await u.open();
+        cc('c', area);
+        await until(() => u.prompt(), 2000, 'question');
+        const el = window.FX.el;
+        $('.compose').append(el('div', { class: 'dL' }, el('div', { class: 'vI', text: 'late.pdf' })));
+        await sleep(400);
+        ok(u.prompt() && !area.value.includes('late.pdf'), 'waits');
+        await u.answer('n');
+        await until(() => area.value.includes('late.pdf'), 3000, 'then it is there');
+      });
+      add('a line of the mail itself that looks like a tag is sent as it is', '', async (u) => {
+        window.FX.composeHtml = (ed) => ed.append(window.FX.el('div', { text: tag('old.txt') }));
+        const area = await u.open();
+        ok(area.value.includes(tag('old.txt')), 'in the text');
+        await attachAs(u, mk('old.txt'));
+        ok(area.value.includes(tag('old.txt<2>')), 'another tag');
+        cc('c', area);
+        await u.answer('y');
+        const body = composeBody();
+        await until(() => window.FX.sent === 1, 6000, () => `sent (${u.echo()})`);
+        ok(body.innerText.includes(tag('old.txt')) && !body.innerText.includes('<2>'), body.innerText);
+      });
+      add('a window closed after a line was cut takes the file off as it saves', '', async (u) => {
+        await u.open();
+        await attachAs(u, mk('a.txt'), mk('b.txt'));
+        cut(u, tag('a.txt'));
+        await sleep(100);
+        W().close();
+        await until(() => window.FX.closed === 1, 6000, () => `saved (${echo()})`);
+        eq(window.FX.detached.join(), 'a.txt', 'off');
+      }, 'window');
+      add('without the new files message the tab does not take a file off', '', async (u) => {
+        await u.open();
+        window.FX.wire = (who, m) => m.type === 'files';
+        choose(u, [mk('a.txt')]);
+        press(u);
+        await done(u, 1);
+        cc('c', u.area());
+        await u.answer('y');
+        await settled(u).catch(() => {});
+        await until(() => window.FX.sent === 1 || u.echo() === t('attachUploading'), 6000, () => u.echo());
+        eq((window.FX.detached || []).length, 0, 'kept');
+      }, 'window');
       out.push({
         name: 'file: the key list finds it by the word for attaching',
         async run() {
@@ -7497,8 +7794,8 @@
         const area = await until(() => ta(), 5000, 'draft');
         const note = t('attachNote', '2', 'report.pdf (120K), memo.txt (2K)');
         ok(note.includes('memo.txt'), 'the message exists');
-        ok(draftMode().includes(note), 'mode line');
-        ok(!area.value.includes('report.pdf'), 'not in the text');
+        ok(draftMode().includes(t('attachMark', '2')), 'mode line');
+        ok(area.value.endsWith('\n--[[application/pdf; name="report.pdf"][base64]]\n--[[text/plain; name="memo.txt"][base64]]\n'), 'in the text');
         setLine(area, 0, 'To: a@example.com');
         cc('c', area);
         await until(() => $('.exm-echo input'), 2000, 'prompt');
@@ -8914,7 +9211,8 @@
         $('.compose .dL').remove();
         keys('`');
         await until(() => html.classList.contains('exm-on'), 4000, 'back');
-        await until(() => draftMode()?.includes(t('attachNote', '1', 'memo.txt (2K)')), 2000, () => `one left (${draftMode()})`);
+        await until(() => draftMode()?.includes(t('attachMark', '1')), 2000, () => `one left (${draftMode()})`);
+        ok(!ta().value.includes('report.pdf') && ta().value.includes('memo.txt'), 'the lines');
         // 作成ウィンドウがなくなった下書きには、添付も付いていない
         setText(ta(), `${ta().value}x`);
         $('.compose').remove();
@@ -8966,7 +9264,7 @@
         const el = window.FX.el;
         $('.compose').append(el('div', { class: 'dL' }, el('div', { class: 'vI', text: 'late.pdf' })));
         const note = t('attachNote', '1', 'late.pdf');
-        await until(() => w$('.exm-mode').textContent.includes(note), 3000, 'mode line');
+        await until(() => w$('.exm-mode').textContent.includes(t('attachMark', '1')), 3000, 'mode line');
         cc('c', area);
         await until(() => w$('.exm-prompt')?.textContent.includes(note), 2000, 'question');
       },
@@ -9091,7 +9389,7 @@
         const area = await winReady();
         const note = t('attachNote', '2', 'report.pdf (120K), memo.txt (2K)');
         ok(note.includes('memo.txt'), 'the message exists');
-        ok(w$('.exm-mode').textContent.includes(note), 'mode line');
+        ok(w$('.exm-mode').textContent.includes(t('attachMark', '2')), 'mode line');
         setText(area, `${area.value.replace(/^To:.*/, 'To: a@example.com')}\nadded`);
         const asked = () => w$('.exm-prompt')?.textContent.startsWith(t('askDropImages', '1'));
         cc('c');

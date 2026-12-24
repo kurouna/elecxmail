@@ -976,8 +976,38 @@
       }
     }
   },
+  "attachMark": {
+    "message": "[Attached $N$]",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      }
+    }
+  },
+  "attachDrop": {
+    "message": "Taking off: $NAMES$",
+    "placeholders": {
+      "names": {
+        "content": "$1"
+      }
+    }
+  },
+  "attachStray": {
+    "message": "A tag line has no attachment. Delete the line or attach the file again: $NAME$",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "tagLine": {
+    "message": "A tag line cannot be changed in part. Delete the whole line to take the file off"
+  },
+  "detachFailed": {
+    "message": "Could not confirm that the attachment is off. Go back to Gmail with C-c ` and check it"
+  },
   "help_attach": {
-    "message": "Attach files (choose them; drag and drop works too)"
+    "message": "Attach files (choose them; drag and drop works too. Delete the tag line to take one off)"
   },
   "attaching": {
     "message": "Attaching files..."
@@ -1003,7 +1033,7 @@
     "message": "Still uploading the attachments. Try again when 'uploading' in the mode line is gone"
   },
   "attachBlocked": {
-    "message": "Gmail blocked an attachment. Go back to Gmail with C-c ` and remove it"
+    "message": "Gmail blocked an attachment. Delete its tag line in the body to take it off"
   },
   "attachUploadingMark": {
     "message": "uploading"

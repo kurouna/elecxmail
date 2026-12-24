@@ -445,6 +445,7 @@
     // synced, syncedBody: 最後に書き写した (読んだ) 全文と本文、
     // seenBody: 作成ウィンドウで最後に見た本文 (書き写しに失敗したときも覚える)、busy: 書き写している途中、sending: 送信や C-c C-z の途中。
     // 文は、画面内の下書きでは ta (textarea)、専用ウィンドウの下書きでは text (link でつながる。openDraftWindow)
+    // files: 付いているファイル (scanFiles)、plain: タグに見えるだけの行 (draft-text.js)
     draft: null,
     mini: null, // ミニバッファで入力中なら、その入力のしるし
     pending: null, // 「…を開いています...」のように、終わったら「完了」を付ける表示 { text, done(), until }
@@ -680,7 +681,7 @@
   async function setOn(on) {
     if (!ui) {
       ui = buildUi();
-      minibuffer = exmMinibuffer({ el: ui.echo, t, echo, mini: () => state.mini, setMini: (v) => (state.mini = v), focus: focusHome });
+      minibuffer = exmMinibuffer({ el: ui.echo, t, echo, mini: () => state.mini, setMini, focus: focusHome });
     }
     if (state.switching) return; // 下書きを書き写して閉じる途中 (ツールバーのボタンを続けて押したときなど)
     // 続き待ちを捨てたら、エコー欄の C-c- なども消す
@@ -727,9 +728,15 @@
         if (d.editor.isConnected) {
           // Gmail の画面で書き換えたときだけ読み直す (バッファの「名前 <アドレス>」などの書き方を残すため)
           const now = readCompose(d.root, d.editor);
-          if (now !== d.synced && !d.dirty) {
-            if (d.link) d.text = now;
-            else d.ta.value = now;
+          const reread = now !== d.synced && !d.dirty;
+          if (reread) d.plain = exmDraft.tagLines(now);
+          // Gmail の画面で外したファイルのタグ行を消し、足したファイルの行を入れる
+          const text = syncTags(d, reread ? now : draftText(d), reread);
+          if (text !== draftText(d)) {
+            if (d.link) d.text = text;
+            else d.ta.value = text;
+          }
+          if (reread) {
             d.synced = now;
             d.syncedBody = d.seenBody = editorText(d.editor);
           }
@@ -2845,12 +2852,12 @@
   // 添付 (.dL) の中にあるもの: アップロードの途中のバーと、止めたわけの文
   const UPLOADING = '[role="progressbar"]';
   const BLOCKED = '.azq';
-  const hasChip = (d, sel) => d.root.isConnected && !!d.root.querySelector(`.dL ${sel}`);
+  const chipsOf = (root) => [...root.querySelectorAll('.dL')];
   // 付いている添付の大きさの合計 (「2,930 KB」「120K」「1.5 MB」「2 930 Ko」のような文から。おおよそ)。
   // 桁の区切り (後ろに数字がちょうど 3 つ続くもの) を外し、残った , は小数点とみなす
-  const attachedSize = (root) =>
-    [...root.querySelectorAll('.dL .vJ')].reduce((sum, e) => {
-      const [, n, unit] = e.textContent.match(/(\d[\d.,\s'’]*)([KMКМ])/i) || [];
+  const attachedSize = (chips) =>
+    chips.reduce((sum, c) => {
+      const [, n, unit] = (c.querySelector('.vJ')?.textContent || '').match(/(\d[\d.,\s'’]*)([KMКМ])/i) || [];
       if (!n) return sum;
       const value = parseFloat(n.replace(/[\s'’]/g, '').replace(/[.,](?=\d{3}(?!\d))/g, '').replace(',', '.'));
       return sum + value * (/[MМ]/i.test(unit) ? 1024 ** 2 : 1024);
@@ -2860,7 +2867,15 @@
   // 付いたら '' (アップロードは続いている)、できなければわけ
   async function attachFiles(d, files) {
     if (!d.editor.isConnected) return 'gone';
-    if (files.reduce((n, f) => n + f.size, attachedSize(d.root)) > exmDraft.MAX_ATTACH) return 'tooBig';
+    const total = (chips) => files.reduce((n, f) => n + f.size, attachedSize(chips));
+    const over = (chips) => total(chips) > exmDraft.MAX_ATTACH;
+    if (over(chipsOf(d.root))) {
+      // 行を消したファイルを先に外せば入るなら、外す
+      const cut = cutFiles(d).map((f) => f.chip);
+      if (!cut.length || over(chipsOf(d.root).filter((c) => !cut.includes(c)))) return 'tooBig';
+      const reason = await detachCut(d);
+      if (reason) return reason;
+    }
     const input = findUp(d.editor, 'input[type="file"][name="Filedata"]');
     if (!input) return 'noButton';
     const count = () => d.root.querySelectorAll('.dL').length;
@@ -2873,19 +2888,97 @@
     return (await waitFor(() => count() >= before + files.length, 15000)) ? '' : 'notAttached';
   }
 
-  // 作成ウィンドウに付いている添付の知らせ (「  [添付 2: a.pdf (12K), b.png (3K)]」。文の後ろに続ける)。なければ空
-  const attachNote = (root) => {
-    if (!root.isConnected) return ''; // 作成ウィンドウが閉じられた
-    const files = [...root.querySelectorAll('.dL')].map((e) => {
-      const size = oneLine(e.querySelector('.vJ')).replace(/^[(（]|[)）]$/g, ''); // 日本語の画面では全角のかっこ
-      const name = oneLine(e.querySelector('.vI'));
-      return name && name + (size && ` (${size})`);
-    }).filter(Boolean);
-    if (!files.length) return '';
-    // 一覧は長いと省くので、アップロードの途中か、Gmail が安全のために止めたものがあるかは、後ろに書く
-    const state = root.querySelector(`.dL ${UPLOADING}`) ? ` ${t('attachUploadingMark')}` : root.querySelector(`.dL ${BLOCKED}`) ? ` ${t('attachBlockedMark')}` : '';
-    return `  ${t('attachNote', String(files.length), exmDraft.short(files.join(', ')))}${state}`;
-  };
+  // ---------- 付いているファイルと、本文のタグ行 ----------
+  //  d.files: [{ id, chip: Gmail の要素, name, size, tag, state: '' | 'uploading' | 'blocked', seen: タグ行を文に出したか }]
+  //  一度文に出した行が消されていたら、書き写すときに外す (pushDraft)。それまでは undo などで取り消せる
+
+  let fileSeq = 0;
+  const draftText = (d) => (d.link || !d.ta ? d.text : d.ta.value);
+  const chipName = (c) => oneLine(c.querySelector('.vI'));
+  const chipSize = (c) => oneLine(c.querySelector('.vJ')).replace(/^[(（]|[)）]$/g, ''); // 日本語の画面では全角のかっこ
+
+  function markSeen(d) {
+    const lines = new Set(draftText(d).split('\n'));
+    for (const f of d.files) f.seen ||= lines.has(f.tag);
+  }
+
+  // Gmail に付いているものを読み直して、d.files をそろえる。作成ウィンドウにあるものだけを返す
+  function scanFiles(d) {
+    if (!d.root.isConnected) return [];
+    markSeen(d);
+    const lines = new Set(draftText(d).split('\n'));
+    // Gmail から消えて、行もないものは忘れる
+    d.files = d.files.filter((f) => f.chip.isConnected || !f.seen || lines.has(f.tag));
+    for (const chip of chipsOf(d.root)) {
+      const name = chipName(chip);
+      if (!name) continue;
+      const size = chipSize(chip);
+      let f = d.files.find((x) => x.chip === chip);
+      if (!f) {
+        // Gmail は、アップロードが終わると要素を作り直す。消えたものと同じ名前なら、その続き
+        const gone = d.files.filter((x) => !x.chip.isConnected && x.name === name);
+        f = gone.find((x) => x.size === size) || gone[0];
+        if (f) f.chip = chip;
+        else {
+          const tag = exmDraft.makeTag(name, (x) => d.plain.includes(x) || d.files.some((y) => y.tag === x));
+          d.files.push((f = { id: ++fileSeq, chip, name, tag, seen: lines.has(tag) }));
+        }
+      }
+      f.size = size;
+      f.state = chip.querySelector(UPLOADING) ? 'uploading' : chip.querySelector(BLOCKED) ? 'blocked' : '';
+    }
+    return d.files.filter((f) => f.chip.isConnected);
+  }
+
+  // 行が消されていて、これから外すもの
+  const cutFiles = (d) => exmDraft.sortFiles(scanFiles(d), draftText(d)).cut;
+
+  // 行が消されたファイルを、Gmail の「×」を押して外す。外れたら ''
+  async function detachCut(d) {
+    for (const f of cutFiles(d)) {
+      const x = f.chip.querySelector('.vq');
+      if (!x) return 'notDetached';
+      state.cancel = false;
+      press(x);
+      if (!(await waitFor(() => !f.chip.isConnected, 5000))) return 'notDetached';
+    }
+    return cutFiles(d).length ? 'notDetached' : '';
+  }
+
+  // Gmail の今の添付に、文のタグ行を合わせる: 消えたファイルの行を除き、まだ行のないファイルを本文の終わりに足す。
+  // all: 文を読み直したので、すべての行を足す
+  function syncTags(d, text, all = false) {
+    const files = scanFiles(d);
+    if (!d.root.isConnected) return text;
+    const gone = d.files.filter((f) => !files.includes(f)).map((f) => f.tag);
+    d.files = files;
+    if (gone.length) text = text.split('\n').filter((l) => !gone.includes(l)).join('\n');
+    const add = files.filter((f) => all || !f.seen);
+    for (const f of add) f.seen = true;
+    return add.length ? text + exmDraft.tagPlace(text, null, add.map((f) => f.tag)).text : text;
+  }
+
+  // 画面内の下書きに、まだ行のないファイルのタグ行を入れる。pos: 付けたときのカーソルの位置 (なければ本文の終わりに足し、カーソルは動かさない)
+  function placeTags(d, pos = null) {
+    const { ta } = d;
+    if (d.link || !ta?.isConnected || ta.readOnly || d.busy || d.sending || d.completing || d.composing || state.mini || !state.on || state.view !== 'draft') return;
+    const add = scanFiles(d).filter((f) => !f.seen);
+    if (!add.length) return;
+    for (const f of add) f.seen = true;
+    const { selectionStart, selectionEnd, scrollTop } = ta;
+    const { at, text, point } = exmDraft.tagPlace(ta.value, pos, add.map((f) => f.tag));
+    const { activeElement } = document;
+    replaceRange(at, at, text);
+    if (pos == null) {
+      ta.setSelectionRange(selectionStart, selectionEnd);
+      ta.scrollTop = scrollTop;
+    } else ta.setSelectionRange(point, point);
+    if (activeElement !== ta && ui.root.contains(activeElement)) activeElement.focus({ preventScroll: true });
+  }
+
+  // 専用ウィンドウに伝える一覧。作成ウィンドウがなくなったら、最後のもの (タグ行のせいではなく、なくなったせいで送れないと知らせるため)
+  const publicFiles = (d) =>
+    (d.root.isConnected ? scanFiles(d) : d.files).map(({ id, name, size, tag, state: s, seen }) => ({ id, name, size, tag, state: d.root.isConnected ? s : '', seen }));
 
   function readCompose(root, editor) {
     const field = (name) => {
@@ -3118,7 +3211,7 @@
     const changed = near(editorText(d.editor)) !== near(d.seenBody ?? d.syncedBody);
     if (changed && !allow.includes('changed')) return 'changed';
     const value = d.link ? d.text : d.ta.value;
-    const v = exmDraft.parse(value);
+    const v = exmDraft.parse(value, d.plain);
     const body = v.body.replace(/\n+$/, '');
     const bodyPushed = changed || near(body) !== near(d.syncedBody);
     if (bodyPushed && !allow.includes('images')) {
@@ -3128,6 +3221,8 @@
     d.busy = true;
     if (d.ta) d.ta.readOnly = true; // 書き写しの途中は打てない (日本語の変換や貼り付けも)
     try {
+      const stuck = await detachCut(d);
+      if (stuck) return stuck;
       await setRecipients(d.root, 'to', v.to);
       await setRecipients(d.root, 'cc', v.cc);
       await setRecipients(d.root, 'bcc', v.bcc);
@@ -3178,7 +3273,7 @@
     const d = state.draft;
     if (!d) return;
     const subj = exmDraft.parse(d.ta.value).subject;
-    modeline(ui.message.mode, 'Draft', `*draft*  ${subj}${attachNote(d.root)}`, true, d.dirty ? '**' : '--');
+    modeline(ui.message.mode, 'Draft', `*draft*  ${subj}${exmDraft.filesMark(t, scanFiles(d), d.ta.value)}`, true, d.dirty ? '**' : '--');
   }
 
   function showDraft() {
@@ -3286,14 +3381,15 @@
     // Gmail が宛先や署名を入れ終わるのを待つ (中身が 0.4 秒変わらなくなるまで、長くても 3 秒)
     for (let last = '', same = 0, end = Date.now() + 3000; same < 4 && Date.now() < end && !state.cancel; ) {
       await sleep(100);
-      const now = editor.innerText + composeRoot(editor).querySelectorAll('[data-hovercard-id]').length + attachNote(composeRoot(editor));
+      const now = editor.innerText + composeRoot(editor).querySelectorAll('[data-hovercard-id]').length + chipsOf(composeRoot(editor)).map((c) => c.textContent).join();
       same = now === last ? same + 1 : 0;
       last = now;
     }
     if (state.cancel) return quit();
     const root = composeRoot(editor);
-    const text = readCompose(root, editor);
-    const d = { root, editor, text, first: text, seq: [], uarg: null, dirty: false, busy: false, sending: false, synced: text, syncedBody: editorText(editor), pos: exmDraft.startPos(text, kind) };
+    const read = readCompose(root, editor);
+    const d = { root, editor, text: read, files: [], plain: exmDraft.tagLines(read), seq: [], uarg: null, dirty: false, busy: false, sending: false, synced: read, syncedBody: editorText(editor), pos: exmDraft.startPos(read, kind) };
+    d.text = d.first = syncTags(d, read);
     state.draft = d;
     leftoverText = t('draftLeftover');
     if (canUseWindow(editor)) return openDraftWindow(d, { fresh: true });
@@ -3306,10 +3402,16 @@
     const ta = h('textarea', { class: 'exm-draft', spellcheck: 'false', autocomplete: 'off' });
     ta.value = d.text;
     Object.assign(d, { ta, link: null });
-    exmDraft.protect(ta, () => echo(t('readOnly'), 'exm-warn'));
+    exmDraft.protect(ta, (why) => echo(t(why), 'exm-warn'), () => d.plain);
+    ta.addEventListener('compositionstart', () => (d.composing = true));
+    ta.addEventListener('compositionend', () => {
+      d.composing = false;
+      setTimeout(tellFiles);
+    });
     let modeFrame = 0;
     ta.addEventListener('input', () => {
       d.dirty = true;
+      markSeen(d);
       d.leaveAnyway = false; // 書き直したので、書き写せないときはもう一度知らせてから戻る
       // モード行 (** と件名) は、打つたびではなく描画のたびに 1 回だけ直す
       if (!modeFrame) modeFrame = requestAnimationFrame(() => {
@@ -3347,12 +3449,23 @@
     if (state.on && (!el || el === document.body || d.root.contains(el))) ui.root.focus({ preventScroll: true });
   }
 
-  // 開いた後で添付が増えたり減ったり、アップロードが終わったりしたら、専用ウィンドウに伝える
+  function setMini(v) {
+    state.mini = v;
+    if (!v) setTimeout(tellFiles); // 聞いている間に付いたファイルの行を入れる
+  }
+
+  // 開いた後で添付が増えたり減ったり、アップロードが終わったりしたら、専用ウィンドウに伝える (画面内の下書きには、タグ行を入れる)
+  const filesKey = (files) => JSON.stringify(files.map(({ seen, ...f }) => f)); // seen は、文を受け取るだけでも変わる
   function tellFiles() {
     const d = state.draft;
-    if (!d?.link?.connected) return;
-    const files = attachNote(d.root);
-    if (files !== d.files) d.link.files((d.files = files), notReady(d));
+    if (!d) return;
+    if (!d.link) return placeTags(d);
+    if (!d.link.connected) return;
+    const files = publicFiles(d);
+    const key = filesKey(files);
+    if (key === d.told) return;
+    d.told = key;
+    d.link.files(files);
   }
 
   const draftLink = (d) =>
@@ -3363,13 +3476,16 @@
       init: () => {
         const { note } = d;
         d.note = '';
-        d.files = attachNote(d.root);
-        return { text: d.text, pos: d.pos, dirty: d.dirty, files: d.files, hold: notReady(d), note: d.editor.isConnected ? note : 'composeGone' };
+        d.text = syncTags(d, d.text);
+        const files = publicFiles(d);
+        d.told = filesKey(files);
+        return { text: d.text, pos: d.pos, dirty: d.dirty, files, plain: d.plain, note: d.editor.isConnected ? note : 'composeGone' };
       },
       onText: (text, pos) => {
         d.pos = pos;
         if (text === d.text) return;
         d.text = text;
+        markSeen(d);
         d.dirty = true;
         d.leaveAnyway = false;
       },
@@ -3454,7 +3570,6 @@
       if (op.kind === 'attach') {
         const reason = await attachFiles(d, op.files);
         releaseFocus(d);
-        tellFiles(); // 結果より先に届ける (すぐに送っても、確認に添付の名前が出るように)
         return { ok: !reason, reason };
       }
       if (op.kind === 'save') {
@@ -3472,6 +3587,7 @@
       return { ...r, images: d.images };
     };
     const r = await outcome();
+    if (state.draft === d) tellFiles(); // 結果より先に届ける (付けたファイルの行を、打てるようになる前に入れられるように)
     // 送信ボタンを押した後の失敗は、手前にあるこのタブで知らせる。ほかの失敗は専用ウィンドウが知らせる
     if (r.pressed) pushed(r.reason);
     else if (!r.ok) {
@@ -3525,7 +3641,7 @@
   // 専用ウィンドウが閉じられた。手が空いたら、C-c C-z と同じく保存して閉じる (次の w や a を新しく始められるように)
   async function keepWindowDraft(d) {
     const mine = () => state.draft === d && d.link?.phase === 'closed' && state.on && alive();
-    while (mine() && (tabBusy() || hasChip(d, UPLOADING))) await sleep(500);
+    while (mine() && (tabBusy() || notReady(d) === 'uploading')) await sleep(500);
     if (!mine()) return;
     // 何も書いていなければ、黙って片づける (途中で拡張機能が更新されると t() で引けないので、文言は先に取っておく)
     const said = d.text !== d.first && d.editor.isConnected ? t('draftWindowClosed') : '';
@@ -3674,7 +3790,11 @@
   const draftCompleter = (d) =>
     exmDraft.completer({
       ta: d.ta,
-      replace: replaceRange,
+      replace: (s, e, text) => {
+        const why = exmDraft.damage(d.ta.value, s, e, text, d.plain);
+        if (why) echo(t(why), 'exm-warn');
+        else replaceRange(s, e, text);
+      },
       suggest: async (token) => {
         d.completing = true;
         try {
@@ -3726,7 +3846,8 @@
   function draftSend() {
     const d = state.draft;
     if (d.sending) return echo(t('draftBusy'), 'exm-warn');
-    const check = exmDraft.checkSend(d.ta.value);
+    const files = publicFiles(d);
+    const check = exmDraft.checkSend(d.ta.value, files, d.plain);
     if (check.error) return echo(t(...check.error), 'exm-warn');
     if (!pushed(notReady(d))) return;
     const go = async (allow) => {
@@ -3746,7 +3867,7 @@
       }
       if (pushedOrAsk(d, r.reason, go, allow)) echo(said);
     };
-    ask(`${t('askSend')} → ${check.to}${attachNote(d.root)}`, () => go());
+    ask(`${t('askSend')} → ${check.to}${exmDraft.filesNote(t, files, d.ta.value)}`, () => go());
   }
 
   // pushed と同じ。ただし、聞いてから進めてよいものは聞いて、y なら again(進めてよいわけ) でやり直す
@@ -3768,6 +3889,7 @@
     dropKeys();
     echo(t('attaching'));
     const said = t('attached', String(files.length)); // 途中で拡張機能が更新されると引けない
+    const pos = d.ta.selectionStart;
     let reason = 'error';
     try {
       reason = await attachFiles(d, files);
@@ -3776,6 +3898,7 @@
       d.ta.readOnly = false;
       if (state.draft === d && state.view === 'draft') {
         d.ta.focus({ preventScroll: true });
+        placeTags(d, reason ? null : pos);
         renderDraftMode();
       }
     }
@@ -3813,13 +3936,21 @@
   // { ok, reason: できなかったわけ (exmDraft.FAILED), pressed: 送信ボタンを押した後か } を返し、できたら下書きを閉じる
   const DRAFT_DONE = { send: 'sending', kill: 'draftKilled', saveExit: 'draftSaved' };
 
-  // 添付のために、まだ送れないわけ。なければ ''
-  const notReady = (d) => (hasChip(d, UPLOADING) ? 'uploading' : hasChip(d, BLOCKED) ? 'blocked' : '');
+  // 添付のために、まだ送れないわけ。なければ ''。これから外すものは数えない
+  function notReady(d) {
+    if (!d.root.isConnected) return '';
+    const cut = cutFiles(d).map((f) => f.chip);
+    const has = (sel) => chipsOf(d.root).some((c) => !cut.includes(c) && c.querySelector(sel));
+    return has(UPLOADING) ? 'uploading' : has(BLOCKED) ? 'blocked' : '';
+  }
 
   async function sendDraft(d, allow) {
+    const stray = d.root.isConnected && exmDraft.strayTag(draftText(d), scanFiles(d), d.plain);
+    if (stray) return { ok: false, reason: 'stray', name: stray };
     const reason = notReady(d) || (await pushDraft(allow));
     if (reason) return { ok: false, reason };
     await sleep(300);
+    if (cutFiles(d).length) return { ok: false, reason: 'notDetached' }; // 外したはずのファイルを送らない
     const btn = findUp(d.editor, '.T-I.aoO[role="button"]');
     if (!btn) return { ok: false, reason: 'noButton' };
     press(btn);
@@ -3846,7 +3977,7 @@
   // 書き写した作成ウィンドウを閉じて (Gmail の「下書き」に残る)、下書きを片づける。できたら ''
   async function closeCompose(d) {
     const dialog = d.editor.isConnected && d.root.closest('[role="dialog"]'); // インラインの返信には閉じるボタンがない。Gmail が保存する
-    if (hasChip(d, UPLOADING)) return 'uploading'; // 途中で閉じると、付かないことがある
+    if (notReady(d) === 'uploading') return 'uploading'; // 途中で閉じると、付かないことがある
     if (dialog) {
       state.cancel = false; // 前の C-g で、閉じ終わるのを待たずに進まないように
       await sleep(300);

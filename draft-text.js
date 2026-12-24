@@ -21,7 +21,97 @@ const exmDraft = (() => {
     return out;
   }
 
-  function parse(text) {
+  // ---------- 添付のタグ行 ----------
+  //  Wanderlust (SEMI の mime-edit) と同じく、付いているファイルを本文の中の 1 行で見せ、行を消すと外す。
+  //  本家の 2 行目 (Content-Disposition) は、名前を繰り返すだけなので省く。タグ行は Gmail には渡さない (parse が除く)。
+  //  plain: もともとメールの本文にあった、タグに見える行。ふつうの文として扱う
+  const TAG = /^--\[\[[\w.+-]+\/[\w.+-]+; name="(.*)"\]\[base64\]\]$/;
+  const isTag = (line, plain = []) => TAG.test(line) && !plain.includes(line);
+  const MIME = {
+    txt: 'text/plain', csv: 'text/csv', html: 'text/html', htm: 'text/html', md: 'text/markdown', ics: 'text/calendar',
+    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', heic: 'image/heic',
+    mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', mp4: 'video/mp4', mov: 'video/quicktime',
+    pdf: 'application/pdf', zip: 'application/zip', json: 'application/json', xml: 'application/xml',
+    doc: 'application/msword', xls: 'application/vnd.ms-excel', ppt: 'application/vnd.ms-powerpoint',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  };
+  // ファイル 1 つのタグ行。同じ行がもうあれば (used)、名前の後ろに <2>、<3>... を付ける
+  function makeTag(name, used) {
+    const ext = name.match(/\.([^.]+)$/)?.[1].toLowerCase();
+    const type = Object.hasOwn(MIME, ext ?? '') ? MIME[ext] : 'application/octet-stream';
+    for (let n = 1; ; n++) {
+      const tag = `--[[${type}; name="${name}${n > 1 ? `<${n}>` : ''}"][base64]]`;
+      if (!used(tag)) return tag;
+    }
+  }
+  const tagLines = (text, plain) => text.split('\n').filter((l) => isTag(l, plain));
+
+  // tags を入れる所 { at, text, point }。本文の pos の行の次 (行頭なら、その前)。pos がないかヘッダーの中なら、本文の終わり
+  function tagPlace(value, pos, tags) {
+    const block = tags.join('\n');
+    if (pos == null || pos < startPos(value, 'reply')) {
+      const text = `${value.endsWith('\n') ? '' : '\n'}${block}\n`;
+      return { at: value.length, text, point: value.length + text.length };
+    }
+    if (pos === 0 || value[pos - 1] === '\n') return { at: pos, text: `${block}\n`, point: pos + block.length + 1 };
+    const end = value.indexOf('\n', pos);
+    const at = end < 0 ? value.length : end;
+    return { at, text: `\n${block}${end < 0 ? '\n' : ''}`, point: at + block.length + 2 };
+  }
+
+  // 付いているファイル files ([{ tag, name, size, state, seen }]) を、文にタグ行があるもの (付けたまま送る) と、
+  // 行が消されたもの (外す) に分ける。まだ文に出していないもの (seen が偽) は外さない
+  function sortFiles(files, text) {
+    const lines = new Set(text.split('\n'));
+    const cut = (f) => f.seen && !lines.has(f.tag);
+    return { kept: files.filter((f) => !cut(f)), cut: files.filter(cut) };
+  }
+  // 当たるファイルがない、2 度ある、ヘッダーの中にある、などのタグ行の名前。なければ ''
+  function strayTag(text, files, plain) {
+    const all = tagLines(text, plain);
+    const body = tagLines(text.slice(startPos(text, 'reply')), plain);
+    const bad = all.find((l, i) => !body.includes(l) || all.indexOf(l) !== i || !files.some((f) => f.tag === l));
+    return bad ? bad.match(TAG)[1] : '';
+  }
+  // 付けたまま送るファイルのために、まだ送れないわけ
+  const filesHold = (files, text) => {
+    const { kept } = sortFiles(files, text);
+    return ['uploading', 'blocked'].find((s) => kept.some((f) => f.state === s)) || '';
+  };
+  const holdMark = (t, files, text) => ({ uploading: ` ${t('attachUploadingMark')}`, blocked: ` ${t('attachBlockedMark')}` })[filesHold(files, text)] || '';
+  // モード行に出す数と、送る前の確認に出す一覧 (外すものも)。なければ ''
+  function filesMark(t, files, text) {
+    const n = sortFiles(files, text).kept.length;
+    return n ? `  ${t('attachMark', String(n))}${holdMark(t, files, text)}` : '';
+  }
+  function filesNote(t, files, text) {
+    const { kept, cut } = sortFiles(files, text);
+    const list = kept.map((f) => f.name + (f.size && ` (${f.size})`)).join(', ');
+    return (kept.length ? `  ${t('attachNote', String(kept.length), short(list))}` : '') + (cut.length ? `  ${t('attachDrop', short(cut.map((f) => f.name).join(', ')))}` : '');
+  }
+
+  // v の [s, e) を ins に置き換えてよいか。だめなら、わけの文言のキー ('readOnly' 区切り行が崩れる、'tagLine' タグ行が途中から変わる)
+  function damage(v, s, e, ins, plain) {
+    const next = v.slice(0, s) + ins + v.slice(e);
+    if (!intact(next)) return 'readOnly';
+    let p = 0;
+    for (const line of v.split('\n')) {
+      const ls = p;
+      const le = p + line.length;
+      p = le + 1;
+      if (!isTag(line, plain) || (s <= ls && e >= le)) continue; // 行を丸ごと消すのはよい
+      if (s < le && e > ls) return 'tagLine';
+      // 前後の行とつながらないか
+      const at = e <= ls ? ls + ins.length - (e - s) : ls;
+      const to = at + line.length;
+      if ((at > 0 && next[at - 1] !== '\n') || (to < next.length && next[to] !== '\n')) return 'tagLine';
+    }
+    return '';
+  }
+
+  function parse(text, plain) {
     const lines = text.split('\n');
     let sep = lines.indexOf(SEP);
     if (sep < 0) sep = lines.findIndex((l) => l === '');
@@ -43,7 +133,7 @@ const exmDraft = (() => {
         .map((a) => (a.match(/<([^>]+)>/)?.[1] || a).trim())
         .filter((a) => !seen.has(a.toLowerCase()) && seen.add(a.toLowerCase()));
     };
-    return { to: addrs(hd.to), cc: addrs(hd.cc), bcc: addrs(hd.bcc), subject: hd.subject.trim(), body: lines.slice(sep + 1).join('\n') };
+    return { to: addrs(hd.to), cc: addrs(hd.cc), bcc: addrs(hd.bcc), subject: hd.subject.trim(), body: lines.slice(sep + 1).filter((l) => !isTag(l, plain)).join('\n') };
   }
 
   // 1 行に収めるために、長い一覧の終わりを省く (絵文字などの途中では切らない)
@@ -53,13 +143,18 @@ const exmDraft = (() => {
   }
 
   // 送る前の確かめ。{ error: [文言のキー, 引数...] } か { to: 確認に出す宛先 }
-  function checkSend(text) {
+  //  files: 付いているファイル (分からなければ null。確かめない)、plain: タグに見えるだけの行
+  function checkSend(text, files, plain) {
     const v = parse(text);
     const all = [...v.to, ...v.cc, ...v.bcc];
     // 名前だけの宛先は、Gmail が候補のどれかに決めてしまうことがあるので送らない
     const bare = all.find((a) => !a.includes('@'));
     if (bare) return { error: ['needAddress', bare] };
     if (!all.length) return { error: ['noRecipient'] };
+    const stray = files && strayTag(text, files, plain);
+    if (stray) return { error: ['attachStray', stray] };
+    const hold = files && filesHold(files, text);
+    if (hold) return { error: [FAILED[hold]] };
     return { to: short(all.join(', ')) };
   }
 
@@ -102,17 +197,20 @@ const exmDraft = (() => {
   // 最初のカーソルの位置。新しいメールと転送は To: の行末、返信は本文の先頭
   const startPos = (text, kind) => (kind === 'new' || kind === 'forward' ? text.indexOf('\n') : text.indexOf(SEP) + SEP.length + 1);
 
-  // 区切り行 (--text follows this line--) は Emacs の読み取り専用の文字のように、変えたり消したりできなくする。
+  // 区切り行 (--text follows this line--) と添付のタグ行は Emacs の読み取り専用の文字のように、変えたり消したりできなくする。
   //  入力の前に、入力後の内容を計算して区切り行が崩れるなら止める。計算できない入力 (日本語の変換など) は、
   //  入力の後で確かめて元に戻す
-  function protect(ta, deny) {
+  //  (タグ行は、行を丸ごと消すことだけできる)。deny(わけの文言のキー)、plain(): タグに見えるだけの行
+  function protect(ta, deny, plain = () => []) {
     let good = { value: ta.value, start: 0, end: 0 };
+    let edit = null; // 入力で置き換わる範囲 [始まり, 終わり]。input で確かめる
     ta.addEventListener('beforeinput', (e) => {
       const v = ta.value;
       let s = ta.selectionStart;
       let en = ta.selectionEnd;
       good = { value: v, start: s, end: en };
       const type = e.inputType;
+      edit = type.startsWith('insert') ? [s, en] : null;
       let ins = '';
       if (type.startsWith('insert')) {
         if (type === 'insertLineBreak' || type === 'insertParagraph') ins = '\n';
@@ -129,21 +227,26 @@ const exmDraft = (() => {
         else if (back) s = s === lineStart ? Math.max(0, s - 1) : lineStart; // 単語・行の削除は、多めに見積もる
         else en = en === lineEnd ? Math.min(v.length, en + 1) : lineEnd;
       } else if (!type.startsWith('delete')) return;
-      if (!intact(v.slice(0, s) + ins + v.slice(en))) {
+      const why = damage(v, s, en, ins, plain());
+      if (why) {
         e.preventDefault();
-        deny();
+        edit = null; // 入力は起きない。残すと、次の切り取り (execCommand は beforeinput を起こさない) を、この範囲で確かめてしまう
+        deny(why);
       }
     });
     ta.addEventListener('input', (e) => {
       // 内容の分からない入力 (日本語の変換など) の後も、戻す先を新しくしておく
-      if (intact(ta.value)) {
+      const v = ta.value;
+      const why = !intact(v) ? 'readOnly' : edit ? damage(good.value, ...edit, v.slice(edit[0], Math.max(edit[0], v.length - good.value.length + edit[1])), plain()) : '';
+      edit = null;
+      if (!why) {
         good = { value: ta.value, start: ta.selectionStart, end: ta.selectionEnd };
         return;
       }
       e.stopImmediatePropagation();
       ta.value = good.value;
       ta.setSelectionRange(good.start, good.end);
-      deny();
+      deny(why);
     });
   }
 
@@ -291,6 +394,8 @@ const exmDraft = (() => {
     unreadable: 'attachUnreadable',
     uploading: 'attachUploading',
     blocked: 'attachBlocked',
+    notDetached: 'detachFailed',
+    stray: 'attachStray',
     outdated: 'tabOutdated',
   };
 
@@ -298,5 +403,5 @@ const exmDraft = (() => {
   const question = (t, reason, images) =>
     reason === 'changed' ? t('askOverwrite') : reason === 'images' ? t('askDropImages', String(images)) : '';
 
-  return { SEP, FAILED, MAX_ATTACH, pickFiles, onDropFiles, question, ADDRESS_FIELDS, intact, parse, short, checkSend, startPos, fieldPlace, protect, completer };
+  return { isTag, tagLines, makeTag, tagPlace, sortFiles, strayTag, filesHold, filesMark, filesNote, damage, SEP, FAILED, MAX_ATTACH, pickFiles, onDropFiles, question, ADDRESS_FIELDS, intact, parse, short, checkSend, startPos, fieldPlace, protect, completer };
 })();
