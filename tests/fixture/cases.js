@@ -1547,7 +1547,8 @@
       ['z', async () => {
         keys('z');
         const input = await until(() => $('.exm-echo input'), 2000, 'prompt');
-        input.value = '12/24 9:00';
+        const day = new Date(Date.now() + 864e5); // 過ぎた日時は断られるので、明日にする
+        input.value = `${day.getMonth() + 1}/${day.getDate()} 9:00`;
         key('Enter', {}, input);
       }],
       ['the next page', () => keys(']')],
