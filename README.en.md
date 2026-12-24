@@ -317,6 +317,14 @@ Start your screen recording, then click the window to start (about 70 seconds). 
 
 ## Changelog
 
+- **1.3.0** (2026-12-25):
+  - Attachments: each file attached to a draft is now shown as a line in the body (a tag line). Delete the line to take the file off at the next save or send.
+  - `x`: two or more deletes or archives are now done in one operation each, so `C-/` brings them back together. When one fails, it now says why.
+  - With Gmail's conversation view off, fixed marks such as `d`, and the target of `F`, sometimes moving to another mail of the same thread.
+  - Running marks, marking as read and so on, and the questions for a destination or a time now stop when you go to another list or the mail goes away.
+  - Snooze: fixed taking an old menu or a late dialog for its own.
+  - Drafts: fixed `C-x C-o` and `TAB` hanging with blank lines at the top, and a line break appearing after answering `no`.
+  - The options page now shows the range and the default of each number. Also fixed the folder name color, the smallest pane width and more.
 - **1.2.2** (2026-12-24):
   - `s` (refresh): fixed it doing nothing, without a message, while a mail was open. It now tells you when it cannot refresh.
   - Fixed the list and the numbers of the folder before showing for a moment after you move to another folder or page. The summary now says it is waiting for Gmail until the list has loaded.
