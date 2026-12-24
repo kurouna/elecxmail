@@ -25,8 +25,8 @@ const exmDraft = (() => {
   //  Wanderlust (SEMI の mime-edit) と同じく、付いているファイルを本文の中の 1 行で見せ、行を消すと外す。
   //  本家の 2 行目 (Content-Disposition) は、名前を繰り返すだけなので省く。タグ行は Gmail には渡さない (parse が除く)。
   //  plain: もともとメールの本文にあった、タグに見えるものを含む行 (plainTags)。ふつうの文として扱う
-  const TAG = /^--\[\[[\w.+-]+\/[\w.+-]+; name="(.*)"\]\[base64\]\]$/;
-  const TAG_IN = /--\[\[[\w.+-]+\/[\w.+-]+; name="(.*?)"\]\[base64\]\]/; // 行の中のどこかにあるもの
+  const TAG_IN = /--\[\[[\w.+-]+\/[\w.+-]+; name="((?:(?!"\]\[base64\]\]).)*)"\]\[base64\]\]/; // 行の中のどこかにあるもの (続けて 2 つあれば、別々に当たる)
+  const TAG = new RegExp(`^${TAG_IN.source}$`);
   const isTag = (line, plain = []) => TAG.test(line) && !plain.includes(line);
   const MIME = {
     txt: 'text/plain', csv: 'text/csv', html: 'text/html', htm: 'text/html', md: 'text/markdown', ics: 'text/calendar',
@@ -81,8 +81,10 @@ const exmDraft = (() => {
     const bad = all.find((l, i) => !body.includes(l) || all.indexOf(l) !== i);
     if (bad) return { reason: 'misplaced', name: bad.match(TAG)[1] };
     for (const line of text.split('\n')) {
-      const m = !TAG.test(line) && line.match(TAG_IN);
-      if (m && !plain.some((p) => p.includes(m[0]))) return { reason: 'misplaced', name: m[1] };
+      if (TAG.test(line)) continue;
+      for (const [tag, name] of line.matchAll(new RegExp(TAG_IN, 'g'))) {
+        if (!plain.some((p) => p.includes(tag))) return { reason: 'misplaced', name };
+      }
     }
     return null;
   }
@@ -268,6 +270,9 @@ const exmDraft = (() => {
       good = { value: v, start: s, end: en };
       const type = e.inputType;
       edit = type.startsWith('history') ? null : replaced(s, en); // 元に戻す・やり直すは、前にあった文に戻るだけ
+      // input は、来るならこの関数のすぐ後。来ないとき (文末の Delete など) に残すと、次の切り取り (execCommand は
+      // beforeinput を起こさない) を、古い範囲で確かめてしまう
+      setTimeout(() => (edit = null));
       let ins = '';
       if (type.startsWith('insert')) {
         if (type === 'insertLineBreak' || type === 'insertParagraph') ins = '\n';
@@ -293,10 +298,6 @@ const exmDraft = (() => {
         else if (back) s = s === lineStart ? Math.max(0, s - 1) : lineStart; // 単語・行の削除は、多めに見積もる
         else en = en === lineEnd ? Math.min(v.length, en + 1) : lineEnd;
       } else if (!type.startsWith('delete')) return;
-      // 消すものがないと (文末の Delete など) input は来ない。残すと、次の切り取り (execCommand は beforeinput を起こさない) を、
-      // 古い範囲で確かめてしまう
-      const mine = edit;
-      setTimeout(() => edit === mine && (edit = null));
       const why = damage(v, s, en, ins, plain());
       if (why) {
         // 変換中の入力は止められないので、入った後で戻す (知らせるのもそのとき)

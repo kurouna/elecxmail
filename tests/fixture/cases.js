@@ -7720,6 +7720,39 @@
         await u.answer('y');
         await until(() => window.FX.sent === 1, 6000, () => `sent (${u.echo()})`);
       });
+      // もともと本文にあったタグ (送ってよい) の後ろに、添付のタグがつながった行。old: もとの行
+      for (const [how, old] of [['quoted', `> ${tag('old.txt')}`], ['bare', tag('old.txt')]])
+        add(`a tag line joined to a ${how} tag of the mail itself is found, and can be split off`, '', async (u) => {
+          window.FX.composeHtml = (ed) => (ed.innerHTML = `<div>${old.replace('>', '&gt;')}</div>`);
+          const area = await u.open();
+          await attachAs(u, mk('a.txt'));
+          const line = tag('a.txt');
+          setText(area, area.value.replace('To: \n', 'To: alice@example.com\n').replace(`${line}\n`, '').replace(old, old + line));
+          cc('c', area);
+          await until(() => u.echo() === t('tagMisplaced', 'a.txt') || u.prompt(), 3000, () => u.echo());
+          eq(u.prompt(), '', 'not asked');
+          const p = area.value.indexOf(line);
+          area.focus();
+          area.setSelectionRange(p, p);
+          u.win().document.execCommand('insertText', false, '\n');
+          ok(area.value.includes(`${old}\n${line}`), `split (${u.echo()})`);
+          let body = '';
+          $('.compose .aoO').addEventListener('click', () => (body = `${chips()}|${composeBody().innerText}`), true);
+          cc('c', area);
+          await u.answer('y');
+          await until(() => window.FX.sent === 1, 6000, () => `sent (${u.echo()})`);
+          ok(body.startsWith('a.txt|') && body.includes(old) && !body.includes(line), body);
+        });
+      // 内容の分からない入力や、消す・入れる以外の入力も、input が来ないことがある
+      for (const type of ['insertFromPaste', 'insertFromDrop', 'formatBold'])
+        add(`an input that came to nothing (${type}) does not stop the next cut`, '', async (u) => {
+          const area = await u.open();
+          await attachAs(u, mk('a.txt'));
+          area.setSelectionRange(area.value.length, area.value.length);
+          ok(!typed(area, type), 'not refused');
+          await sleep(50);
+          cut(u, tag('a.txt'));
+        });
       add('attaching while the cursor is in the headers leaves it there', '', async (u) => {
         const area = await u.open();
         setText(area, `${area.value}${'line\n'.repeat(80)}`);
