@@ -11,11 +11,18 @@ const EXM_DEFAULTS = {
   htmlDark: false, // 暗いテーマでは HTML メールも色を反転して暗くする
 };
 
-// 数の設定の範囲 [最小, 最大]。content (欄の大きさを変える操作) と options (入力欄) で共有する
+// 数の設定の範囲 [最小, 最大]
 const EXM_LIMITS = {
   fontSize: [10, 24],
   folderWidth: [16, 60],
   summaryHeight: [15, 85],
+};
+
+// 数の設定 key の値 v を範囲に収める。空や数でないものは既定値、0 は最小の値。content (欄の大きさを変える操作) と options (入力欄) で共有する
+const exmClamp = (key, v) => {
+  const [min, max] = EXM_LIMITS[key];
+  const n = v == null || v === '' || Number.isNaN(Number(v)) ? EXM_DEFAULTS[key] : Math.round(Number(v));
+  return Math.min(max, Math.max(min, n));
 };
 
 // 暗いテーマで出すか (auto は OS の設定に合わせる)

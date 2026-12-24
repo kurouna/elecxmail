@@ -563,15 +563,9 @@
   // ---------- 欄の幅と高さ ----------
   //  境目のドラッグと、Emacs の C-x } / C-x { / C-x ^ で変える。変えた値は設定に保存する
 
-  const clampLayout = (key, v) => {
-    const [min, max] = EXM_LIMITS[key];
-    const n = v == null || v === '' || Number.isNaN(Number(v)) ? EXM_DEFAULTS[key] : Math.round(Number(v)); // 0 は最小の大きさにする
-    return Math.min(max, Math.max(min, n));
-  };
-
   let layoutTimer = 0;
   function setLayout(partial, report = false) {
-    for (const [k, v] of Object.entries(partial)) settings[k] = clampLayout(k, v);
+    for (const [k, v] of Object.entries(partial)) settings[k] = exmClamp(k, v);
     applySettings();
     if (report) echo(t('layoutSize', String(settings.folderWidth), String(settings.summaryHeight)));
     // 保存はまとめて (ドラッグ中に何度も書き込まない)
@@ -659,9 +653,9 @@
     if (helpWin && !helpWin.closed) helpWin.document.documentElement.dataset.theme = ui.root.dataset.theme;
     // 「Gmail を開いたら表示する」をオフにしたら、戻るためのボタンも出さない (` かツールバーのボタンで出せる)
     ui.pill.hidden = !settings.enabled;
-    ui.root.style.setProperty('--exm-size', `${clampLayout('fontSize', settings.fontSize)}px`);
-    ui.root.style.setProperty('--exm-folder-width', `${clampLayout('folderWidth', settings.folderWidth)}ch`);
-    ui.root.style.setProperty('--exm-summary', `${clampLayout('summaryHeight', settings.summaryHeight)}%`);
+    ui.root.style.setProperty('--exm-size', `${exmClamp('fontSize', settings.fontSize)}px`);
+    ui.root.style.setProperty('--exm-folder-width', `${exmClamp('folderWidth', settings.folderWidth)}ch`);
+    ui.root.style.setProperty('--exm-summary', `${exmClamp('summaryHeight', settings.summaryHeight)}%`);
   }
 
   // 2 つ以上のキーで 1 つの操作になるもの (m d、C-u a、C-x } など) の途中の状態を消す
@@ -1397,6 +1391,7 @@
   function displayCurrent() {
     const r = state.rows[state.rowCur];
     if (!r) return;
+    if (state.view === 'help') ui.message.buf.replaceChildren(); // メールが開くまで、キーの一覧を残さない
     state.view = 'message';
     state.shownId = r.id;
     state.loadingId = r.id;
@@ -1639,12 +1634,14 @@
     else renderSummary();
   }
 
-  // カーソルの行について聞いて、答えてから done を呼ぶとき: 聞いている間にその行が一覧から消えていたら、呼ばずに知らせる
+  // カーソルの行について聞いて、答えてから done を呼ぶとき: 聞いている間にその行が一覧から消えたり、
+  // 別の一覧へ移ったりしていたら (移った先に同じメールがあっても)、呼ばずに知らせる
   // (カーソルは同じ番号の行に残るので、そのまま続けると、繰り上がった別のメールが対象になる)
   function onSameRow(done) {
     const ref = rowRef(state.rows[state.rowCur]);
+    const folder = state.listFolder;
     return (...args) => {
-      const r = state.rows.find((x) => x.id === ref.id) || movedRow(state.rows, ref.tid, ref.known);
+      const r = parseHash().folder === folder && state.listFolder === folder && (state.rows.find((x) => x.id === ref.id) || movedRow(state.rows, ref.tid, ref.known));
       if (!r) return echo(t('noTarget'), 'exm-warn');
       state.rowCur = state.rows.indexOf(r);
       return done(...args);
@@ -2811,8 +2808,8 @@
 
   // 行 (ids) を 1 つずつ、もうその状態ならそのままにし、違えばボタンを押して変わったのを確かめる。
   // C-g で残りをやめる。済んだ行の * は外す (Wanderlust と同じ)。
-  // 分割表示でない Gmail でスレッドを開いていたら、一覧に戻って行い、スレッドに戻る
-  async function flagRows(ids, flag) {
+  // 分割表示でない Gmail でスレッドを開いていたら、一覧に戻って行い、スレッドに戻る。folder: ids を選んだ一覧
+  async function flagRows(ids, flag, folder = state.listFolder) {
     if (state.busy) return echo(t('marksBusy'), 'exm-warn');
     const { is, button, label } = FLAGS[flag];
     const now = (id) => {
@@ -2834,8 +2831,8 @@
       for (const id of ids) {
         if ((cancelled = state.cancel)) break;
         const r = now(id);
-        // Gmail の画面が別の一覧に変わっていたら押さない
-        const btn = r && parseHash().folder === state.listFolder && button(findRowEl(id));
+        // Gmail の画面が別の一覧に変わっていたら押さない (途中で移ると state.listFolder も変わるので、始めの一覧と比べる)
+        const btn = r && parseHash().folder === folder && button(findRowEl(id));
         if (btn && !is(r)) {
           press(btn);
           await waitFor(() => is(now(id) || r), 3000);
@@ -2870,7 +2867,8 @@
   function readAll() {
     const ids = state.rows.filter((r) => r.unread).map((r) => r.id);
     if (!ids.length) return echo(t('noUnread'));
-    ask(t('askReadAll', String(ids.length)), () => flagRows(ids, 'read'));
+    const folder = state.listFolder;
+    ask(t('askReadAll', String(ids.length)), () => flagRows(ids, 'read', folder));
   }
 
   // m ! / m R / m $: * の行をまとめて

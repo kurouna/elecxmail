@@ -6971,6 +6971,61 @@
             eq(window.FX.snoozed.length, 0, 'nothing snoozed');
           }),
         ),
+        // t03 には「仕事」が付いているので、移った先の一覧にもある
+        ...[['o', () => LB().travel], ['O', () => LB().travel], ['Z', () => '9:00'], ['z', () => '9:00']].map(([k, v]) =>
+          add(`${k} stops when Gmail goes to another list while typing`, '', async () => {
+            cursorTo(2);
+            keys(k);
+            const input = await until(() => $('.exm-echo input'), 1000, 'prompt');
+            await labelView(LB().work);
+            await until(() => $('[role=main] tr.zA[data-id="t03"]'), 1000, 'the same mail');
+            await sleep(200);
+            input.value = v();
+            key('Enter', {}, input);
+            await until(() => echo().includes(t('noTarget')), 4000, () => echo());
+            eq(tmarks().join('').trim(), '', 'no marks');
+            eq(window.FX.snoozed.length, 0, 'nothing snoozed');
+          }),
+        ),
+        ...[['while it runs', 'readdelay=400'], ['before the answer', '']].map(([when, query]) =>
+          add(`c stops when Gmail goes to another list ${when}`, query, async () => {
+            const unread = () => window.FX.data.rows.filter((r) => r.unread).length;
+            const n = unread();
+            keys('c');
+            await until(() => $('.exm-echo input'), 1000, 'question');
+            if (!query) location.hash = '#sent';
+            await sleep(query ? 0 : 400);
+            answer('y');
+            await sleep(100);
+            if (query) location.hash = '#sent';
+            await until(() => echo().includes('%') === false && $('.exm-echo').classList.contains('exm-warn'), 12000, () => echo());
+            ok(unread() >= n - 1, `${n} -> ${unread()}`);
+          }),
+        ),
+        add('opening a mail from the key list takes the list away at once', 'opendelay=800', async () => {
+          const buf = $('.exm-message-buf');
+          keys('?');
+          ok(buf.textContent.includes(t('helpTitle')), 'the key list');
+          keys('Enter');
+          await sleep(100);
+          ok(!buf.textContent.includes(t('helpTitle')), 'gone');
+          ok(!buf.textContent.includes(t('noThread')), 'no guide while it opens');
+          await until(() => hdr('From'), 3000, 'the mail');
+        }),
+        add('options: 0 gives the smallest number, and an empty box the default', '', async () => {
+          const o = await optionsPage({}, { grant: false });
+          for (const [id, min] of [['fontSize', 10], ['folderWidth', 16], ['summaryHeight', 15]]) {
+            const e = o.doc.getElementById(id);
+            const def = Number(e.value);
+            for (const [v, want] of [['0', min], ['', def], ['-5', min], ['999', Number(e.max)]]) {
+              e.value = v;
+              e.dispatchEvent(new Event('change'));
+              eq(Number(e.value), want, `${id} ${JSON.stringify(v)} shown`);
+              await sleep(10);
+              eq(o.saved[id], want, `${id} ${JSON.stringify(v)} saved`);
+            }
+          }
+        }),
         add('another mail of the same thread with the same subject is shown from its top', 'twin=1', async () => {
           const buf = $('.exm-message-buf');
           cursorTo(1);

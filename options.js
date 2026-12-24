@@ -10,8 +10,7 @@ document.getElementById('appName').textContent = APP_NAME;
 function read(el) {
   if (el.type === 'checkbox') return el.checked;
   if (el.type === 'number') {
-    const [min, max] = EXM_LIMITS[el.id];
-    const n = Math.min(max, Math.max(min, Math.round(Number(el.value)) || EXM_DEFAULTS[el.id]));
+    const n = exmClamp(el.id, el.value);
     el.value = n; // 範囲外の入力は直して見せる
     return n;
   }
