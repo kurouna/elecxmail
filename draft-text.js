@@ -166,24 +166,26 @@ const exmDraft = (() => {
     let sep = lines.indexOf(SEP);
     if (sep < 0) sep = lines.findIndex((l) => l === '');
     if (sep < 0) sep = lines.length;
-    const hd = { to: '', cc: '', bcc: '', subject: '' };
+    // 同じ項目の行が並んでいれば、宛先はすべて合わせ、件名は空でない最後のものを使う
+    const hd = { __proto__: null, to: [], cc: [], bcc: [], subject: [] };
     let last = '';
     for (const line of lines.slice(0, sep)) {
       const m = line.match(/^([A-Za-z-]+):\s?(.*)$/);
-      if (m && Object.hasOwn(hd, m[1].toLowerCase())) {
+      if (m) {
         last = m[1].toLowerCase();
-        hd[last] = m[2];
-      } else if (last && /^\s/.test(line)) hd[last] += ' ' + line.trim(); // 折り返した行
+        hd[last]?.push(m[2]);
+      } else if (hd[last]?.length && /^\s/.test(line)) hd[last].push(`${hd[last].pop()} ${line.trim()}`); // 折り返した行
     }
     const addrs = (v) => {
       const seen = new Set();
-      return splitAddrs(v)
+      return v
+        .flatMap(splitAddrs)
         .map((a) => a.trim())
         .filter(Boolean)
         .map((a) => (a.match(/<([^>]+)>/)?.[1] || a).trim())
         .filter((a) => !seen.has(a.toLowerCase()) && seen.add(a.toLowerCase()));
     };
-    return { to: addrs(hd.to), cc: addrs(hd.cc), bcc: addrs(hd.bcc), subject: hd.subject.trim(), body: lines.slice(sep + 1).filter((l) => !isTag(l, plain)).join('\n') };
+    return { to: addrs(hd.to), cc: addrs(hd.cc), bcc: addrs(hd.bcc), subject: hd.subject.map((s) => s.trim()).filter(Boolean).at(-1) || '', body: lines.slice(sep + 1).filter((l) => !isTag(l, plain)).join('\n') };
   }
 
   // 1 行に収めるために、長い一覧の終わりを省く (絵文字などの途中では切らない)
@@ -220,7 +222,7 @@ const exmDraft = (() => {
   }
 
   // 項目 name へ移る先 { at, text, point }。at に text を入れて ('' なら入れない) point へ動く。
-  //  あれば項目の終わり (折り返した行も含む。同じ項目が並ぶときは、送るときに使う最後のもの)、なければ To、Cc、Bcc、Subject の順になる所に足す
+  //  あれば項目の終わり (折り返した行も含む。同じ項目が並ぶときは最後のもの)、なければ To、Cc、Bcc、Subject の順になる所に足す
   const FIELDS = [...ADDRESS_FIELDS, 'subject'];
   function fieldPlace(value, name) {
     const ends = {};

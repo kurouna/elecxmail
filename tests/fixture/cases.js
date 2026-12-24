@@ -7012,6 +7012,42 @@
           ok(!buf.textContent.includes(t('noThread')), 'no guide while it opens');
           await until(() => hdr('From'), 3000, 'the mail');
         }),
+        add('repeated To, Cc and Bcc lines are put together, and the last Subject with text is used', 'dw=1', async () => {
+          await winDraft();
+          const { parse, checkSend } = W().eval('exmDraft');
+          for (const [head, want] of [
+            ['To: a@x.com\nTo: b@x.com\nCc: c@x.com\nCc: d@x.com\nBcc: e@x.com\nBcc: f@x.com\nSubject: one\nSubject: two', 'a@x.com,b@x.com|c@x.com,d@x.com|e@x.com,f@x.com|two'],
+            ['To: a@x.com\nTo: \nSubject: s', 'a@x.com|||s'], // 空の行
+            ['To: \nCc: c@x.com\nTo: a@x.com\ncc:\nSubject: s', 'a@x.com|c@x.com||s'], // 離れた行
+            ['To: a@x.com,\nTo: A@x.com, b@x.com,\n c@x.com\nSubject: s', 'a@x.com,b@x.com,c@x.com|||s'], // 重なりと折り返し
+            ['To: "Doe, J <a@x.com>\nTo: b@x.com, c@x.com\nSubject: s', 'a@x.com,b@x.com,c@x.com|||s'], // 閉じていない引用符は、その行だけ
+            ['To: a@x.com\nSubject: one\nSubject: two\nCc: \nSubject: ', 'a@x.com|||two'], // 貼り付けたヘッダーの下に、元の空の行が残った
+            ['To: a@x.com\nSubject: \n  folded\nSubject:   ', 'a@x.com|||folded'],
+            ['To: a@x.com\nSubject: \nSubject:', 'a@x.com|||'],
+            ['To: a@x.com\nConstructor: x\n y\nSubject: s', 'a@x.com|||s'],
+            ['To: a@x.com\nX-Memo: hi\n more\nSubject: s', 'a@x.com|||s'], // 知らない項目の折り返しは、宛先に入れない
+          ]) {
+            const text = `${head}\n${SEP}\nbody\n`;
+            const v = parse(text);
+            eq([v.to, v.cc, v.bcc, v.subject].join('|'), want, JSON.stringify(head));
+            eq(checkSend(text, null).to, [...v.to, ...v.cc, ...v.bcc].join(', '), 'question before sending');
+          }
+        }),
+        ...['', 'dw=1'].map((query) =>
+          add(`repeated To lines are all copied to Gmail (${query})`, query, async () => {
+            const area = query ? await winDraft() : await newDraft();
+            area.value = area.value.replace(/^To:.*$/m, 'To: a@example.com\nTo: b@example.com\nSubject: pasted\nTo: ');
+            area.dispatchEvent(new Event('input'));
+            area.focus();
+            key('x', { ctrlKey: true }, area);
+            key('s', { ctrlKey: true }, area);
+            const said = () => (query ? w$ : $)('.exm-echo').textContent;
+            await until(() => said().includes(t('draftSaved')) || said().includes(t('pushMismatch')), 6000, said);
+            ok(said().includes(t('draftSaved')), said());
+            eq(recipients().join(), 'a@example.com,b@example.com', 'recipients');
+            eq($('.compose input[name="subjectbox"]').value, 'pasted', 'subject');
+          }),
+        ),
         add('options: the number boxes say their range and default', '', async () => {
           const o = await optionsPage({}, { grant: false });
           for (const [id, min, max, def] of [['fontSize', 10, 24, 14], ['folderWidth', 16, 60, 28], ['summaryHeight', 15, 85, 38]]) {
