@@ -1394,7 +1394,7 @@
       name: 'marks: C-g during x from the leave-folder question stays in the folder',
       query: 'slow=500',
       async run() {
-        keys('d d');
+        keys('d d e'); // d は 2 通まとめて消える。残るのは e
         $$('.exm-folder-buf [data-i]')[3].click();
         await until(() => $('.exm-echo input'), 2000, 'question');
         answer('y');
@@ -1403,7 +1403,7 @@
         await sleep(1500);
         eq(location.hash, '', 'hash');
         eq(echo(), t('quit'), 'echo');
-        ok($$('.exm-summary-buf .exm-tmark').some((e) => e.textContent === 'd'), 'remaining mark kept');
+        ok($$('.exm-summary-buf .exm-tmark').some((e) => e.textContent === 'o'), 'remaining mark kept');
       },
     },
     {
@@ -6733,6 +6733,112 @@
         eq(window.FX.acted.join(','), 'bru:t01,bru:t02,brq:t03', 'acted');
       },
     },
+    // ---- x でまとめて削除・アーカイブする (Gmail のツールバー) ----
+    ...(() => {
+      const bulk = () => window.FX.bulk.join(' ');
+      const checked = () => $$('[role=main] tr.zA [role=checkbox][aria-checked=true]').map((e) => e.closest('tr').dataset.id).join();
+      // サマリの行の数が変わるたびに書きとめる
+      const watch = () => {
+        const seen = [lines().length];
+        new MutationObserver(() => lines().length !== seen.at(-1) && seen.push(lines().length)).observe($('.exm-summary-buf'), { childList: true, subtree: true });
+        return seen;
+      };
+      const finished = () => until(() => echo().includes(t('done')), 6000, () => `done (${echo()})`);
+      const add = (name, query, run) => ({ name: `bulk: ${name}`, query, run });
+      return [
+        add('several d are one press in Gmail, and the list changes once', '', async () => {
+          const seen = watch();
+          keys('d d d x');
+          await finished();
+          eq(bulk(), 'trash:t01,t02,t03', 'one press');
+          eq(seen.join(), '14,11', 'the list');
+          ok(!echo().includes(t('undoLastOnly')), `one operation, one undo (${echo()})`);
+          eq(tmarks().join('').trim(), '', 'no marks');
+        }),
+        add('d, o %trash, e and o to a label: one press for each kind, and the list changes once', 'slow=150', async () => {
+          const seen = watch();
+          keys('d e');
+          await refile('%trash');
+          keys('e');
+          await refile(`%${LB().work}`);
+          keys('x');
+          await finished();
+          eq(bulk(), 'trash:t01,t03 archive:t02,t04', 'presses');
+          eq(window.FX.moved.join(' '), `${LB().work}:t05`, 'moved');
+          eq(seen.join(), '14,9', 'the list');
+          ok(echo().includes(t('undoLastOnly')), `undo note (${echo()})`);
+        }),
+        add('the list changes once also when the mails go one by one', 'nobar=1&slow=200', async () => {
+          const seen = watch();
+          keys('d d d x');
+          await sleep(300);
+          eq(seen.join(), '14', 'not yet');
+          await finished();
+          eq(seen.join(), '14,11', 'the list');
+        }),
+        add('a single mail uses the button of its row, and leaves the checks of the user alone', '', async () => {
+          $$('[role=main] tr.zA [role=checkbox]')[4].click();
+          keys('d x');
+          await finished();
+          eq(bulk(), '', 'no toolbar');
+          eq(window.FX.acted.join(), 'bru:t01', 'acted');
+          eq(checked(), 't05', 'still checked');
+        }),
+        add('a row that the user checked in Gmail is not taken along', '', async () => {
+          $$('[role=main] tr.zA [role=checkbox]')[4].click();
+          keys('d d x');
+          await finished();
+          eq(bulk(), 'trash:t01,t02', 'only the marked ones');
+          ok(window.FX.rowEl('t05'), 'still there');
+        }),
+        add('it waits until the button can be pressed', 'bardelay=500', async () => {
+          keys('e e x');
+          await finished();
+          eq(bulk(), 'archive:t01,t02', 'archived together');
+        }),
+        add('a hidden button works too', 'barhidden=1', async () => {
+          keys('d d x');
+          await finished();
+          eq(bulk(), 'trash:t01,t02', 'together');
+        }),
+        ...[['there is no button', 'nobar=1'], ['the button says something else', 'barlabel=1'], ['the button stays disabled', 'bardelay=60000']].map(([why, query]) =>
+          add(`when ${why}, the mails go one by one`, query, async () => {
+            keys('d d e x');
+            await finished();
+            eq(bulk(), '', 'the toolbar is not used');
+            eq(window.FX.acted.join(), 'bru:t01,bru:t02,brq:t03', 'one by one');
+            eq(checked(), '', 'no check is left');
+          }),
+        ),
+        add('with a mail open, only the marked mails go', '', async () => {
+          cursorTo(5);
+          keys('SPC');
+          await until(() => hdr('From'), 3000, 'open');
+          cursorTo(0);
+          keys('d');
+          cursorTo(1);
+          keys('d x');
+          await finished();
+          eq(bulk(), 'trash:t01,t02', 'not the open one');
+        }),
+        add('when the button does nothing, it is told, the marks stay and no check is left', 'bardead=1', async () => {
+          keys('d d x');
+          await until(() => echo().includes(t('execFailed', '2')), 14000, () => `told (${echo()})`);
+          eq(window.FX.acted.length, 0, 'nothing');
+          eq(tmarks().slice(0, 2).join(''), 'dd', 'marks');
+          eq(checked(), '', 'checks');
+        }),
+        add('C-g after the press: what went is gone, the rest keeps its marks, and the list is up to date', 'slow=600', async () => {
+          keys('d d e e x');
+          await until(() => bulk(), 3000, 'pressed');
+          key('g', { ctrlKey: true });
+          await until(() => echo().includes(t('quit')), 5000, () => echo());
+          eq(bulk(), 'trash:t01,t02', 'only the first group');
+          await until(() => lines().length === 12, 2000, () => lines().length);
+          eq(tmarks().slice(0, 2).join(''), 'oo', 'the marks that are left');
+        }),
+      ];
+    })(),
     {
       name: 'regression: A opens a draft with "> " quotes',
       async run() {

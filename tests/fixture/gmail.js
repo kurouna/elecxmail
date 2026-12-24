@@ -52,6 +52,11 @@
 //   lateinbox=ms     ゴミ箱の「移動」のメニューは、受信トレイのない項目で開き、ms 後に受信トレイを加えて並べ直す。
 //                    その前に入れた文字での絞り込みは消える (実際の Gmail。既定 100)
 //   opendelay=ms     行を押してから、スレッドが開くまでの時間 (既定 0)
+//   nobar=1          ツールバーに「削除」「アーカイブ」がない
+//   barlabel=1       ツールバーの「削除」「アーカイブ」が「完全に削除」になっている
+//   bardelay=ms      行にチェックを入れてから、ツールバーのボタンが押せるようになるまでの時間 (実際の Gmail の「アーカイブ」。既定 40)
+//   barhidden=1      行にチェックを入れても、ツールバーの「削除」「アーカイブ」が隠れたまま (押せば効く)
+//   bardead=1        ツールバーの「削除」「アーカイブ」を押しても、何も起きない
 //   checkdelay=N     行のチェックは押すとすぐ変わるが、aria-checked に出るのは N ms 後
 //   moredeaf=1       「その他」のメニューが Escape で閉じない (「ラベルを付ける」のサブメニューは閉じる)
 //   mixedtrue=1      ラベルの付いた行と付いていない行が混ざっていても、aria-checked を true にする
@@ -282,7 +287,35 @@
   new MutationObserver(() => {
     nuBtn.style.display = threadPane.childElementCount ? 'none' : '';
   }).observe(threadPane, { childList: true });
-  const toolbar = el('div', { class: 'G-atb' }, nuBtn, moveBtn, nvBtn, moreBtn);
+  // 「アーカイブ」と「削除」。チェックした行があるときだけ見えて、すべてに一度に効く (実際の Gmail で調べた形)。
+  // チェックがなければ、開いているスレッドに効く
+  fx.bulk = [];
+  const barBtn = (cls, kind) => {
+    const text = q.get('barlabel') ? (lang === 'ja' ? '完全に削除' : 'Delete forever') : L[kind];
+    const b = el('div', { role: 'button', class: `T-I ${cls}`, 'aria-label': text, 'data-tooltip': text });
+    b.addEventListener('click', () => {
+      if (b.getAttribute('aria-disabled') === 'true' || q.get('bardead')) return;
+      const rows = checkedRows();
+      if (!rows.length) return threadPane.childElementCount && fx.bulk.push(`${kind}:thread`);
+      fx.bulk.push(`${kind}:${rows.map((tr) => tr.dataset.id).join(',')}`);
+      for (const tr of rows) fx.acted.push(`${kind === 'trash' ? 'bru' : 'brq'}:${tr.dataset.id}`);
+      removeRows(rows, slow);
+      if (!slow) syncBar();
+    });
+    return b;
+  };
+  const barBtns = q.get('nobar') ? [] : [barBtn('lR', 'archive'), barBtn('nX', 'trash')];
+  const barBox = el('div', { class: 'G-Ni' }, ...barBtns);
+  let barTimer = 0;
+  const syncBar = () => {
+    barBox.style.display = checkedRows().length && !q.get('barhidden') ? '' : 'none';
+    clearTimeout(barTimer);
+    for (const b of barBtns) b.setAttribute('aria-disabled', 'true');
+    barTimer = setTimeout(() => barBtns.forEach((b) => b.setAttribute('aria-disabled', 'false')), Number(q.get('bardelay') || 40));
+  };
+  syncBar();
+  new MutationObserver(syncBar).observe(tbody, { subtree: true, attributeFilter: ['class'] }); // チェックで x7 の class が変わる
+  const toolbar = el('div', { class: 'G-atb' }, barBox, nuBtn, moveBtn, nvBtn, moreBtn);
 
   // ---- 「新しいラベル」のダイアログ (新規作成を選ぶと開く。実際の Gmail で調べた形) ----
   //  名前の欄には絞り込みの文字が入っている。「作成」でラベルができ、then(name) で移動 / 付ける

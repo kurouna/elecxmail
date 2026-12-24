@@ -852,6 +852,7 @@
   }
 
   function renderSummary() {
+    if (state.holdList) return; // x の途中。終わったら execMarks が描く
     if (state.draft?.list) return renderCompletions(state.draft.list);
     const { buf } = ui.summary;
     if (!state.rows.length) {
@@ -885,6 +886,7 @@
   }
 
   function renderSummaryMode() {
+    if (state.holdList) return;
     // Wanderlust のサマリのモード行 "%f {%t}(%n/%u/%a)" に合わせる。
     //  {T} はスレッドで表示 (Gmail のスレッド表示)、{S} は 1 通ずつ。新着 (%n) は Gmail にないので 0。
     //  全数 (%a) は Gmail の「1–50 / 1,234」の件数。分からないときは *
@@ -1882,9 +1884,10 @@
   // 行 ids にチェックを入れて act() で操作し、行が一覧から消えるのを待つ。act() はできたら true、C-g なら null、だめなら理由の文言を返す。
   //  1. Gmail でチェックの入っている行は、利用者が入れたものも外す (ツールバーはチェックの入った行すべてに効くため。戻さない)
   //  2. 対象の行にチェックを入れ、チェックの入った行が対象とちょうど同じか確かめる (違えば何も押さない)
+  //  act() が BY_ROW を返したときや、押す前にやめたときは acted が偽 (1 行ずつやり直してよい)。
   //  stay: 行が消えない操作 (ラベルを付ける)。act() が true なら、行が消えるのを待たずにできたことにする。
   //  終わったらメニューを閉じ、自分で入れたチェックを外す (行が消える操作でできたときは、行と一緒に消える)。
-  //  返すのは { done: できた行の ID, reason, cancelled }
+  //  返すのは { done: できた行の ID, reason, cancelled, acted: Gmail で操作したか }
   //  行は要素ではなく ID でそのつど探す (Gmail が一覧を描き直すと、行の要素が入れ替わるため)。
   //  Gmail で操作する前にやめたときは、どの行もできていない (行が見えなかっただけで、できたことにしない)
   async function onChecked(ids, act, { stay = false } = {}) {
@@ -1909,7 +1912,7 @@
       const done = !acted ? new Set() : stay ? new Set(reason === '' ? ids : []) : gone();
       // 一覧から消えた行は、メッセージ欄に出しているものでなくなる (actOnRow と同じ)
       if (!stay && done.has(state.shownId)) state.shownId = '';
-      return { done, reason: reason || '', cancelled: reason === null };
+      return { done, reason: reason || '', cancelled: reason === null, acted };
     };
     const els = ids.map(findRowEl);
     if (els.some((el) => !el || !shown(el) || !rowBox(el))) return end(t('noTarget'));
@@ -1926,6 +1929,29 @@
     // (ゴミ箱から戻すときは、実際の Gmail で 3 秒を超えることがあった)
     for (let i = 0; i < 100 && gone().size < ids.length; i++) await sleep(100);
     return end(gone().size === ids.length ? '' : state.cancel ? null : t('notGone'));
+  }
+
+  // チェックした行 ids を、ツールバーの「削除」(kind が trash) か「アーカイブ」で、まとめて操作する。押せなければ BY_ROW (何もしていない)。
+  // ボタンは、行にチェックを入れるまで隠れている。隠れたままでも押せば効くが、チェックがないと開いているスレッドに効くので、
+  // 押す直前にもチェックを確かめる。文言も、「完全に削除」などでないことを確かめる。
+  // 「アーカイブ」は、チェックを入れてから数十 ms の間は aria-disabled で、押しても何も起きない (実際の Gmail で確かめた)
+  const BY_ROW = Symbol('by row');
+  async function pressBar(ids, kind) {
+    const button = () => {
+      const bar = findRowEl(ids[0])?.closest('[role="main"]');
+      const all = bar ? [...bar.querySelectorAll(`.G-atb [role="button"].${kind === 'trash' ? 'nX' : 'lR'}`)].filter((b) => isLabel(b, kind)) : [];
+      return all.find(shown) || (all.length === 1 ? all[0] : null);
+    };
+    if (!button()) return BY_ROW;
+    const btn = await waitFor(() => {
+      const b = button();
+      return b && b.getAttribute('aria-disabled') !== 'true' ? b : null;
+    }, 2000);
+    if (state.cancel) return null;
+    if (!btn || checkedIds().sort().join('\n') !== [...ids].sort().join('\n')) return BY_ROW;
+    press(btn);
+    gmailOps++;
+    return true;
   }
 
   // 「移動」のメニューで、ラベル name へ移す。絞り込み欄に名前を入れ、title がちょうど同じ項目が選ばれているときだけ Enter を送る
@@ -2205,6 +2231,9 @@
     let reason = ''; // できなかった理由 (Gmail のエラーなど)
     const ops0 = gmailOps; // Gmail で行った操作の数を数え始める (C-/ で戻せるのは最後の 1 つだけ)
     let batched = false;
+    state.holdList = true; // 一覧は 1 通ずつ減らさず、終わってから一度に描き直す
+    // Gmail の「削除」にする印 (d と o %trash)。まとめて 1 回で済むように、o のものも d と一緒に行う
+    const trashed = (m) => m.mark === 'd' || (m.mark === 'o' && m.dest === '#trash');
     // ツールバーでまとめて行う印: ラベルへの refile、ゴミ箱から受信トレイに戻す refile、ラベルの一覧の %all への refile (ラベルを外す)、O (ラベルを付ける)
     const viaToolbar = (mark, m) => mark === 'O' || (mark === 'o' && (isLabelDest(m.dest) || m.dest === '#inbox' || (m.dest === '#all' && viewLabel())));
     const toolbarAct = (mark, dest, rows, create) => () =>
@@ -2212,7 +2241,7 @@
     try {
       await showList();
       for (const mark of ['d', 'o', 'O', 'z']) {
-        const list = todo.filter(([, m]) => m.mark === mark);
+        const list = todo.filter(([, m]) => (trashed(m) ? 'd' : m.mark) === mark);
         if (!list.length) continue;
         label = t({ d: 'disposing', o: 'refiling', O: 'copying', z: 'snoozing' }[mark]);
         echo(label);
@@ -2251,12 +2280,26 @@
           if (res.reason) reason = res.reason;
         }
         if (cancelled) break;
-        for (const [id, m] of list) {
-          if (viaToolbar(mark, m)) continue;
+        const kind = mark === 'd' ? 'trash' : 'archive';
+        // Gmail の画面が別の一覧に変わっていたり、ここでは付けられない印だったりしたら実行しない
+        const refused = (m) => parseHash().folder !== state.listFolder || !!markRefused(m.mark, m.dest);
+        let rest = list.filter(([, m]) => !viaToolbar(mark, m));
+        // 削除とアーカイブは、2 行以上ならツールバーでまとめて行う。ツールバーが使えなければ、下で 1 行ずつ行う
+        const ids = mark === 'z' ? [] : rest.filter(([, m]) => !refused(m)).map(([id]) => id);
+        if (ids.length > 1 && !state.cancel) {
+          const res = await onChecked(ids, () => pressBar(ids, kind));
+          if (res.acted) {
+            batched = true;
+            for (const id of res.done) state.marks.delete(id);
+            failed += ids.length - res.done.size;
+            if (res.reason) reason = res.reason;
+            rest = rest.filter(([id]) => !ids.includes(id));
+          }
+          if ((cancelled = res.cancelled)) break;
+        }
+        for (const [id, m] of rest) {
           if ((cancelled = state.cancel)) break;
-          const kind = mark === 'd' || m.dest === '#trash' ? 'trash' : 'archive';
-          // Gmail の画面が別の一覧に変わっていたり、ここでは付けられない印だったりしたら実行しない
-          if (parseHash().folder !== state.listFolder || markRefused(mark, m.dest)) failed++;
+          if (refused(m)) failed++;
           else if (mark === 'z') {
             const res = await snoozeRow(id, m.dest);
             if (res === true) state.marks.delete(id);
@@ -2274,6 +2317,8 @@
     } finally {
       setBusy(false);
       state.cancel = false;
+      state.holdList = false;
+      state.rowsKey = ''; // 止めていた間の変化を、次の refresh で必ず描く
     }
     refresh();
     renderSummary();

@@ -103,7 +103,9 @@ To put mail in the trash back in the inbox, press `o` in `%trash`, answer `%inbo
 
 The message header shows the thread's labels as `X-Gmail-Labels: Work, Travel` (the inbox and categories are left out).
 
-Refiling to a label, `o %inbox` in the trash, `e` in a label view, `O` and `F` check the rows in Gmail and use the toolbar. Rows you had checked in Gmail before `x` are unchecked.
+`x` deletes (`d` and `o %trash`) and archives two or more mails with one operation each, so `C-/` brings them back together. The summary is updated once, when everything is done.
+
+Deleting and archiving several mails, refiling to a label, `o %inbox` in the trash, `e` in a label view, `O` and `F` check the rows in Gmail and use the toolbar. Rows you had checked in Gmail before `x` are unchecked.
 
 Archiving (`e` and `o %all`) works in `%inbox` and its category tabs. In a label view (`%Work` and so on) it removes that label, like refiling from `%Work` to `%all` in Wanderlust. It does not work in other lists, because archived rows stay there and success cannot be checked. In `%trash`, `%spam`, `%drafts` and searches with `in:trash`, `in:anywhere` and the like, the row's delete button may delete forever, so `d` and `o` marks are refused there (except `o %inbox` in `%trash`, which restores to the inbox). `x` also checks that the button it presses says Delete or Archive. `C-g` stops the rest of `x`.
 
