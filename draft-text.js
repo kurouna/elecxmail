@@ -145,7 +145,7 @@ const exmDraft = (() => {
   // 送る前の確かめ。{ error: [文言のキー, 引数...] } か { to: 確認に出す宛先 }
   //  files: 付いているファイル (分からなければ null。確かめない)、plain: タグに見えるだけの行
   function checkSend(text, files, plain) {
-    const v = parse(text);
+    const v = parse(text, plain);
     const all = [...v.to, ...v.cc, ...v.bcc];
     // 名前だけの宛先は、Gmail が候補のどれかに決めてしまうことがあるので送らない
     const bare = all.find((a) => !a.includes('@'));
@@ -203,14 +203,23 @@ const exmDraft = (() => {
   //  (タグ行は、行を丸ごと消すことだけできる)。deny(わけの文言のキー)、plain(): タグに見えるだけの行
   function protect(ta, deny, plain = () => []) {
     let good = { value: ta.value, start: 0, end: 0 };
-    let edit = null; // 入力で置き換わる範囲 [始まり, 終わり]。input で確かめる
+    // 入力で置き換わる範囲を、入った後の文から求める関数。input で確かめる
+    let edit = null;
+    const replaced = (s, en) => () => [s, en];
+    // old の [s, en) が置き換わって v になったとき、タグ行が崩れたか。範囲が合わない入力 (文字の入れ替えなど) では、行が残っているかを見る
+    const changed = (old, v, [s, en]) => {
+      const ins = v.slice(s, Math.max(s, v.length - old.length + en));
+      if (old.slice(0, s) + ins + old.slice(en) === v) return damage(old, s, en, ins, plain());
+      const lines = v.split('\n');
+      return tagLines(old, plain()).every((l) => lines.includes(l)) ? '' : 'tagLine';
+    };
     ta.addEventListener('beforeinput', (e) => {
       const v = ta.value;
       let s = ta.selectionStart;
       let en = ta.selectionEnd;
       good = { value: v, start: s, end: en };
       const type = e.inputType;
-      edit = type.startsWith('insert') ? [s, en] : null;
+      edit = type.startsWith('history') ? null : replaced(s, en); // 元に戻す・やり直すは、前にあった文に戻るだけ
       let ins = '';
       if (type.startsWith('insert')) {
         if (type === 'insertLineBreak' || type === 'insertParagraph') ins = '\n';
@@ -219,6 +228,15 @@ const exmDraft = (() => {
         else return; // 内容が分からない入力は、入力の後で確かめる
       } else if (type.startsWith('delete') && s === en) {
         const back = type.includes('Backward');
+        // 単語や折り返した行をどこまで消すかは、ブラウザが決める。消えた長さから求めて、後で確かめる
+        const p = s;
+        edit = (now) => (back ? [p - (v.length - now.length), p] : [p, p + (v.length - now.length)]);
+        // タグ行の端で単語を消すと、タグの一部が消える
+        if (type.includes('Word') && damage(v, back ? Math.max(0, p - 1) : p, back ? p : Math.min(v.length, p + 1), '', plain()) === 'tagLine') {
+          e.preventDefault();
+          edit = null;
+          return deny('tagLine');
+        }
         const lineStart = v.lastIndexOf('\n', s - 1) + 1;
         let lineEnd = v.indexOf('\n', s);
         if (lineEnd < 0) lineEnd = v.length;
@@ -229,6 +247,8 @@ const exmDraft = (() => {
       } else if (!type.startsWith('delete')) return;
       const why = damage(v, s, en, ins, plain());
       if (why) {
+        // 変換中の入力は止められないので、入った後で戻す (知らせるのもそのとき)
+        if (!e.cancelable) return;
         e.preventDefault();
         edit = null; // 入力は起きない。残すと、次の切り取り (execCommand は beforeinput を起こさない) を、この範囲で確かめてしまう
         deny(why);
@@ -237,7 +257,7 @@ const exmDraft = (() => {
     ta.addEventListener('input', (e) => {
       // 内容の分からない入力 (日本語の変換など) の後も、戻す先を新しくしておく
       const v = ta.value;
-      const why = !intact(v) ? 'readOnly' : edit ? damage(good.value, ...edit, v.slice(edit[0], Math.max(edit[0], v.length - good.value.length + edit[1])), plain()) : '';
+      const why = !intact(v) ? 'readOnly' : edit ? changed(good.value, v, edit(v)) : '';
       edit = null;
       if (!why) {
         good = { value: ta.value, start: ta.selectionStart, end: ta.selectionEnd };

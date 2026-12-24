@@ -182,13 +182,14 @@
     exmEdit.reveal(ta);
   }
 
+  let quiet = false; // 入れているのが、Gmail が足した添付のタグ行だけか (書き写す文は増えないので、「変更あり」にしない)
   function onInput() {
-    dirty = true;
+    dirty ||= !quiet;
     // マークは編集に合わせて動かす (Emacs のマーカーと同じ)。編集したらリージョンは見せない
     if (d.mark != null) d.mark = exmEdit.shift(d.before, ta.value, d.mark);
     d.before = ta.value;
     d.markActive = false;
-    post({ type: 'text', ...snapshot() });
+    post({ type: 'text', ...snapshot(), quiet });
     renderModeSoon();
   }
 
@@ -334,7 +335,9 @@
     const { selectionStart, selectionEnd, selectionDirection, scrollTop } = ta;
     const { markActive } = d;
     const { at, text, point } = exmDraft.tagPlace(ta.value, pos, add);
+    quiet = pos == null;
     replaceText(at, at, text);
+    quiet = false;
     if (pos == null) {
       ta.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
       ta.scrollTop = scrollTop;

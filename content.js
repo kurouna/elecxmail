@@ -2865,8 +2865,13 @@
 
   // ファイルを Gmail の作成ウィンドウに付ける (Gmail のファイルを選ぶ欄に入れて、選んだと知らせる)。
   // 付いたら '' (アップロードは続いている)、できなければわけ
+  const FILE_INPUT = 'input[type="file"][name="Filedata"]';
   async function attachFiles(d, files) {
     if (!d.editor.isConnected) return 'gone';
+    if (!findUp(d.editor, FILE_INPUT)) return 'noButton'; // 付けられないのに、下で外さない
+    // Gmail から消えて、行もないものは忘れる (これから付ける同じ名前のファイルと取り違えない)
+    const lines = new Set(draftText(d).split('\n'));
+    d.files = d.files.filter((f) => f.chip.isConnected || !f.seen || lines.has(f.tag));
     const total = (chips) => files.reduce((n, f) => n + f.size, attachedSize(chips));
     const over = (chips) => total(chips) > exmDraft.MAX_ATTACH;
     if (over(chipsOf(d.root))) {
@@ -2876,7 +2881,7 @@
       const reason = await detachCut(d);
       if (reason) return reason;
     }
-    const input = findUp(d.editor, 'input[type="file"][name="Filedata"]');
+    const input = findUp(d.editor, FILE_INPUT); // 外すと作り直されることがあるので、ここで探し直す
     if (!input) return 'noButton';
     const count = () => d.root.querySelectorAll('.dL').length;
     const before = count();
@@ -2902,22 +2907,21 @@
     for (const f of d.files) f.seen ||= lines.has(f.tag);
   }
 
-  // Gmail に付いているものを読み直して、d.files をそろえる。作成ウィンドウにあるものだけを返す
+  // Gmail に付いているものを読み直して、d.files をそろえる。作成ウィンドウにあるものだけを返す。
+  // 消えたものも d.files に残す: Gmail はアップロードが終わると要素を作り直すので、行が消されていたことを、新しい要素に引き継ぐ
   function scanFiles(d) {
     if (!d.root.isConnected) return [];
     markSeen(d);
     const lines = new Set(draftText(d).split('\n'));
-    // Gmail から消えて、行もないものは忘れる
-    d.files = d.files.filter((f) => f.chip.isConnected || !f.seen || lines.has(f.tag));
     for (const chip of chipsOf(d.root)) {
       const name = chipName(chip);
       if (!name) continue;
       const size = chipSize(chip);
       let f = d.files.find((x) => x.chip === chip);
       if (!f) {
-        // Gmail は、アップロードが終わると要素を作り直す。消えたものと同じ名前なら、その続き
+        // 消えたものと同じ名前と大きさなら、その続き。行が残っていれば (付け直したとき)、大きさは違ってもよい
         const gone = d.files.filter((x) => !x.chip.isConnected && x.name === name);
-        f = gone.find((x) => x.size === size) || gone[0];
+        f = gone.find((x) => x.size === size) || gone.find((x) => !x.seen || lines.has(x.tag));
         if (f) f.chip = chip;
         else {
           const tag = exmDraft.makeTag(name, (x) => d.plain.includes(x) || d.files.some((y) => y.tag === x));
@@ -2935,14 +2939,18 @@
 
   // 行が消されたファイルを、Gmail の「×」を押して外す。外れたら ''
   async function detachCut(d) {
-    for (const f of cutFiles(d)) {
-      const x = f.chip.querySelector('.vq');
-      if (!x) return 'notDetached';
-      state.cancel = false;
-      press(x);
-      if (!(await waitFor(() => !f.chip.isConnected, 5000))) return 'notDetached';
+    // 押すのと同時にアップロードが終わると、外れずに要素が作り直されるので、残っていればやり直す
+    for (let i = 0; i < 3; i++) {
+      for (const { chip } of cutFiles(d)) {
+        const x = chip.querySelector('.vq');
+        if (!x) return 'notDetached';
+        state.cancel = false;
+        press(x);
+        if (!(await waitFor(() => !chip.isConnected, 5000))) return 'notDetached';
+      }
+      if (!cutFiles(d).length) return '';
     }
-    return cutFiles(d).length ? 'notDetached' : '';
+    return 'notDetached';
   }
 
   // Gmail の今の添付に、文のタグ行を合わせる: 消えたファイルの行を除き、まだ行のないファイルを本文の終わりに足す。
@@ -2968,8 +2976,10 @@
     const { selectionStart, selectionEnd, scrollTop } = ta;
     const { at, text, point } = exmDraft.tagPlace(ta.value, pos, add.map((f) => f.tag));
     const { activeElement } = document;
+    const { dirty } = d;
     replaceRange(at, at, text);
     if (pos == null) {
+      d.dirty = dirty; // Gmail にもうあるものなので、書き写す文は増えない
       ta.setSelectionRange(selectionStart, selectionEnd);
       ta.scrollTop = scrollTop;
     } else ta.setSelectionRange(point, point);
@@ -3259,11 +3269,11 @@
   const LEAVE_ANYWAY = ['mismatch', 'changed', 'gone', 'images'];
 
   // できなかったわけをエコー欄に出す。わけが空 (できた) なら真
-  function pushed(reason) {
+  function pushed(reason, name = '') {
     if (!reason) return true;
     // 専用ウィンドウの下書きなら、Gmail のタブがもう手前にある
     const key = reason === 'sendFailed' && state.draft?.link ? 'sendFailedWindow' : exmDraft.FAILED[reason];
-    echo(t(key || 'draftFailed'), 'exm-warn');
+    echo(t(key || 'draftFailed', name), 'exm-warn'); // name: タグ行のファイルの名前 ('stray')
     // 書き写せなかったと伝えたので、次に Gmail の画面に戻る操作 (` / C-c `) は止めない
     if (LEAVE_ANYWAY.includes(reason) && state.draft) state.draft.leaveAnyway = true;
     return false;
@@ -3481,11 +3491,12 @@
         d.told = filesKey(files);
         return { text: d.text, pos: d.pos, dirty: d.dirty, files, plain: d.plain, note: d.editor.isConnected ? note : 'composeGone' };
       },
-      onText: (text, pos) => {
+      onText: (text, pos, quiet) => {
         d.pos = pos;
         if (text === d.text) return;
         d.text = text;
         markSeen(d);
+        if (quiet) return; // 添付のタグ行を足しただけ
         d.dirty = true;
         d.leaveAnyway = false;
       },
@@ -3849,7 +3860,7 @@
     const files = publicFiles(d);
     const check = exmDraft.checkSend(d.ta.value, files, d.plain);
     if (check.error) return echo(t(...check.error), 'exm-warn');
-    if (!pushed(notReady(d))) return;
+    if (!pushed(notReady(d))) return; // 名前のまだ読めない添付は files にないので、Gmail の画面でも確かめる
     const go = async (allow) => {
       if (state.draft !== d || d.sending) return;
       state.cancel = false;
@@ -3865,15 +3876,15 @@
         d.ta.readOnly = false;
         if (state.draft === d && state.view === 'draft') d.ta.focus({ preventScroll: true });
       }
-      if (pushedOrAsk(d, r.reason, go, allow)) echo(said);
+      if (pushedOrAsk(d, r.reason, go, allow, r.name)) echo(said);
     };
     ask(`${t('askSend')} → ${check.to}${exmDraft.filesNote(t, files, d.ta.value)}`, () => go());
   }
 
   // pushed と同じ。ただし、聞いてから進めてよいものは聞いて、y なら again(進めてよいわけ) でやり直す
-  function pushedOrAsk(d, reason, again, allow = []) {
+  function pushedOrAsk(d, reason, again, allow = [], name = '') {
     const question = exmDraft.question(t, reason, d.images);
-    if (!question) return pushed(reason);
+    if (!question) return pushed(reason, name);
     const no = () => pushed(reason);
     ask(question, () => again([...allow, reason]), { onNo: no, onCancel: no });
     return false;

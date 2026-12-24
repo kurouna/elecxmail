@@ -12,7 +12,7 @@
 //   sleep(ms)、until(fn, ms)   待つ
 //   busy()                     ほかの操作の途中か (真なら、頼まれた操作を断る)
 //   init()                     つながったときにウィンドウへ渡すもの
-//   onText(text, pos)          ウィンドウで文が変わった
+//   onText(text, pos, quiet)   ウィンドウで文が変わった (quiet: Gmail が足した添付のタグ行を入れただけ)
 //   onPos(pos)                 カーソルだけ動いた
 //   run(op)                    操作を動かし、{ ok, reason, pressed, ... } を返す。after はウィンドウを手放した後にすること
 //   onLost(kind, result)       ウィンドウが閉じた。操作の途中だったら、その種類と結果が付く
@@ -81,7 +81,7 @@ function exmDraftLink(host) {
   }
 
   function onMessage(m) {
-    if (m.type === 'text') host.onText(m.text, m.pos);
+    if (m.type === 'text') host.onText(m.text, m.pos, m.quiet);
     else if (m.type === 'pos') host.onPos(m.pos);
     else if (m.type === 'file') addPart(m);
     else if (m.type === 'op') startOp(m);

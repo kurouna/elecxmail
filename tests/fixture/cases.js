@@ -7526,6 +7526,168 @@
           ok(!typed(area, type, data), `allowed: ${type} ${a - s}-${b - s}`);
         }
       });
+      for (const [how, gap] of [['at once', ''], ['after a gap', '&uploadgap=300']])
+        add(`a line cut while uploading stays cut when Gmail remakes the file ${how}`, `uploaddelay=1500${gap}`, async (u) => {
+          const area = await u.open();
+          choose(u, [mk('slow.txt'), mk('b.txt')]);
+          press(u);
+          await done(u, 2);
+          cut(u, tag('slow.txt'));
+          await settled(u);
+          await until(() => chips() === 'slow.txt,b.txt', 3000, chips);
+          await sleep(500);
+          ok(!area.value.includes('slow.txt'), 'the line does not come back');
+          await save(u);
+          eq(chips(), 'b.txt', 'off');
+        });
+      add('a file whose upload ends just as it is taken off is taken off too', 'uploaddelay=60000&racex=1', async (u) => {
+        await u.open();
+        choose(u, [mk('slow.txt')]);
+        press(u);
+        await done(u, 1);
+        cut(u, tag('slow.txt'));
+        cc('c', u.area());
+        await u.answer('y');
+        await until(() => window.FX.sent === 1, 9000, () => `sent (${u.echo()})`);
+        eq(window.FX.detached.join(), 'slow.txt', 'off');
+      });
+      add('a file attached again after its upload failed is kept', 'failupload=1&uploaddelay=300', async (u) => {
+        const area = await u.open();
+        choose(u, [mk('a.txt')]);
+        press(u);
+        await done(u, 1);
+        await until(() => !chips(), 3000, 'failed');
+        cut(u, tag('a.txt'));
+        await attachAs(u, mk('a.txt'));
+        ok(area.value.includes(tag('a.txt')), 'the line');
+        await save(u);
+        eq(chips(), 'a.txt', 'kept');
+      });
+      // 変換中の入力 (insertCompositionText) は止められないので、入った後で戻す
+      add('the IME cannot break a tag line', '', async (u) => {
+        const area = await u.open();
+        await attachAs(u, mk('a.txt'));
+        const good = area.value;
+        const s = good.indexOf(tag('a.txt'));
+        const Ev = u.win().InputEvent;
+        const compose = (p, text) => {
+          area.setSelectionRange(p, p);
+          const init = { inputType: 'insertCompositionText', data: text, bubbles: true, isComposing: true };
+          area.dispatchEvent(new Ev('beforeinput', { ...init, cancelable: false }));
+          area.setRangeText(text, p, p, 'end');
+          area.dispatchEvent(new Ev('input', init));
+        };
+        for (const p of [s, s + 5, s + tag('a.txt').length]) {
+          compose(p, 'あ');
+          eq(area.value, good, `restored (${p - s})`);
+          eq(u.echo(), t('tagLine'), 'told');
+        }
+        compose(good.length, 'あ');
+        eq(area.value, `${good}あ`, 'elsewhere it goes in');
+      });
+      add('an input that cannot be stopped or foreseen does not break a tag line either', '', async (u) => {
+        const area = await u.open();
+        await attachAs(u, mk('a.txt'));
+        const good = area.value;
+        const s = good.indexOf(tag('a.txt'));
+        const Ev = u.win().InputEvent;
+        const change = (type, [a, b], [from, to, text]) => {
+          area.setSelectionRange(a, b);
+          area.dispatchEvent(new Ev('beforeinput', { inputType: type, bubbles: true, cancelable: false }));
+          area.setRangeText(text, from, to, 'end');
+          area.dispatchEvent(new Ev('input', { inputType: type, bubbles: true }));
+          eq(area.value, good, `restored: ${type}`);
+          eq(u.echo(), t('tagLine'), 'told');
+        };
+        change('deleteCompositionText', [s + 3, s + 6], [s + 3, s + 6, '']);
+        // 前後の文字の入れ替え (macOS の Ctrl+T)。選んでいる範囲と、変わる範囲が違う
+        change('insertTranspose', [s + 5, s + 5], [s + 4, s + 6, good[s + 5] + good[s + 4]]);
+      });
+      add('deleting a word or a line next to a tag does not break it', '', async (u) => {
+        const area = await u.open();
+        await attachAs(u, mk('a.txt'));
+        setText(area, `${area.value}\nnext\n`);
+        const good = area.value;
+        const s = good.indexOf(tag('a.txt'));
+        const e = s + tag('a.txt').length;
+        const Ev = u.win().InputEvent;
+        // ブラウザがするように、[from, to) を消す。止めたか、後で戻したかを返す
+        const del = (type, p, from, to) => {
+          setText(area, good);
+          area.setSelectionRange(p, p);
+          const init = { inputType: type, bubbles: true };
+          if (!area.dispatchEvent(new Ev('beforeinput', { ...init, cancelable: true }))) return 'stopped';
+          area.setRangeText('', from, to, 'end');
+          area.dispatchEvent(new Ev('input', init));
+          return area.value === good ? 'restored' : 'deleted';
+        };
+        eq(del('deleteWordBackward', e, e - 2, e), 'stopped', 'a word back from the end');
+        eq(del('deleteWordForward', s, s, s + 4), 'stopped', 'a word forward from the start');
+        eq(del('deleteWordBackward', e + 1, e - 2, e + 1), 'restored', 'a word back from the empty line below');
+        eq(del('deleteSoftLineBackward', e, e - 9, e), 'restored', 'a wrapped part of the line');
+        eq(del('deleteSoftLineBackward', e, s, e), 'deleted', 'the whole line');
+        eq(del('deleteHardLineForward', s, s, e), 'deleted', 'the whole line forward');
+        eq(del('deleteWordBackward', e + 1, e, e + 1), 'deleted', 'the empty line below');
+        eq(del('deleteWordBackward', e + 6, e + 2, e + 6), 'deleted', 'a word elsewhere');
+      });
+      add('a file that goes away while the question is open is named', '', async (u) => {
+        const area = await u.open();
+        await attachAs(u, mk('a.txt'));
+        cc('c', area);
+        await until(() => u.prompt(), 2000, 'question');
+        $('.compose .dL').remove();
+        await u.answer('y');
+        await until(() => u.echo() === t('attachStray', 'a.txt'), 5000, () => u.echo());
+        eq(window.FX.sent, 0, 'not sent');
+      });
+      add('without the file field of Gmail, no file is taken off to make room', '', async (u) => {
+        await u.open();
+        await attachAs(u, sized('a.bin', 20 * 2 ** 20));
+        cut(u, tag('a.bin', 'application/octet-stream'));
+        $('.compose input[type=file]').remove();
+        choose(u, [sized('b.bin', 10 * 2 ** 20)]);
+        press(u);
+        await until(() => u.echo() === t('noButton'), 9000, () => u.echo());
+        eq(chips(), 'a.bin', 'still there');
+      });
+      add('C-c C-d takes a whole tag line, but not a part of one', '', async (u) => {
+        const area = await u.open();
+        await attachAs(u, mk('a.txt'));
+        setText(area, `${area.value}next\n`);
+        const good = area.value;
+        const s = good.indexOf(tag('a.txt'));
+        const e = s + tag('a.txt').length;
+        // マークで選ぶ (マウスなどで選んでいると、C-c はコピーになる)
+        const elide = (a, b) => {
+          C('g', area);
+          area.setSelectionRange(a, a);
+          C(' ', area, { code: 'Space' });
+          area.setSelectionRange(a, b);
+          cc('d', area);
+        };
+        for (const [a, b] of [[s + 3, e + 5], [s, e - 1], [s + 1, s + 4]]) {
+          elide(a, b);
+          eq(area.value, good, `refused ${a - s}-${b - s}`);
+          eq(u.echo(), t('tagLine'), 'told');
+        }
+        elide(s, e + 1);
+        ok(area.value.includes('[...]\nnext') && !area.value.includes('--[['), area.value);
+        await save(u);
+        eq(chips(), '', 'off');
+      }, 'window');
+      add('a line for a file that Gmail adds does not mark the draft as changed', '', async (u) => {
+        const area = await u.open();
+        await save(u);
+        ok(!u.mode().includes('**'), 'saved');
+        const el = window.FX.el;
+        $('.compose').append(el('div', { class: 'dL' }, el('div', { class: 'vI', text: 'late.txt' })));
+        await until(() => area.value.includes(tag('late.txt')), 3000, 'the line');
+        await sleep(200);
+        ok(!u.mode().includes('**'), `not changed (${u.mode()})`);
+        // 行を消すと、変更になる
+        cut(u, tag('late.txt'));
+        await until(() => u.mode().includes('**'), 2000, u.mode);
+      });
       add('a tag line can be cut right after a key in it was refused', '', async (u) => {
         const area = await u.open();
         await attachAs(u, mk('a.txt'));

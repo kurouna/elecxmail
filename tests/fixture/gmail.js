@@ -881,12 +881,19 @@
       fx.closedText = dialog.querySelector('.Am').innerText; // 「下書き」に残る本文
       dialog.remove();
     });
-    // 添付の「×」。押すと Gmail と同じく要素が消えて、本文にフォーカスが移る。stuckx: 押しても外れない
+    // 添付の「×」。押すと Gmail と同じく要素が消えて、本文にフォーカスが移る。stuckx: 押しても外れない、
+    // racex: 1 度目は、外れる代わりにアップロードが終わって要素が作り直される
+    let raced = false;
+    let chip;
     const cross = (tag = 'div', cls = 'vq') => {
       const x = el(tag, { class: cls, role: 'button' });
       x.addEventListener('click', () => {
         if (q.get('stuckx')) return;
         const c = x.closest('.dL');
+        if (q.get('racex') && !raced) {
+          raced = true;
+          return void setTimeout(() => c.replaceWith(chip({ name: c.querySelector('.vI').textContent, size: 1 })), 50);
+        }
         (fx.detached ??= []).push(c.querySelector('.vI').textContent);
         setTimeout(() => {
           c.remove();
@@ -898,7 +905,7 @@
     // ファイルを選ぶ欄。Gmail と同じく、アップロードの途中と後で要素を作り直す。uploaddelay: かかる時間、nofile: 欄がない、deaffile: 効かない
     if (!q.get('nofile')) {
       const input = el('input', { type: 'file', name: 'Filedata', multiple: '', style: 'display:none' });
-      const chip = (f, ...rest) => el('div', { class: 'dL' }, el('div', { class: 'vI', text: f.name }), el('div', { class: 'vJ', text: `(${Math.max(1, Math.round(f.size / 1024))}K)` }), cross(), ...rest);
+      chip = (f, ...rest) => el('div', { class: 'dL' }, el('div', { class: 'vI', text: f.name }), el('div', { class: 'vJ', text: `(${Math.max(1, Math.round(f.size / 1024))}K)` }), cross(), ...rest);
       input.addEventListener('change', () => {
         const got = [...input.files];
         input.value = '';
@@ -910,7 +917,15 @@
             const up = chip(f, el('div', { role: 'progressbar' }));
             dialog.append(up);
             dialog.querySelector('.Am').focus(); // Gmail がフォーカスを移しても、下書きに戻ること
-            setTimeout(() => up.isConnected && up.replaceWith(chip(f, el('input', { name: 'attach', type: 'hidden' }))), Number(q.get('uploaddelay') || 100));
+            setTimeout(() => {
+              if (!up.isConnected) return;
+              // failupload: 失敗して消える、uploadgap: 前の要素が消えてから、新しい要素が出るまでの時間
+              if (q.get('failupload') && !fx.failed) return void ((fx.failed = true), up.remove());
+              const next = chip(f, el('input', { name: 'attach', type: 'hidden' }));
+              if (!q.get('uploadgap')) return up.replaceWith(next);
+              up.remove();
+              setTimeout(() => dialog.append(next), Number(q.get('uploadgap')));
+            }, Number(q.get('uploaddelay') || 100));
           }, 50);
         }
       });
