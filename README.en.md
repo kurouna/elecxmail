@@ -266,6 +266,11 @@ Click the toolbar button on a non-Gmail tab, or press `C-c o` on the terminal sc
 |---|---|
 | `manifest.json` | Extension definition (Manifest V3) |
 | `content.js` | Draws the terminal screen over Gmail, reads the Gmail page and turns keys into Gmail actions |
+| `gmail-read.js` | Parts that read the Gmail page (folders, the list, the open mail) |
+| `mail-html.js` | Parts that make the HTML of a mail safe, or turn it into text |
+| `compose-dom.js` | Reading Gmail's compose window and pasting the body |
+| `when.js` | Reading and writing snooze dates and times |
+| `dom-util.js` | Small tools for elements and text (shared by the parts above and `content.js`) |
 | `elecxmail.css` | Styles of the terminal screen |
 | `background.js` | Toolbar button, and opening the options, the key list window and the draft window |
 | `defaults.js` | Default settings and the ranges of numeric settings |

@@ -266,6 +266,11 @@ Sounds good. See you on Tuesday!
 |---|---|
 | `manifest.json` | 拡張機能の定義 (Manifest V3) |
 | `content.js` | Gmail の上に端末風の画面を重ね、Gmail の画面を読んで表示し、キー操作を Gmail の操作に置き換える |
+| `gmail-read.js` | Gmail の画面 (フォルダ、一覧、開いているメール) を読む部品 |
+| `mail-html.js` | メールの本文の HTML を安全な形にする、文字にする部品 |
+| `compose-dom.js` | Gmail の作成ウィンドウの読み取りと、本文の貼り付け |
+| `when.js` | スヌーズの日時の読み書き |
+| `dom-util.js` | 要素や文字を扱う小さな道具 (上の部品と `content.js` で共有) |
 | `elecxmail.css` | 端末風の画面の見た目 |
 | `background.js` | ツールバーのボタンと、設定画面、キーの一覧、下書きの専用ウィンドウを開く処理 |
 | `defaults.js` | 設定の既定値と、数の設定の範囲 |

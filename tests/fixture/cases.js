@@ -19,6 +19,29 @@
       else key(k === 'SPC' ? ' ' : k, {}, target);
     }
   }
+  // content_scripts のファイルを、Chrome と同じく manifest.json の順に 1 つずつ別のスクリプトとして、空の枠に読み込む。
+  // 枠の中なので content.js は動き出さない (端末風の画面は出ない)。const の部品は、返す window の eval で取り出す
+  async function loadParts() {
+    const frame = document.createElement('iframe');
+    frame.src = '/print.html';
+    document.body.append(frame);
+    await new Promise((r) => frame.addEventListener('load', r, { once: true }));
+    const w = frame.contentWindow;
+    const errors = [];
+    w.addEventListener('error', (e) => errors.push(e.message || 'not found'));
+    const { js } = (await (await fetch('/ext/manifest.json', { cache: 'no-store' })).json()).content_scripts[0];
+    for (const src of js) {
+      const el = w.document.createElement('script');
+      el.src = `/ext/${src}`;
+      await new Promise((resolve, reject) => {
+        el.onload = resolve;
+        el.onerror = () => reject(new Error(`cannot load ${src}`));
+        w.document.head.append(el);
+      });
+      if (errors.length) throw new Error(`${src}: ${errors.join(' / ')}`);
+    }
+    return w;
+  }
   async function until(fn, ms = 3000, label = 'condition') {
     const end = Date.now() + ms;
     for (;;) {
@@ -10364,6 +10387,158 @@
         await until(() => $('.exm-echo input'), 2000, 'prompt');
         answer('y');
         await until(() => window.FX.sent === 1, 4000, 'sent');
+      },
+    },
+    // ---- 画面の状態を使わない部品 (when.js など) を、直接呼ぶ ----
+    {
+      name: 'parts: content scripts load one by one in the manifest order',
+      async run() {
+        const w = await loadParts(); // 読み込めないファイルがあれば、ここで失敗する
+        const src = await (await fetch('/ext/content.js', { cache: 'no-store' })).text();
+        const uses = [...src.matchAll(/^ {2}const \{ ([^}]+) \} = (exm\w+);\r?$/gm)];
+        ok(uses.length > 0, 'content.js takes its parts by name');
+        for (const [, names, part] of uses) {
+          for (const n of names.split(', ')) ok(w.eval(`${part}.${n}`) !== undefined, `${part}.${n} exists`);
+        }
+      },
+    },
+    {
+      name: 'parts: parseWhen reads times and dates',
+      async run() {
+        const { parseWhen } = (await loadParts()).eval('exmWhen');
+        const now = new Date(2026, 11, 31, 10, 30); // 大晦日の 10:30
+        const read = (s) => {
+          const r = parseWhen(s, now);
+          return r && `${r.date.getFullYear()}/${r.date.getMonth() + 1}/${r.date.getDate()} ${r.time ? `${r.time.h}:${r.time.m}` : '-'}`;
+        };
+        for (const [text, want] of [
+          ['11:00', '2026/12/31 11:0'],
+          ['1100', '2026/12/31 11:0'],
+          ['10:30', '2027/1/1 10:30'], // ちょうど今なら明日 (年をまたぐ)
+          ['900', '2027/1/1 9:0'],
+          ['12/31', '2026/12/31 -'], // 今日
+          ['12/30 9:00', '2027/12/30 9:0'], // 過ぎた日は来年
+          ['1/5 0900', '2027/1/5 9:0'],
+          ['2026/12/1', '2026/12/1 -'], // 年を書けば、過ぎた日のまま
+          ['2028-2-29 23:59', '2028/2/29 23:59'],
+          ['　１／５　９：００', '2027/1/5 9:0'],
+        ]) eq(read(text), want, text);
+        for (const text of ['', 'abc', '24:00', '9:60', '9', '2/30', '2027/2/29', '13/1', '0/1', '12/240900', '9:00 12/24']) eq(read(text), null, `cannot read "${text}"`);
+      },
+    },
+    {
+      name: 'parts: snooze dates are written like the fields of Gmail',
+      async run() {
+        const { whenText, gmailDateText, gmailTimeText } = (await loadParts()).eval('exmWhen');
+        const day = new Date(2027, 0, 5);
+        const now = new Date();
+        eq(gmailDateText(new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'short', day: 'numeric' }).format(now), day), 'Jan 5, 2027', 'English date');
+        eq(gmailDateText(new Intl.DateTimeFormat('ja-JP', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(now), day), '2027/01/05', 'Japanese date');
+        eq(gmailDateText('???', day), '2027/01/05', 'unknown date format');
+        eq(gmailTimeText('8:00\u202fAM', { h: 13, m: 5 }), '1:05 PM', 'English time');
+        eq(gmailTimeText('8:00', { h: 13, m: 5 }), '13:05', '24-hour time');
+        eq(gmailTimeText('???', { h: 9, m: 5 }), '9:05', 'unknown time format');
+        const wd = () => 'Sun,Mon,Tue,Wed,Thu,Fri,Sat';
+        eq(whenText({ date: day, time: { h: 9, m: 5 } }, wd), '1/5(Tue) 9:05', 'date and time');
+        eq(whenText({ date: day, time: null }, wd), '1/5(Tue)', 'date only');
+      },
+    },
+    {
+      name: 'parts: cleanHtml removes what can run, and keeps the letter',
+      async run() {
+        const w = await loadParts();
+        const { cleanHtml } = w.eval('exmHtml');
+        const make = (tag, attrs = {}, ...children) => {
+          const e = w.document.createElement(tag);
+          for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+          e.append(...children);
+          return e;
+        };
+        const root = make('div', { onclick: 'x()', id: 'a', class: 'letter' });
+        for (const tag of ['script', 'iframe', 'object', 'embed', 'input', 'button', 'textarea', 'select', 'base', 'link', 'meta', 'style']) root.append(make(tag));
+        root.append(make('form', { action: 'https://example.com/' }, make('p', { style: 'color: red' }, 'in a form')));
+        eq(cleanHtml(root), root, 'returns the same element');
+        eq(root.outerHTML, '<div class="letter"><p style="color: red">in a form</p></div>', 'only the letter is left');
+        // 属性を 1 つ付けて、残るかどうか (アドレスは読み込まないように、画像でない要素に付ける)
+        const keeps = (name, value) => cleanHtml(make('div', {}, make('a', { [name]: value }))).firstChild.hasAttribute(name);
+        for (const v of ['https://example.com/', 'HTTP://example.com/', 'mailto:a@example.com', 'tel:123', 'cid:1']) ok(keeps('href', v), `href ${v}`);
+        for (const v of ['javascript:x()', ' JavaScript:x()', 'data:text/html,x', 'vbscript:x', '/local', '']) ok(!keeps('href', v), `no href "${v}"`);
+        for (const v of ['https://example.com/a.png', 'data:image/png;base64,AA', 'cid:1']) ok(keeps('src', v), `src ${v}`);
+        for (const v of ['javascript:x()', 'data:text/html,x', 'blob:x']) for (const n of ['src', 'poster', 'background']) ok(!keeps(n, v), `no ${n} ${v}`);
+        for (const n of ['onclick', 'onerror', 'srcdoc', 'ping', 'formaction', 'action', 'jsaction', 'aria-label', 'role', 'tabindex', 'contenteditable', 'xlink:href']) ok(!keeps(n, 'https://example.com/'), `no ${n}`);
+        ok(keeps('srcset', 'https://example.com/w=6,q=8/a.png 1x, https://example.com/b.png 2x'), 'srcset with a comma in the address');
+        for (const v of ['https://example.com/a.png 1x, javascript:x() 2x', 'https://example.com/a.png, javascript:x()', 'javascript:x()']) ok(!keeps('srcset', v), `no srcset ${v}`);
+      },
+    },
+    {
+      name: 'parts: the text of a letter, and the links of clipped mail',
+      async run() {
+        const w = await loadParts();
+        const { htmlToText, tidyBody, fullUrl, linkify, isRich } = w.eval('exmHtml');
+        const root = w.document.createElement('div');
+        const add = (tag, text) => {
+          const e = w.document.createElement(tag);
+          e.append(text);
+          root.append(e);
+        };
+        add('p', 'one\n   two');
+        add('style', 'p { color: red }');
+        add('pre', 'a  b\nc');
+        eq(htmlToText(root), 'one two\n\na  b\nc', 'text of blocks');
+        ok(!isRich(w.document.createElement('div')) && isRich(root), 'rich only with styles');
+        eq(tidyBody('\n\na \r\n\n\n\nb\u00a0\n\n').join('|'), 'a||b', 'blank lines');
+        eq(linkify('see https://example.com/a, 「https://example.com/b」').map((x) => (typeof x === 'string' ? x : `<${x.getAttribute('href')}>`)).join(''), 'see <https://example.com/a,> 「<https://example.com/b>」', 'links');
+        const { origin } = location;
+        eq(fullUrl('/mail/?view=lg&x=1'), `${origin}/mail/?view=lg&x=1`, 'the whole letter');
+        for (const v of ['', undefined, '/mail/?view=pt', 'https://example.com/?view=lg', 'javascript:x()', 'http://']) eq(fullUrl(v), '', `not followed: ${v}`);
+      },
+    },
+    {
+      name: 'parts: addresses and dates of Gmail, and widths',
+      async run() {
+        const w = await loadParts();
+        const { parseHash, folderName, headerDate } = w.eval('exmGmail');
+        const { fit, width } = w.eval('exmDom');
+        for (const [hash, want] of [
+          ['', '#inbox 1 '],
+          ['#inbox/p3', '#inbox 3 '],
+          ['#label/Work/FMabc', '#label/Work 1 FMabc'],
+          ['#search/from%3Aa/p2/FMabc', '#search/from%3Aa 2 FMabc'],
+          ['#all/19b2c?compose=new', '#all 1 19b2c'],
+        ]) {
+          const { folder, page, thread } = parseHash(hash);
+          eq(`${folder} ${page} ${thread}`, want, hash);
+        }
+        eq(folderName('#label/a+b%2Fc'), '%a b/c', 'label');
+        eq(folderName('#label/100%'), '%100%', 'label with a bare %');
+        eq(folderName('#search/x'), '?x', 'search');
+        ok(headerDate('2026年12月20日(日) 9:05').startsWith('Sun, 20 Dec 2026 09:05 '), 'Japanese date');
+        ok(headerDate('Sun, Dec 20, 2026 at 9:05\u202fPM').startsWith('Sun, 20 Dec 2026 21:05 '), 'English date');
+        eq(headerDate('someday'), 'someday', 'unknown date');
+        eq(width('aあ'), 3, 'width');
+        eq(fit('aあい', 4), 'aあ ', 'a wide letter is not cut in half');
+      },
+    },
+    {
+      name: 'parts: sizes of attached files in several languages',
+      async run() {
+        const w = await loadParts();
+        const { attachedSize } = w.eval('exmCompose');
+        const chip = (text) => {
+          const c = w.document.createElement('div');
+          const s = w.document.createElement('span');
+          s.className = 'vJ';
+          s.append(text);
+          c.append(s);
+          return c;
+        };
+        const size = (...texts) => Math.round(attachedSize(texts.map(chip)) / 1024);
+        eq(size('(2,930 KB)'), 2930, 'comma');
+        eq(size('2 930 Ko'), 2930, 'space');
+        eq(size('2.930 KB'), 2930, 'dot');
+        eq(size('1,5 MB'), 1536, 'decimal comma');
+        eq(size('1.5 MB', '120K'), 1656, 'sum');
+        eq(size('', '???'), 0, 'unknown');
       },
     },
   ];
