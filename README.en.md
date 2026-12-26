@@ -8,6 +8,8 @@ A Chrome extension (Manifest V3) that lets you read and write Gmail in the brows
 
 Inspired by the feel of [Wanderlust](https://github.com/wanderlust/wanderlust), the Emacs mail client. It uses no Wanderlust code and is not affiliated with the Wanderlust developers.
 
+**[Get it on the Chrome Web Store](https://chromewebstore.google.com/detail/elecxmail-for-gmail/ildbdccfaeegpnbocjllikgfekohiadj)**
+
 ![Reading mail on the terminal-style screen](docs/screenshot-main-en.png)
 
 ![HTML mail (M switches the view)](docs/screenshot-html-en.png)
@@ -231,6 +233,10 @@ Drafts open in a window without tabs, where these keys work. Turn off "Open draf
 - Gmail's split pane (list and message side by side or stacked) is recommended. Without it the extension still works, but Gmail hides its list while a message is open, so the summary keeps the list from before you opened it
 
 ## Installation
+
+Most people should install it from the [Chrome Web Store](https://chromewebstore.google.com/detail/elecxmail-for-gmail/ildbdccfaeegpnbocjllikgfekohiadj). Updates arrive automatically.
+
+### From source
 
 1. Download or clone this repository.
 

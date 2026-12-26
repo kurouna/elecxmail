@@ -8,6 +8,8 @@
 
 Emacs のメールクライアント [Wanderlust](https://github.com/wanderlust/wanderlust) の操作感にインスパイアされています。Wanderlust のコードは使っておらず、Wanderlust の開発者とは関係ありません。
 
+**[Chrome ウェブストアで入手](https://chromewebstore.google.com/detail/elecxmail-for-gmail/ildbdccfaeegpnbocjllikgfekohiadj)**
+
 ![端末風の画面でメールを読む](docs/screenshot-main.png)
 
 ![HTML メールの表示 (M で切り替え)](docs/screenshot-html.png)
@@ -231,6 +233,10 @@ Sounds good. See you on Tuesday!
 - Gmail の「分割表示」(メールの一覧と本文を横か縦に並べる表示) を推奨。分割表示でなくても動きますが、メールを開くと Gmail 側の一覧が隠れるため、サマリは開く前の一覧のままになります
 
 ## インストール
+
+ふつうは [Chrome ウェブストア](https://chromewebstore.google.com/detail/elecxmail-for-gmail/ildbdccfaeegpnbocjllikgfekohiadj) から追加してください。更新も自動で届きます。
+
+### ソースから入れる場合
 
 1. このリポジトリをダウンロードするか、clone します。
 
