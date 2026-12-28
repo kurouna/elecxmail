@@ -8,7 +8,8 @@
 // tests/fixture/ の Gmail もどき (test.html) を 1 つのテストごとに開き直し、
 // cases.js の __run(名前) を呼んで結果を受け取る。拡張機能のファイルは /ext/ から読む。
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,14 +37,12 @@ if (!chromePath) {
 async function openChrome() {
   const profile = mkdtempSync(join(tmpdir(), 'exm-test-'));
   const chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--window-size=1280,800', '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
+  const exited = new Promise((r) => chrome.once('exit', r));
   const closeProfile = async () => {
     chrome.kill();
-    await new Promise((r) => setTimeout(r, 300));
-    try {
-      rmSync(profile, { recursive: true, force: true });
-    } catch {
-      // Chrome がまだファイルを持っていることがある
-    }
+    await exited;
+    // Chrome の子プロセスがまだファイルを持っていることがあるので、消せるまでやり直す (残すと 1 つ約 40 MB がたまっていく)
+    await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch((e) => console.error(`一時フォルダを消せませんでした: ${profile} (${e.code})`));
   };
   // DevTools の接続先が書かれるまで待つ
   let port = 0;
