@@ -189,14 +189,15 @@ html.exm-on.exm-drafting [role='dialog']:not(:has(input[name='subjectbox'])) {
 .exm-hdr,
 .exm-dim,
 .exm-sep,
-.exm-blank {
+.exm-blank,
+.exm-part {
   white-space: pre;
   overflow: hidden;
   text-overflow: ellipsis;
   padding: 0 1ch;
 }
 
-.exm-message-buf :is(.exm-text, .exm-quote, .exm-hdr) {
+.exm-message-buf :is(.exm-text, .exm-quote, .exm-hdr, .exm-part) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

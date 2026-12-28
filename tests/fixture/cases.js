@@ -11676,6 +11676,64 @@
         await until(raw, 8000, 'raw');
         eq(getComputedStyle(raw()).paddingLeft, getComputedStyle($('.exm-message-buf .exm-dim')).paddingLeft, 'padding');
       });
+      // 欄の中の行は、どれも同じ左端から始まる (余白の指定が漏れた種類の行があると、そこだけずれる)
+      const edges = (buf) =>
+        [...buf.children].map((e) => {
+          const c = getComputedStyle(e);
+          const card = e.matches('.exm-html'); // HTML メールは、文字ではなく紙の端をそろえる (ch の幅がフォントで違うので、1 ピクセルまで)
+          return [e.className, Math.round((e.getBoundingClientRect().left + (card ? 0 : parseFloat(c.paddingLeft)) - buf.getBoundingClientRect().left) * 10) / 10, card ? 1 : 0.2];
+        });
+      const aligned = (label, buf = pane()) => {
+        const want = Math.round(parseFloat(getComputedStyle($('.exm-mode')).paddingLeft) * 10) / 10; // モード行と同じ
+        const all = edges(buf);
+        ok(want > 0 && all.length, `${label}: something to see`);
+        eq(all.filter(([, x, gap]) => Math.abs(x - want) > gap).map(([c, x]) => `${c} ${x}`).join(', '), '', `${label} (${want})`);
+        return new Set(all.flatMap(([c]) => c.split(' ')));
+      };
+      add('look: every line starts at the same left edge', 'att=1&clip=1&rcpt=cc', async () => {
+        aligned('waiting or empty message');
+        aligned('folders', $('.exm-folder-buf'));
+        aligned('summary', $('.exm-summary-buf'));
+        await open();
+        await until(() => $('.exm-part'), 3000, 'parts');
+        const seen = aligned('message');
+        for (const c of ['exm-hdr', 'exm-text', 'exm-quote', 'exm-sep', 'exm-blank', 'exm-dim', 'exm-part']) ok(seen.has(c), `${c} is shown`);
+        keys('H');
+        await until(() => pane().textContent.includes('X-Test-Id'), 3000, 'headers');
+        aligned('all headers');
+        keys(',');
+        await until(raw, 3000, 'raw');
+        aligned('raw');
+        keys('q ?');
+        await until(() => $('.exm-help-key'), 3000, 'help');
+        aligned('help');
+        keys('q');
+        lines().find((l) => l.textContent.includes('週報')).click();
+        await until(() => $('.exm-message-buf .exm-html'), 3000, 'html');
+        aligned('html');
+      });
+      add('look: the completions start at the same left edge', '', async () => {
+        keys('w');
+        const area = await until(ta, 3000, 'draft');
+        area.setSelectionRange(0, 0);
+        key('Tab', {}, area);
+        await until(() => $('.exm-summary-buf [data-ci]'), 3000, () => `completions (${echo()})`);
+        aligned('completions', $('.exm-summary-buf'));
+      });
+      add('look: a long name of a file is folded, not cut or scrolled', 'att=1', async () => {
+        await open();
+        await until(() => $('.exm-part'), 3000, 'parts');
+        const name = `${'long_name_'.repeat(40)}  end.pdf`;
+        const chip = $('.aZo');
+        chip.setAttribute('download_url', chip.getAttribute('download_url').replace('report.pdf', encodeURIComponent(name)));
+        chip.querySelector('.aV3').textContent = name;
+        $('.thread').append(document.createElement('i'));
+        await until(() => $('.exm-part').textContent.includes('long_name_'), 2000, 'read again');
+        const line = $('.exm-part');
+        ok(line.getBoundingClientRect().height > 1.5 * parseFloat(getComputedStyle(line).lineHeight), 'folded');
+        ok(pane().scrollWidth <= pane().clientWidth, `no sideways scrolling (${pane().scrollWidth} ${pane().clientWidth})`);
+        eq(getComputedStyle(line).whiteSpace, getComputedStyle($('.exm-message-buf .exm-text')).whiteSpace, 'spaces are kept like the text');
+      });
       add('header: parts: people in the body are not recipients', '', async () => {
         const g = (await loadParts()).eval('exmGmail');
         const el = window.FX.el;
