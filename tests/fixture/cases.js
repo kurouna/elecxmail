@@ -6928,6 +6928,59 @@
           },
         },
         {
+          name: 'cc: details that open late are not closed while a draft is written',
+          query: 'rcpt=cc&details=late',
+          async run() {
+            keys('n');
+            await until(() => clicks() === 1, 3000, 'pressed');
+            keys('w');
+            await until(ta, 3000, 'draft');
+            await sleep(1200);
+            eq(clicks(), 1, 'not pressed');
+          },
+        },
+        {
+          name: 'cc: details that open late after going to Gmail are left alone, and read on coming back',
+          query: 'rcpt=cc&details=late',
+          async run() {
+            keys('n');
+            await until(() => clicks() === 1, 3000, 'pressed');
+            keys('`');
+            await sleep(1200);
+            eq(clicks(), 1, 'not pressed in Gmail');
+            keys('`');
+            await until(() => hdr('Cc'), 2500, 'Cc');
+          },
+        },
+        {
+          name: 'cc: the details of a folded mail are not pressed until it is opened',
+          query: 'rcpt=cc',
+          async run() {
+            keys('n');
+            await until(() => hdr('Subject'), 3000, 'message');
+            const parts = $$('.thread .ajy, .thread .a3s');
+            for (const e of parts) e.style.display = 'none';
+            await sleep(1000);
+            eq(clicks(), 0, 'not pressed');
+            for (const e of parts) e.style.display = '';
+            document.querySelector('.hx').append(document.createElement('i'));
+            await until(() => hdr('Cc'), 2500, 'Cc');
+          },
+        },
+        {
+          name: 'cc: the details of the mail before are not pressed while the next one opens',
+          query: 'rcpt=cc&opendelay=1200',
+          async run() {
+            keys('n');
+            await until(() => hdr('Subject'), 5000, 'message');
+            const button = $('.thread .ajy');
+            keys('n');
+            await sleep(700);
+            ok(button.isConnected, 'still the mail before');
+            eq(clicks(), 0, 'not pressed');
+          },
+        },
+        {
           name: 'cc: the body is shown before the details are pressed, and keys come first',
           query: 'rcpt=cc',
           async run() {
@@ -10893,7 +10946,7 @@
         keys('y');
         await answer('a');
         await until(() => downs() === '2,1,2', 3000, () => `all (${downs()})`);
-        await until(() => echo() === t('savingParts', '2', 'report.pdf, memo 10:30.txt'), 1000, () => `echo (${echo()})`);
+        await until(() => echo().startsWith(t('savingParts', '2', 'report.pdf, memo 10:30.txt')), 1000, () => `echo (${echo()})`);
       });
       add('part: C-g stops saving the rest', 'att=1', async () => {
         await withParts();
@@ -10941,6 +10994,48 @@
         await until(() => saves() === '1', 1000, 'the first');
         keys('n');
         await until(() => downs() === '1,2', 3000, () => `both (${downs()})`);
+      });
+      add('part: a file without a link is told when all are saved', 'att=1', async () => {
+        await withParts();
+        keys('y');
+        await answer('a');
+        eq(echo(), `${t('savingParts', '2', 'report.pdf, memo 10:30.txt')}  ${t('noPartUrl', '<b>odd</b>.bin')}`, 'told');
+      });
+      add('part: saving all when no file has a link', 'att=1&attbad=1', async () => {
+        await withParts();
+        keys('y');
+        await answer('a');
+        eq(echo(), t('noPartUrl', 'report.pdf, memo 10:30.txt, <b>odd</b>.bin'), 'told');
+        eq(saves(), '', 'nothing');
+      });
+      add('part: the link to open a file is used to save it while the other is missing', 'att=1', async () => {
+        await withParts();
+        $('.aZo').removeAttribute('download_url');
+        $('.thread').append(document.createElement('i'));
+        await until(() => !parts()[0].textContent.includes('application/pdf'), 2000, 'read again');
+        keys('C-u 1 y');
+        await until(() => downs() === '1', 3000, () => `saved (${echo()})`);
+      });
+      add('part: an answer given after the extension was reloaded opens nothing', 'att=1', async () => {
+        await withParts();
+        keys('v');
+        const i = await input();
+        i.value = '1';
+        window.FX.chrome.runtime.id = undefined;
+        key('Enter', {}, i);
+        eq(links.length, 0, 'not opened');
+      });
+      add('part: English', 'att=1&lang=en', async () => {
+        await withParts();
+        keys('C-u 2 y');
+        eq(echo(), t('savingParts', '1', 'memo 10:30.txt'), 'saving');
+        await until(() => downs() === '2', 3000, 'saved');
+        keys('C-u 1 v');
+        eq(links.length, 1, 'opened');
+        keys('H');
+        await until(() => pane().textContent.includes('X-Test-Id'), 3000, 'headers');
+        keys(',');
+        await until(() => $('.exm-raw'), 3000, 'raw');
       });
       add('part: C-u 2 y does not ask, a file without a link is refused', 'att=1', async () => {
         await withParts();
@@ -11038,10 +11133,10 @@
         lines()[1].click();
         $$('tr.zA')[1].querySelector('td.xY')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
         await sleep(400);
-        if (i.isConnected) {
-          i.value = '1';
-          key('Enter', {}, i);
-        }
+        ok(i.isConnected, 'still asking');
+        i.value = '1';
+        key('Enter', {}, i);
+        eq(echo(), t('threadNotOpen'), 'told');
         await sleep(200);
         eq(saves(), '', 'nothing');
       });
@@ -11188,6 +11283,68 @@
         await until(() => !raw(), 5000, 'gone');
         ok(!mode().includes('Raw'), `mode (${mode()})`);
       });
+      for (const [k, what] of [[',', raw], ['H', () => pane().textContent.includes('X-Test-Id')]])
+        add(`raw: ${k} on the next mail works while the mail before is still loading`, 'om=slow', async () => {
+          await open();
+          const before = subject();
+          keys(k);
+          await sleep(50);
+          keys('n');
+          await until(() => subject() && subject() !== before, 800, 'next mail');
+          keys(k);
+          await until(what, 3000, () => `shown (${echo()})`);
+          const id = $$('.thread [role=listitem]').at(-1).getAttribute('data-message-id').slice(1);
+          ok(pane().textContent.includes(id), 'of the next mail');
+        });
+      add('raw: C-u 1 , changes the mail, the same again goes back', '', async () => {
+        await open();
+        const items = $$('.thread [role=listitem]').map((e) => e.getAttribute('data-message-id').slice(1));
+        keys(',');
+        await until(raw, 3000, 'last');
+        keys('C-u 1 ,');
+        await until(() => raw()?.textContent.includes(items[0]), 3000, () => `first (${echo()})`);
+        ok(mode().includes(`Raw 1/${items.length})`), mode());
+        keys('C-u 9 9 ,');
+        eq(echo(), t('noSuchMail', '99'), 'no such mail');
+        ok(raw(), 'stays');
+        keys('C-u 1 ,');
+        ok(!raw() && subject(), 'back');
+      });
+      add('raw: . on the next mail works while the mail before is still loading', 'clip=1&clipdelay=1000', async () => {
+        await open();
+        const before = subject();
+        keys('.');
+        await sleep(50);
+        keys('n');
+        await until(() => subject() && subject() !== before, 800, 'next mail');
+        ok(pane().textContent.includes(t('clippedHint')), 'clipped');
+        keys('.');
+        eq(echo(), t('loadingFull'), 'started');
+        await until(() => !pane().textContent.includes(t('clippedHint')), 3000, () => `all of it (${echo()})`);
+        eq(echo(), t('loadingFull') + t('done'), 'told');
+      });
+      add('raw: E goes back to the mail', '', async () => {
+        await open();
+        keys(',');
+        await until(raw, 3000, 'raw');
+        keys('E');
+        ok(!raw() && subject(), 'mail');
+      });
+      add('raw: the left edge is the same as the text', 'om=big', async () => {
+        await open();
+        keys(',');
+        await until(raw, 8000, 'raw');
+        eq(getComputedStyle(raw()).paddingLeft, getComputedStyle($('.exm-message-buf .exm-dim')).paddingLeft, 'padding');
+      });
+      add('header: parts: people in the body are not recipients', '', async () => {
+        const g = (await loadParts()).eval('exmGmail');
+        const el = window.FX.el;
+        const li = el('div', {}, el('span', { class: 'g2', email: 'a@example.com' }), el('table', {}, el('tr', { class: 'ajv' }, el('td', { text: 'To:' }), el('td', {}, el('span', { email: 'a@example.com' })))),
+          el('div', { class: 'a3s' }, el('span', { class: 'g2', email: 'x@example.com' }), el('table', {}, el('tr', { class: 'ajv' }, el('td', { text: 'Bcc:' }), el('td', {}, el('span', { email: 'x@example.com' }))))));
+        eq(g.recipientEls(li).map(g.mailOf).join(), 'a@example.com', 'recipients');
+        const r = g.readRecipients(li);
+        eq([...r.to].join() + '/' + [...r.bcc].join(), 'a@example.com/', 'details');
+      });
       add('raw: H then , then q keeps all headers', '', async () => {
         await open();
         keys('H');
@@ -11270,6 +11427,8 @@
         eq(d('=?ISO-2022-JP?B?GyRCMnE1RBsoQg==?='), '会議', 'JIS');
         eq(d('=?ISO-2022-JP?B?GyRCMnE1RBsoQg==?= =?ISO-2022-JP?B?GyRCMnE1RBsoQg==?='), '会議会議', 'JIS twice');
         eq(d('=?x-unknown?B?YWJj?='), '=?x-unknown?B?YWJj?=', 'unknown');
+        eq(d('=?x-unknown?B?YWJj?= =?utf-8?Q?b_c?=  =?utf-8?Q?d?='), '=?x-unknown?B?YWJj?= b cd', 'only the unknown one is left');
+        eq(d('=?utf-8?Q?a?= =?UTF-8?B?%%%?= =?iso-8859-1?Q?b?='), 'a =?UTF-8?B?%%%?= b', 'only the broken one is left');
         eq(d('=?UTF-8?B?%%%?='), '=?UTF-8?B?%%%?=', 'broken');
         eq(d('=?UTF-8*ja?Q?a?='), 'a', 'with a language');
         const long = Array(8000).fill(`=?UTF-8?B?${b(new Array(45).fill(97))}?=`).join('\n ');
@@ -11335,6 +11494,13 @@
         await until(ta, 8000, () => `the rest (${echo()} ${stars()} ${fwd()})`);
         ok(!fwd().includes(','), 'one');
       });
+      add('mf: no * line is in the list any more', '', async () => {
+        keys('*');
+        $$('tr.zA')[0].remove();
+        keys('m f');
+        await until(() => echo() === t('targetsGone'), 3000, () => `told (${echo()})`);
+        ok(!fwd(), 'nothing');
+      });
       add('mf: without the item nothing is opened and * stays', 'nofwd=1', async () => {
         keys('* m f');
         await until(() => echo() === t('noForwardItem'), 6000, () => `told (${echo()})`);
@@ -11347,6 +11513,10 @@
         await until(() => echo().includes('TOO-LARGE'), 4000, () => `told (${echo()})`);
         ok(!html.classList.contains('exm-driving'), 'the dialog can be seen');
         eq(stars(), 1, '* stays');
+        await sleep(300);
+        const button = $('[role=alertdialog] button');
+        eq(document.activeElement, button, 'the dialog keeps the focus');
+        ok(!key('Enter', {}, button).defaultPrevented, 'and its keys');
       });
       add('mf: C-g stops waiting, and a compose window that comes late is not taken for a new mail', 'fwddelay=2500', async () => {
         keys('* m f');
@@ -11389,6 +11559,7 @@
         await until(eml, 8000, 'compose');
         await until(() => $('.compose').contains(document.activeElement), 3000, () => `focus (${document.activeElement.className})`);
         eq(stars(), 0, 'no *');
+        eq(echo(), '', 'nothing about C-g is left');
       });
       return list;
     })(),

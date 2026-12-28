@@ -277,6 +277,7 @@ html.exm-on.exm-drafting [role='dialog']:not(:has(input[name='subjectbox'])) {
 
 /* 原文 (,) */
 .exm-raw {
+  padding: 0 1ch;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

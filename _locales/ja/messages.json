@@ -1333,6 +1333,9 @@
       }
     }
   },
+  "targetsGone": {
+    "message": "* の行は、どれも一覧からなくなりました"
+  },
   "noForwardItem": {
     "message": "Gmail のメニューに「添付ファイルとして転送」が見つかりません"
   }

@@ -469,7 +469,13 @@
     closeMenus();
     (fx.forwarded ??= []).push(rs.map((tr) => tr.dataset.id).join(','));
     if (q.get('fwddead')) return;
-    if (q.get('fwdalert')) return void document.body.append(el('div', { role: 'alertdialog', text: 'TOO-LARGE' }));
+    if (q.get('fwdalert')) {
+      const okBtn = el('button', { text: 'OK' });
+      const dlg = el('div', { role: 'alertdialog' }, 'TOO-LARGE', okBtn);
+      okBtn.addEventListener('click', () => dlg.remove());
+      document.body.append(dlg);
+      return okBtn.focus();
+    }
     setTimeout(() => {
       openCompose();
       const dlg = [...document.querySelectorAll('.compose')].at(-1);

@@ -1333,6 +1333,9 @@
       }
     }
   },
+  "targetsGone": {
+    "message": "None of the * lines are in this list any more"
+  },
   "noForwardItem": {
     "message": "\"Forward as attachment\" was not found in Gmail's menu"
   }

@@ -170,28 +170,38 @@ const exmHtml = (() => {
   const WORD = /=\?([\w-]+)(?:\*[\w-]*)?\?([bq])\?([^?\s]*)\?=/gi;
   // 1 文字が 1 バイトの文字列にする
   const wordBin = (enc, text) => (/b/i.test(enc) ? atob(text) : text.replace(/_/g, ' ').replace(/=([0-9a-f]{2})/gi, (_, x) => String.fromCharCode(parseInt(x, 16))));
+  // 同じ文字コードの続く語を読む。読めなければ null
+  function wordsText(charset, words) {
+    try {
+      // ISO-2022-JP の語は、どれも ASCII に戻して終わる。すぐ次の切り替えが続くと TextDecoder が化かすので、除く
+      const bin = words.map((w) => wordBin(w.enc, w.body)).join('');
+      const one = charset === 'iso-2022-jp' ? bin.replace(/\x1b\([BJ](?=\x1b[($])/g, '') : bin;
+      return new TextDecoder(charset).decode(Uint8Array.from(one, (c) => c.charCodeAt(0)));
+    } catch {
+      return null;
+    }
+  }
   function decodeWords(text) {
     const run = new RegExp(`${WORD.source}(?:\\s+${WORD.source})*`, 'gi');
     return text
-      .replace(run, (all) => {
-        try {
-          const groups = [];
-          for (const [, cs, enc, body] of all.matchAll(WORD)) {
-            const charset = cs.toLowerCase();
-            if (groups.at(-1)?.charset !== charset) groups.push({ charset, words: [] });
-            groups.at(-1).words.push(wordBin(enc, body));
-          }
-          return groups
-            .map(({ charset, words }) => {
-              // ISO-2022-JP の語は、どれも ASCII に戻して終わる。すぐ次の切り替えが続くと TextDecoder が化かすので、除く
-              const bin = words.join('');
-              const one = charset === 'iso-2022-jp' ? bin.replace(/\x1b\([BJ](?=\x1b[($])/g, '') : bin;
-              return new TextDecoder(charset).decode(Uint8Array.from(one, (c) => c.charCodeAt(0)));
-            })
-            .join('');
-        } catch {
-          return all;
+      .replace(run, (s) => {
+        const groups = [];
+        for (const [word, cs, enc, body] of s.matchAll(WORD)) {
+          const charset = cs.toLowerCase();
+          if (groups.at(-1)?.charset !== charset) groups.push({ charset, words: [] });
+          groups.at(-1).words.push({ word, enc, body });
         }
+        let out = '';
+        let kept = false; // 前の語をそのまま残した (間の空白も残す)
+        for (const { charset, words } of groups) {
+          const all = wordsText(charset, words);
+          // 読めない語があれば、1 語ずつ読んで、その語だけを残す
+          for (const [text, word] of all == null ? words.map((w) => [wordsText(charset, [w]), w.word]) : [[all]]) {
+            out += (out && (kept || text == null) ? ' ' : '') + (text ?? word);
+            kept = text == null;
+          }
+        }
+        return out;
       })
       .replace(/[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]+/g, ' ');
   }

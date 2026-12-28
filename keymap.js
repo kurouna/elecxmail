@@ -86,8 +86,9 @@ const exmKeys = (() => {
 
 // ミニバッファ (エコー欄での入力)。
 //  el: エコー欄の要素、t(文言のキー)、echo(文, 種類)、
-//  setMini(しるし): 入力が始まったらその入力のしるし、終わったら null を渡す、mini(): いまのしるし、focus(): 終わった後にフォーカスを戻す
-function exmMinibuffer({ el, t, echo, mini, setMini, focus }) {
+//  setMini(しるし): 入力が始まったらその入力のしるし、終わったら null を渡す、mini(): いまのしるし、focus(): 終わった後にフォーカスを戻す、
+//  ready(): 答えを使ってよいか (拡張機能の更新で画面を片づけた後の答えでは、取り消したことにする)
+function exmMinibuffer({ el, t, echo, mini, setMini, focus, ready = () => true }) {
   const make = (tag, props, text) => {
     const e = document.createElement(tag);
     for (const [k, v] of Object.entries(props)) e.setAttribute(k, v);
@@ -114,7 +115,7 @@ function exmMinibuffer({ el, t, echo, mini, setMini, focus }) {
       setMini(null);
       el.replaceChildren();
       focus();
-      if (value != null) onDone(value);
+      if (value != null && ready()) onDone(value);
       else onCancel?.();
     };
     const quitKey = (e) => e.key === 'Escape' || exmKeys.isQuit(e);

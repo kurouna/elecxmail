@@ -200,9 +200,10 @@ const exmGmail = (() => {
       .filter((e) => !e.closest('.a3s'))
       .map((e) => {
         const [, type = '', name = '', url = ''] = (e.getAttribute('download_url') || '').match(/^([^:]*):(.*?):(https?:\/\/.*)$/) || [];
-        const save = partUrl(url, 'safe'); // 表示用の URL では保存にならない
-        // テキストなどは、開くリンクも disp=safe (保存になる) なので、inline に替える
-        const open = partUrl(e.querySelector('a.aQy')?.href, 'inline') || partUrl(save, 'inline');
+        const link = e.querySelector('a.aQy')?.href;
+        // 2 つのリンクの違いは disp だけ。safe は保存、inline は表示 (テキストなどは、開くリンクも safe なので替える)
+        const save = partUrl(url, 'safe') || partUrl(link, 'safe');
+        const open = partUrl(link, 'inline') || partUrl(save, 'inline');
         return { name: oneLine(e.querySelector('.aV3')) || unescapeName(name), type, size: oneLine(e.querySelector('.aYp')), save, open };
       })
       .filter((f) => f.name);
@@ -234,8 +235,8 @@ const exmGmail = (() => {
     return ik && `${location.origin}${location.pathname}?${new URLSearchParams({ ik, view: 'om', permmsgid: id })}`;
   }
 
-  // メールの宛先 (.g2)。Gmail は To と Cc と Bcc を区別せずに並べる
-  const recipientEls = (li) => [...li.querySelectorAll('.g2[email]')];
+  // メールの宛先 (.g2)。Gmail は To と Cc と Bcc を区別せずに並べる。本文の中は見ない
+  const recipientEls = (li) => [...li.querySelectorAll('.g2[email]')].filter((e) => !e.closest('.a3s'));
   const mailOf = (el) => el.getAttribute('email').trim().toLowerCase();
 
   // 「詳細を表示」(.ajy) の表 (tr.ajv) から、宛先を { to, cc, bcc } (アドレスの Set) に分ける。
@@ -244,6 +245,7 @@ const exmGmail = (() => {
   function readRecipients(li) {
     const out = { to: new Set(), cc: new Set(), bcc: new Set() };
     for (const tr of li.querySelectorAll('tr.ajv')) {
+      if (tr.closest('.a3s')) continue;
       const key = (tr.children[0]?.textContent || '').trim().replace(/\s*[:\uff1a]$/, '').toLowerCase();
       if (Object.hasOwn(out, key)) for (const e of tr.querySelectorAll('[email]')) out[key].add(mailOf(e));
     }
