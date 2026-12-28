@@ -7,6 +7,7 @@ Gmail の上に Wanderlust 風の端末画面を重ねる Chrome 拡張 (Manifes
 ## テスト
 
 - `EXM_JOBS=8 node tests/run.mjs [名前の一部]` で動かす。8 より多く並べると、負荷で時間切れになることがある。
+- `tests/run.mjs`、`tests/serve.mjs`、`demo/run.mjs` を変えたら、`node --test tests/runner.test.mjs` も動かす。
 - 不具合は、先に失敗するテストを足してから直す。直したら、似た不具合がほかにないかも調べる。
 - 全テストの前に、コード全体を見直す。
 - テストは `tests/fixture/cases.js` に `{ name, query, run }` の形で足す。英語の Gmail は `query: 'lang=en'` で試す。`state` を使わない部品は `loadParts()` で直接呼ぶ。

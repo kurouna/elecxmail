@@ -1,6 +1,10 @@
-// テスト (tests/run.mjs) とデモ (demo/run.mjs) で使う、Gmail もどきを出すサーバーと Chrome の場所 (依存パッケージなし)。
+// テスト (tests/run.mjs) とデモ (demo/run.mjs) で使う、Gmail もどきを出すサーバーと Chrome の起動 (依存パッケージなし)。
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { extname, join, normalize, sep } from 'node:path';
 
 const TYPES = {
@@ -94,4 +98,92 @@ export function findChrome() {
       '/usr/bin/chromium',
     ].find((p) => p && existsSync(p)) || ''
   );
+}
+
+// ふだんの Chrome とは別の一時プロファイルで Chrome を起動する。起動できなければ、一時プロファイルを消して失敗にする。
+// exited: 終わると済む Promise、removeProfile(): 一時プロファイルを消す (Chrome が終わってから呼ぶ)
+export async function launchChrome(path, prefix, args) {
+  const profile = mkdtempSync(join(tmpdir(), prefix));
+  // Chrome の子プロセスがまだファイルを持っていることがあるので、消せるまでやり直す (残すと 1 つ約 40 MB がたまっていく)
+  const removeProfile = () => rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch((e) => console.error(`一時フォルダを消せませんでした: ${profile} (${e.code})`));
+  try {
+    const chrome = spawn(path, [`--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', ...args], { stdio: 'ignore' });
+    const exited = new Promise((r) => chrome.once('exit', r));
+    await once(chrome, 'spawn'); // 起動できないと、ここで失敗する
+    chrome.on('error', () => {}); // kill() の失敗では落ちない
+    return { chrome, profile, exited, removeProfile };
+  } catch (e) {
+    await removeProfile();
+    throw new Error(`Chrome を起動できませんでした: ${path} (${e.code || e.message})`);
+  }
+}
+
+// ヘッドレスの Chrome を 1 つ開いて、DevTools につなぐ。テストの前の Chrome の状態に引きずられないように、並べて動かす分だけ別々に開く。
+// 命令の返事が limit ミリ秒で来ないとき (ページが無限に回っているなど) と、Chrome が落ちたときは、その命令を失敗にする。
+// その後の命令もすべて失敗し、isDead() がわけを返す (閉じて開き直す)
+export async function openChrome(path, prefix, limit = 30000) {
+  const { chrome, profile, exited, removeProfile } = await launchChrome(path, prefix, ['--headless=new', '--remote-debugging-port=0', '--window-size=1280,800', 'about:blank']);
+  let ws = null;
+  const close = async () => {
+    ws?.close();
+    chrome.kill();
+    await Promise.race([exited, new Promise((r) => setTimeout(r, 5000).unref())]); // 終わらないときも、待ち続けない
+    await removeProfile();
+  };
+  try {
+    // DevTools の接続先が書かれるまで待つ
+    let port = 0;
+    for (let i = 0; i < 200 && !port; i++) {
+      const f = join(profile, 'DevToolsActivePort');
+      if (existsSync(f)) port = Number(readFileSync(f, 'utf8').split('\n')[0]);
+      else await new Promise((r) => setTimeout(r, 100));
+    }
+    if (!port) throw new Error('Chrome の DevTools に接続できませんでした (起動に 20 秒以上かかったか、起動できませんでした)');
+    const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    ws = new WebSocket(targets.find((x) => x.type === 'page').webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => {
+      ws.addEventListener('open', resolve, { once: true });
+      ws.addEventListener('error', () => reject(new Error('Chrome の DevTools に接続できませんでした')), { once: true });
+    });
+
+    let seq = 0;
+    let dead = ''; // 使えなくなったわけ
+    const waiting = new Map(); // 番号 → { resolve, reject, timer }
+    const die = (why) => {
+      dead ||= why;
+      for (const { reject, timer } of waiting.values()) {
+        clearTimeout(timer);
+        reject(new Error(dead));
+      }
+      waiting.clear();
+    };
+    const send = (method, params = {}) =>
+      new Promise((resolve, reject) => {
+        if (dead) return reject(new Error(dead));
+        const id = ++seq;
+        waiting.set(id, { resolve, reject, timer: setTimeout(() => die(`timed out (${limit / 1000} s)`), limit) });
+        ws.send(JSON.stringify({ id, method, params }));
+      });
+    ws.addEventListener('close', () => die('Chrome が途中で終わりました'));
+    ws.addEventListener('message', (ev) => {
+      const m = JSON.parse(ev.data);
+      // 書き写していない下書きを残して次のテストへ移るとき、ページの「移動しますか」(beforeunload) を閉じる
+      if (m.method === 'Page.javascriptDialogOpening') send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
+      const w = waiting.get(m.id);
+      if (!w) return;
+      waiting.delete(m.id);
+      clearTimeout(w.timer);
+      w.resolve(m);
+    });
+    const evaluate = async (expression) => {
+      const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+      if (r.result?.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description || 'evaluate failed');
+      return r.result?.result?.value;
+    };
+    await send('Page.enable');
+    return { chrome, profile, isDead: () => dead, send, evaluate, close };
+  } catch (e) {
+    await close();
+    throw e;
+  }
 }

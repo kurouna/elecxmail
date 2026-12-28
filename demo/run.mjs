@@ -6,12 +6,9 @@
 //   node demo/run.mjs --no-open       Chrome を開かずに URL だけ出す (ふだんのブラウザで開くとき)
 // 開いたウィンドウを画面の録画で撮り、クリックで始める。Chrome のウィンドウを閉じると終わる (Ctrl+C でも)。
 // ダミーのデータと Gmail もどきは、テストのもの (tests/fixture) を使う。拡張機能のファイルは /ext/ から読む。
-import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findChrome, serve } from '../tests/serve.mjs';
+import { findChrome, launchChrome, serve } from '../tests/serve.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
@@ -42,18 +39,15 @@ if (args.includes('--no-open')) {
     process.exit(2);
   }
   // ふだんの Chrome とは別のプロファイルで開く (入れてある拡張機能が動かないように)
-  const profile = mkdtempSync(join(tmpdir(), 'exm-demo-'));
-  const chrome = spawn(chromePath, [`--app=${url}`, `--user-data-dir=${profile}`, `--window-size=${width},${height}`, '--no-first-run', '--no-default-browser-check'], { stdio: 'ignore' });
-  const quit = () => {
-    server.close();
-    try {
-      rmSync(profile, { recursive: true, force: true });
-    } catch {}
-    process.exit(0);
-  };
-  chrome.on('exit', quit);
-  process.on('SIGINT', () => {
-    chrome.kill();
-    quit();
-  });
+  try {
+    const { chrome, exited, removeProfile } = await launchChrome(chromePath, 'exm-demo-', [`--app=${url}`, `--window-size=${width},${height}`]);
+    process.on('SIGINT', () => chrome.kill());
+    await exited;
+    await removeProfile();
+  } catch (e) {
+    console.error(e.message);
+    process.exitCode = 1;
+  }
+  server.close();
+  process.exit();
 }
