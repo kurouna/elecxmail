@@ -336,6 +336,8 @@ Start your screen recording, then click the window to start (about 70 seconds). 
 
 ## Changelog
 
+- **1.4.2** (2026-12-29):
+  - Fixed the lines of received files sticking out to the left of the text. Long names are now folded.
 - **1.4.1** (2026-12-28):
   - Fixed the scripts that run the tests and the demo. The extension works the same as 1.4.0.
 - **1.4.0** (2026-12-28):
