@@ -796,7 +796,7 @@
       drive.addEventListener('click', () => (fx.downloads ??= []).push('drive'));
       return el('span', { class: 'aZo', ...(url && { download_url: url }) }, name && el('span', { class: 'aV3', text: name }), el('div', { class: 'aYp' }, el('span', { text: size })), url && (n === 1 || q.get('attsafe')) ? el('a', { class: 'aQy', href: at(n, n === 1 ? 'inline' : 'safe') }) : null, drive, save || null);
     };
-    if (q.get('att') === 'one') return el('div', { class: 'aQH' }, file('report.pdf', '120 KB', `application/pdf:report.pdf:${at(1, 'safe')}`, 1));
+    if (q.get('att') === 'one') return el('div', { class: 'aQH' }, file('report.pdf', '120 KB', `application/pdf:report.pdf:${at(1, q.get('attinline') ? 'inline' : 'safe')}`, 1)); // attinline=1: 保存の URL が表示用
     return el(
       'div',
       { class: 'aQH' },

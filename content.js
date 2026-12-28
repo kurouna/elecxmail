@@ -904,13 +904,17 @@
   // 保存が始まれば load は来ない。来たら、ファイルの代わりにページ (エラーやログインの画面) が返っている
   function download(f) {
     const frame = h('iframe', { src: f.save, style: 'display:none' });
-    const end = () => frame.remove();
+    let timer = 0;
+    const end = () => {
+      clearTimeout(timer);
+      frame.remove();
+    };
     frame.addEventListener('load', () => {
       end();
       if (alive()) echo(t('saveFailed', f.name), 'exm-warn');
     });
     document.body.append(frame);
-    setTimeout(end, 600000); // Chrome が複数のダウンロードの許可を聞いている間は、消すと保存されない
+    timer = setTimeout(end, 600000); // Chrome が複数のダウンロードの許可を聞いている間は、消すと保存されない
   }
   // いくつもあるときは間を空ける。保存できたかは分からないので、始めたことだけを知らせる。途中で C-g を押したら、残りはやめる
   let saving = null; // いくつもの添付を続けて保存している途中なら、そのしるし (C-g で null にすると止まる)
@@ -920,12 +924,15 @@
     echo(t('savingParts', String(files.length), files.map((f) => f.name).join(', ')));
     const run = {};
     if (many) saving = run;
-    for (const [i, f] of files.entries()) {
-      if (i) await sleep(500);
-      if (!alive() || (many && saving !== run)) return;
-      download(f);
+    try {
+      for (const [i, f] of files.entries()) {
+        if (i) await sleep(500);
+        if (!alive() || (many && saving !== run)) return;
+        download(f);
+      }
+    } finally {
+      if (saving === run) saving = null;
     }
-    if (saving === run) saving = null;
   }
   const savePart = (arg) => withPart(arg, saveParts, { need: 'save', label: 'promptSavePart', all: true });
   const viewPart = (arg) => withPart(arg, ([f]) => openTab(f.open), { need: 'open', label: 'promptViewPart' });

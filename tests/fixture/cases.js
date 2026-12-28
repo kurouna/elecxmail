@@ -10853,6 +10853,28 @@
         await withParts();
         keys('y');
         await until(() => echo() === t('saveFailed', 'report.pdf'), 3000, () => `told (${echo()})`);
+        ok(![...document.querySelectorAll('iframe')].some((f) => f.src.includes('view=att')), 'the frame is removed');
+      });
+      add('part: a link to show the file is not used to save it', 'att=one&attinline=1', async () => {
+        await withParts();
+        keys('y');
+        await until(() => downs() === '1', 3000, () => `saved (${downs()} ${echo()})`);
+      });
+      add('part: an error while saving all does not block the next time', 'att=1', async () => {
+        await withParts();
+        const { append } = document.body;
+        document.body.append = function (...nodes) {
+          if (nodes[0]?.tagName !== 'IFRAME') return append.apply(this, nodes);
+          delete document.body.append;
+          throw new Error('test');
+        };
+        keys('y');
+        await answer('a');
+        ok(!Object.hasOwn(document.body, 'append'), 'failed once');
+        await sleep(50);
+        keys('y');
+        await answer('a');
+        await until(() => downs() === '1,2', 3000, () => `saved (${downs()} ${echo()})`);
       });
       add('part: y asks which file, a saves all one by one', 'att=1', async () => {
         await withParts();

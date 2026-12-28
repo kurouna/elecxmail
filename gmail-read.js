@@ -200,7 +200,7 @@ const exmGmail = (() => {
       .filter((e) => !e.closest('.a3s'))
       .map((e) => {
         const [, type = '', name = '', url = ''] = (e.getAttribute('download_url') || '').match(/^([^:]*):(.*?):(https?:\/\/.*)$/) || [];
-        const save = partUrl(url);
+        const save = partUrl(url, 'safe'); // 表示用の URL では保存にならない
         // テキストなどは、開くリンクも disp=safe (保存になる) なので、inline に替える
         const open = partUrl(e.querySelector('a.aQy')?.href, 'inline') || partUrl(save, 'inline');
         return { name: oneLine(e.querySelector('.aV3')) || unescapeName(name), type, size: oneLine(e.querySelector('.aYp')), save, open };
