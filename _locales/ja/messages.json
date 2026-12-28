@@ -1258,6 +1258,29 @@
       }
     }
   },
+  "saveStopped": {
+    "message": "ほかのメールへ移ったので、保存を途中でやめました ($A1$ / $A2$ 個)",
+    "placeholders": {
+      "a1": {
+        "content": "$1"
+      },
+      "a2": {
+        "content": "$2"
+      }
+    }
+  },
+  "headersAll": {
+    "message": "すべてのヘッダを表示します"
+  },
+  "headersShort": {
+    "message": "いつものヘッダを表示します"
+  },
+  "allFolded": {
+    "message": "開いているメールがありません。E ですべて展開できます"
+  },
+  "stillSaving": {
+    "message": "添付を続けて保存している途中です (C-g で止められます)"
+  },
   "saveOneByOne": {
     "message": "この添付はまとめて保存できません。1 つずつ、番号で選んでください"
   },

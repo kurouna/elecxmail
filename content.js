@@ -9,8 +9,8 @@
   // 画面の状態を使わない部品 (それぞれのファイルにある)
   const { parseWhen, whenText, gmailDateText, gmailTimeText } = exmWhen;
   const { h, shown, firstShown, press, pressAt, setField, fit, width, pad2, leafTexts, textOf } = exmDom;
-  const { linkify, tidyBody, isRich, cleanHtml, htmlToText, fullUrl, rawText, parseHeaders, decodeWords } = exmHtml;
-  const { LABEL, labelOf, isLabel, labelStarts, parseHash, folderName, seenTotals, readFolders, headerDate, pagerNums, visibleRowEls, rowIds, bodyText, readRow, findRowEl, rowShown, movedRow, threadIs, receivedFiles, downloadButton, permId, originalUrl, recipientEls, mailOf, readRecipients } = exmGmail;
+  const { linkify, tidyBody, isRich, cleanHtml, htmlToText, fullUrl, rawStart, rawText, parseHeaders, decodeWords } = exmHtml;
+  const { LABEL, labelOf, isLabel, labelStarts, parseHash, folderName, seenTotals, readFolders, headerDate, pagerNums, visibleRowEls, rowIds, bodyText, readRow, findRowEl, rowShown, movedRow, threadIs, receivedFiles, downloadButton, threadItems, messageId, permId, originalUrl, recipientEls, mailOf, readRecipients } = exmGmail;
   const { editors, findUp, composeRoot, chipAddrs, chipsOf, attachedSize, chipName, chipSize, readCompose, editorText, lostImages, setBody, near, draftMismatch } = exmCompose;
 
   const html = document.documentElement;
@@ -116,13 +116,6 @@
   // 聞いている間に一覧が変わっても取り違えないように、行 r を覚える (targetId と backToRow で、今の行を探す)
   const rowRef = (r) => ({ id: r.id, tid: r.tid, known: new Set(state.rows.map((x) => x.id)) });
 
-  // 開いているスレッドのメールの要素と、メールの ID
-  function threadItems(h2) {
-    const scope = h2.closest('[role="main"]') || document;
-    return [...scope.querySelectorAll('.hx [role="listitem"]')].filter(shown);
-  }
-  const messageId = (li) => (li.matches('[data-legacy-message-id]') ? li : li.querySelector('[data-legacy-message-id]'))?.getAttribute('data-legacy-message-id') || '';
-
   // To と Cc と Bcc の区別は「詳細を表示」の表にしかないので、宛先が 2 人以上のメールでは、開いて読み、すぐ閉じる。
   // うまくいかなければ null を覚え、今までどおり全員を To に出す (同じメールでは押し直さない)。
   // 開閉には 1 秒ほどかかり、その間は画面が止まる (実際の Gmail で測った)。そこで本文を先に出し、キー操作が止まってから 1 通ずつ読む
@@ -178,11 +171,13 @@
       toggleDetails(button);
       if (hasDetails(li)) recipients.set(id, takeDetails(li, button));
       else {
-        setTimeout(() => {
-          if (!alive() || tabBusy() || !li.isConnected || !detailsShown(li)) return; // 入力中などは、フォーカスを動かさないように何もしない
+        const late = () => {
+          if (!alive() || !li.isConnected || !detailsShown(li)) return;
+          if (tabBusy()) return void setTimeout(late, DETAILS_WAIT); // 入力中などは、フォーカスを動かさないように、終わってから閉じる
           recipients.set(id, takeDetails(li, button));
           refresh();
-        }, DETAILS_WAIT);
+        };
+        setTimeout(late, DETAILS_WAIT);
       }
     }
     refresh(); // 次のメールがあれば、続けて読む
@@ -294,7 +289,7 @@
     mini: null, // ミニバッファで入力中なら、その入力のしるし
     pending: null, // 「…を開いています...」のように、終わったら「完了」を付ける表示 { text, done(), until }
     thread: null, // メッセージ欄に出しているスレッド (readThread の結果)
-    source: null, // H と , の表示 { key: 出しているスレッド (sourceKey), headers: 全ヘッダを出すか, raw: 原文 { id, text, cut, top } か null }
+    source: null, // H と , の表示 { key: 出しているスレッド (sourceKey), headers: 全ヘッダを出すか, raw: 原文 { id, no: 何通目か, text, cut, top } か null }
     full: new Map(), // 途中で切られたメールの全体 (「メッセージ全体を表示」のリンク → { el, text })
     opening: false, // 作成ウィンドウを開いている途中
     resizeRepeat: false, // 欄の大きさを変えた直後 ({ } ^ を続けて押せる)
@@ -800,6 +795,7 @@
     const keep = new Set(clipped.map((m) => m.clip));
     const clips = clipped.filter((m) => !m.full).map((m) => m.clip);
     if (!clips.length) return echo(t('notClipped'));
+    closeRaw(); // 原文を出したままだと、全体を読み込んでも見えない
     state.fullLoading = true;
     echo(t('loadingFull'));
     try {
@@ -905,18 +901,29 @@
 
   // 保存は、Gmail の添付のダウンロードのボタンを押す。ボタンがなければ (! で Gmail が閉じた後など)、保存の URL を新しいタブで開く
   // (ダウンロードになると、ブラウザがタブを閉じる。Gmail のタブで開くと、ログインの画面などに移ってしまうことがある)。
-  // いくつもあるときは間を空ける (続けて始めると、ブラウザが落とすことがある)。保存できたかは分からないので、始めたことだけを知らせる
+  // いくつもあるときは間を空ける (続けて始めると、ブラウザが落とすことがある)。保存できたかは分からないので、始めたことだけを知らせる。
+  // 途中で C-g を押すか、ほかのメールへ移って押せなくなったら、残りはやめる
+  let saving = null; // いくつもの添付を続けて保存している途中なら、そのしるし (C-g で null にすると止まる)
   async function saveParts(files) {
+    const many = files.length > 1;
+    if (many && saving) return echo(t('stillSaving'), 'exm-warn');
     const button = (f) => shown(f.el) && downloadButton(f.el);
     // 新しいタブは、キーを 1 回押すごとに 1 つしか開けない
-    if (files.length > 1 && !files.every(button)) return echo(t('saveOneByOne'), 'exm-warn');
+    if (many && !files.every(button)) return echo(t('saveOneByOne'), 'exm-warn');
     echo(t('savingParts', String(files.length), files.map((f) => f.name).join(', ')));
-    for (const [i, f] of files.entries()) {
-      if (i) await sleep(500);
-      if (!alive()) return;
-      const btn = button(f);
-      if (btn) pressAt(btn);
-      else if (files.length === 1) openTab(f.save);
+    const run = {};
+    if (many) saving = run;
+    try {
+      for (const [i, f] of files.entries()) {
+        if (i) await sleep(500);
+        if (!alive() || (many && saving !== run)) return;
+        const btn = button(f);
+        if (btn) pressAt(btn);
+        else if (!many) openTab(f.save);
+        else return echo(t('saveStopped', String(i), String(files.length)), 'exm-warn');
+      }
+    } finally {
+      if (saving === run) saving = null;
     }
   }
   const savePart = (arg) => withPart(arg, saveParts, { need: 'save', label: 'promptSavePart', all: true });
@@ -942,7 +949,7 @@
       for (;;) {
         const { done, value } = await reader.read();
         if (value) page += value;
-        const at = page.search(/<pre\b[^>]*raw_message_text/);
+        const at = rawStart(page);
         const body = at < 0 ? '' : page.slice(at);
         const ended = done || body.includes('</pre>');
         const enough = page.length > RAW_MAX * 2 || body.length > RAW_MAX || (headOnly && /\n\r?\n/.test(body)); // 欄がないページも、読み続けない
@@ -993,11 +1000,18 @@
     const th = readyThread();
     if (!th) return echo(t('threadNotOpen'), 'exm-warn');
     if (state.source?.raw) closeRaw();
-    if (state.source?.headers) return showSource(null);
+    if (state.source?.headers) {
+      showSource(null);
+      return echo(t('headersShort'));
+    }
     const open = th.messages.filter((m) => m.body != null);
+    if (!open.length) return echo(t('allFolded'), 'exm-warn');
     const todo = open.filter((m) => !fullHeaders.has(m.id));
     const show = () => showSource({ key: sourceKey(th), headers: true, raw: null });
-    if (!todo.length) return show();
+    if (!todo.length) {
+      show();
+      return echo(t('headersAll'));
+    }
     if (todo.some((m) => !originalUrl(m.perm))) return echo(t('noOriginal'), 'exm-warn');
     await withOriginal(
       th,
@@ -1034,7 +1048,7 @@
     await withOriginal(
       th,
       (ctl) => loadOriginal(url, ctl, false),
-      (got, key) => showSource({ key, headers: !!state.source?.headers, raw: { id: m.id, ...got, top: ui.message.buf.scrollTop } }),
+      (got, key) => showSource({ key, headers: !!state.source?.headers, raw: { id: m.id, no: th.messages.length > 1 ? ` ${th.messages.indexOf(m) + 1}/${th.messages.length}` : '', ...got, top: ui.message.buf.scrollTop } }),
     );
   }
 
@@ -1046,8 +1060,9 @@
     return true;
   }
 
-  // C-g: 原文の読み込みを止める
+  // C-g: 原文の読み込みと、添付の残りの保存を止める
   function quitCommand() {
+    saving = null;
     if (sourceLoad) {
       sourceLoad.quit = true;
       sourceLoad.abort();
@@ -1057,6 +1072,7 @@
 
   // M: HTML と文字の表示を切り替える (Wanderlust の M と同じく、表示のしかたを変えて出し直す)
   function toggleFormat() {
+    closeRaw(); // 原文を出したままだと、切り替えても見えない
     state.format = htmlMode() ? 'text' : 'html';
     if (state.view === 'message' && state.thread) {
       state.threadKey = '';
@@ -1140,7 +1156,7 @@
     // 専用ウィンドウの下書きは、メッセージ欄には出ないので、ここで知らせる
     const link = state.draft?.link;
     const note = link ? `  [${t(link.connected ? 'draftWindowMode' : 'draftWindowKept')}]` : '';
-    modeline(ui.message.mode, state.source?.raw ? 'Message Raw' : state.htmlShown ? 'Message HTML' : 'Message', (th ? `${th.subject}  ${pos}` : '') + note, false);
+    modeline(ui.message.mode, state.source?.raw ? `Message Raw${state.source.raw.no}` : state.htmlShown ? 'Message HTML' : 'Message', (th ? `${th.subject}  ${pos}` : '') + note, false);
   }
 
   function modeline(el, mode, text, active, flag = '%%') {

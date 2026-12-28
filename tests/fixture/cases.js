@@ -6911,6 +6911,23 @@
           },
         },
         {
+          name: 'cc: details that open late during a question are closed after it',
+          query: 'rcpt=cc&details=late',
+          async run() {
+            keys('n');
+            await until(() => clicks() === 1, 3000, 'pressed');
+            keys('g');
+            const input = await until(() => $('.exm-echo input'), 1000, 'prompt');
+            await sleep(1200);
+            eq(clicks(), 1, 'nothing during the question');
+            ok(openTables() > 0 && $('.exm-echo input') === input && document.activeElement === input, 'still asking');
+            key('g', { ctrlKey: true }, input);
+            await until(() => hdr('Cc'), 2500, 'Cc');
+            await until(() => openTables() === 0, 1000, 'closed');
+            eq(clicks(), 2, 'pressed twice');
+          },
+        },
+        {
           name: 'cc: the body is shown before the details are pressed, and keys come first',
           query: 'rcpt=cc',
           async run() {
@@ -10850,6 +10867,54 @@
         await until(() => downs() === '2,1,2', 3000, () => `all (${downs()})`);
         await until(() => echo() === t('savingParts', '2', 'report.pdf, memo 10:30.txt'), 1000, () => `echo (${echo()})`);
       });
+      add('part: C-g stops saving the rest', 'att=1', async () => {
+        await withParts();
+        keys('y');
+        await answer('a');
+        await until(() => downs() === '1', 1000, 'the first');
+        keys('C-g');
+        await sleep(900);
+        eq(downs(), '1', 'stopped');
+        eq(echo(), t('quit'), 'quit');
+        keys('C-u 2 y');
+        await until(() => downs() === '1,2', 1000, 'can be used again');
+      });
+      add('part: saving all again while it is going on does not save twice', 'att=1', async () => {
+        await withParts();
+        const all = async () => {
+          keys('y');
+          await answer('a');
+        };
+        await all();
+        await until(() => downs() === '1', 1000, 'the first');
+        await all();
+        eq(echo(), t('stillSaving'), 'told');
+        await sleep(1200);
+        eq(downs(), '1,2', 'once each');
+        await all();
+        await until(() => downs() === '1,2,1', 1000, 'again after the end');
+        keys('C-g');
+        await all();
+        await sleep(1200);
+        eq(downs(), '1,2,1,1,2', 'at once after C-g, and the stopped one does not go on');
+      });
+      add('part: one file can be saved while all are being saved', 'att=1', async () => {
+        await withParts();
+        keys('y');
+        await answer('a');
+        await until(() => downs() === '1', 1000, 'the first');
+        keys('C-u 1 y');
+        await until(() => downs() === '1,1,2', 1500, () => `the rest goes on (${downs()})`);
+      });
+      add('part: moving to another mail while saving stops it and tells', 'att=1', async () => {
+        await withParts();
+        keys('y');
+        await answer('a');
+        await until(() => downs() === '1', 1000, 'the first');
+        keys('n');
+        await until(() => echo() === t('saveStopped', '1', '2'), 2000, () => `told (${echo()})`);
+        eq(downs(), '1', 'only the first');
+      });
       add('part: C-u 2 y does not ask, a file without a link is refused', 'att=1', async () => {
         await withParts();
         keys('C-u 2 y');
@@ -10979,6 +11044,28 @@
         ok(pane().textContent.includes('X-Test-Id'), 'at once');
         eq(performance.getEntriesByType('resource').filter((e) => e.name.includes('view=om')).length, n, 'not loaded again');
       });
+      add('header: H tells which headers are shown', '', async () => {
+        await open();
+        keys('H');
+        await until(() => pane().textContent.includes('X-Test-Id'), 3000, 'headers');
+        keys('H');
+        eq(echo(), t('headersShort'), 'short');
+        keys('H');
+        eq(echo(), t('headersAll'), 'all, without loading');
+      });
+      add('header: H with every mail folded tells it and changes nothing', '', async () => {
+        await open();
+        const bodies = $$('.thread .a3s');
+        bodies.forEach((b) => (b.style.display = 'none'));
+        await until(() => pane().textContent.includes(t('collapsed')) && !$('.exm-message-buf .exm-text, .exm-message-buf .exm-html'), 3000, 'folded');
+        keys('H');
+        eq(echo(), t('allFolded'), 'told');
+        bodies.forEach((b) => (b.style.display = ''));
+        $('.thread').append(document.createElement('i')); // 画面が変わったことを知らせる
+        await until(() => $('.exm-message-buf .exm-text, .exm-message-buf .exm-html'), 3000, 'unfolded');
+        keys('H');
+        await until(() => pane().textContent.includes('X-Test-Id'), 3000, () => `the first H shows them (${echo()})`);
+      });
       add('header: moving to another mail goes back to the short headers and loads nothing', '', async () => {
         await open();
         keys('H');
@@ -11026,6 +11113,49 @@
         await until(raw, 3000, 'third');
         keys('n');
         await until(() => !raw() && subject(), 3000, 'n goes to the next mail');
+      });
+      add('raw: M goes back to the mail and changes its format', '', async () => {
+        await open();
+        keys(',');
+        await until(raw, 3000, 'raw');
+        keys('M');
+        ok(!raw() && subject(), `the mail (${echo()})`);
+        ok([t('formatHtml'), t('formatText')].includes(echo()), 'told');
+      });
+      add('raw: . goes back to the mail and loads all of it', 'clip=1', async () => {
+        await open();
+        keys(',');
+        await until(raw, 3000, 'raw');
+        keys('.');
+        await until(() => echo() === t('loadingFull') + t('done'), 4000, () => `loaded (${echo()})`);
+        ok(!raw() && subject(), 'the mail');
+      });
+      add('raw: the mode line tells which mail of the thread it is', '', async () => {
+        await open();
+        const n = $$('.thread [role=listitem]').length;
+        ok(n > 1, 'a thread');
+        keys('C-u 1 ,');
+        await until(raw, 3000, 'raw');
+        ok(mode().includes(`Message Raw 1/${n})`), `mode (${mode()})`);
+      });
+      for (const [query, why] of [['ikref=1', 'a script that only uses its name comes first'], ['noik=1&att=one&attik=1', 'it is only in the link of a file']])
+        add(`raw: the key of Gmail is found when ${why}`, query, async () => {
+          await open();
+          if (query.includes('att=')) await until(() => parts().length, 3000, 'parts');
+          keys(',');
+          await until(raw, 3000, () => `raw (${echo()})`);
+        });
+      add('raw: parts: taking the original out of the page', '', async () => {
+        const { rawText: r } = (await loadParts()).eval('exmHtml');
+        eq(r('<pre class="a">x</pre><pre class="raw_message_text" id="raw_message_text">\nA: 1\r\n\r\nb</pre>c'), 'A: 1\n\nb', 'the right one');
+        eq(r("<pre id='raw_message_text'>a</pre>"), 'a', 'single quotes');
+        eq(r('<pre id=raw_message_text>a'), 'a', 'cut before the end');
+        eq(r('<pre id="raw_message_text">&lt;&amp;lt;&gt;&quot;&#39;&#x4F1A;&#1114112;&nbsp;</pre>'), '<&lt;>"\'会&#1114112;&nbsp;', 'entities once');
+        eq(r('<pre class="raw_message_text">a</pre>'), null, 'another pre');
+        eq(r('<pre id="raw_message_text-2">a</pre>'), null, 'a longer id');
+        eq(r('<pre id="raw_message_text-2">a</pre><pre id="raw_message_text">b</pre>'), 'b', 'after a longer id');
+        eq(r('<pre id="raw_message_te'), null, 'not yet');
+        eq(r(''), null, 'none');
       });
       add('raw: going to another folder clears the mode line', '', async () => {
         await open();
@@ -11120,6 +11250,8 @@
         eq(d('=?x-unknown?B?YWJj?='), '=?x-unknown?B?YWJj?=', 'unknown');
         eq(d('=?UTF-8?B?%%%?='), '=?UTF-8?B?%%%?=', 'broken');
         eq(d('=?UTF-8*ja?Q?a?='), 'a', 'with a language');
+        const long = Array(8000).fill(`=?UTF-8?B?${b(new Array(45).fill(97))}?=`).join('\n ');
+        ok(d(long) === 'a'.repeat(8000 * 45), 'very long');
         eq(d('=?UTF-8?Q?a=0AFrom:_x=E2=80=AEy?='), 'a From: x y', 'no new lines or direction marks');
         const h = p('A: 1\n\t2\nB: x\r\n\r\nC: 3');
         eq(JSON.stringify(h), '[["A","1 2"],["B","x"]]', 'headers');
@@ -11216,9 +11348,19 @@
         eq(fwd(), id, 'only the * line');
       });
       add('mf: a More menu that stays open is used', 'moredeaf=1', async () => {
-        document.dispatchEvent(new Event('x'));
+        // ほかの行をチェックして「その他」を開いたままにしておく
+        const press = (e) => { for (const type of ['mousedown', 'mouseup', 'click']) e.dispatchEvent(new MouseEvent(type, { bubbles: true })); };
+        press($$('tr.zA')[4].querySelector('[role=checkbox]'));
+        press($('.G-atb .nf'));
+        const menu = $('.mock-more');
+        ok(menu, 'open before');
+        let opened = 0;
+        new MutationObserver((l) => l.forEach((m) => (opened += [...m.addedNodes].filter((n) => n === menu).length))).observe(document.body, { childList: true });
+        const id = $$('tr.zA')[0].dataset.id;
         keys('* m f');
         await until(ta, 8000, () => `draft (${echo()})`);
+        eq(opened, 0, 'not opened again');
+        eq(fwd(), id, 'only the * line');
       });
       add('mf: without the draft buffer the compose window of Gmail gets the focus', 'nobuf=1', async () => {
         keys('* m f');

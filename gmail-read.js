@@ -210,6 +210,13 @@ const exmGmail = (() => {
   // 添付のダウンロードのボタン (「添付ファイル … をダウンロード」「Download attachment …」)
   const downloadButton = (el) => [...el.querySelectorAll('button, [role="button"]')].find((b) => /^Download |をダウンロード$/.test(labelOf(b))) || null;
 
+  // 開いているスレッドのメールの要素と、メールの ID
+  function threadItems(h2) {
+    const scope = h2.closest('[role="main"]') || document;
+    return [...scope.querySelectorAll('.hx [role="listitem"]')].filter(shown);
+  }
+  const messageId = (li) => (li.matches('[data-legacy-message-id]') ? li : li.querySelector('[data-legacy-message-id]'))?.getAttribute('data-legacy-message-id') || '';
+
   // メールの原文のページ (Gmail の「原文を表示」) に要る ID。[data-message-id] の「#msg-f:数字」か「#msg-a:r数字」から取る
   function permId(li) {
     const e = li.matches('[data-message-id]') ? li : li.querySelector('[data-message-id]');
@@ -220,9 +227,10 @@ const exmGmail = (() => {
   function originalUrl(id) {
     if (!id) return '';
     if (!ik) {
-      const text = [...document.scripts].find((s) => !s.src && s.textContent.includes('GM_ID_KEY'))?.textContent || '';
+      // 名前を使うだけの script もあるので、値を入れているものをすべて見る
+      const keys = [...document.scripts].filter((s) => !s.src).flatMap((s) => [...s.textContent.matchAll(/GM_ID_KEY\s*=\s*['"]([^'"]+)['"]/g)].map((m) => m[1]));
       const urls = [...document.querySelectorAll('[download_url]')].filter((e) => !e.closest('.a3s')).map((e) => partUrl(e.getAttribute('download_url').match(/https?:\/\/.*$/)?.[0]));
-      const found = [/GM_ID_KEY\s*=\s*['"]([^'"]+)['"]/.exec(text)?.[1], ...urls.filter(Boolean).map((u) => new URL(u).searchParams.get('ik'))];
+      const found = [...keys, ...urls.filter(Boolean).map((u) => new URL(u).searchParams.get('ik'))];
       ik = found.find((x) => /^[0-9a-f]{6,20}$/.test(x || '')) || '';
     }
     return ik && `${location.origin}${location.pathname}?${new URLSearchParams({ ik, view: 'om', permmsgid: id })}`;
@@ -246,5 +254,5 @@ const exmGmail = (() => {
     return all.size === split.size && [...all].every((a) => split.has(a)) ? out : null;
   }
 
-  return { recipientEls, mailOf, readRecipients, LABEL, labelOf, isLabel, labelStarts, parseHash, folderName, seenTotals, readFolders, headerDate, pagerNums, visibleRowEls, rowIds, bodyText, readRow, findRowEl, rowShown, movedRow, threadIs, receivedFiles, downloadButton, permId, originalUrl };
+  return { recipientEls, mailOf, readRecipients, LABEL, labelOf, isLabel, labelStarts, parseHash, folderName, seenTotals, readFolders, headerDate, pagerNums, visibleRowEls, rowIds, bodyText, readRow, findRowEl, rowShown, movedRow, threadIs, receivedFiles, downloadButton, threadItems, messageId, permId, originalUrl };
 })();

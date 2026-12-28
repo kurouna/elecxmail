@@ -765,7 +765,7 @@
 
   // 受信メールの添付。download_url の名前は % で書かれている。2 つ目は名前の欄がなく (attsafe=1: テキストの添付のように、開くリンクも disp=safe)、3 つ目は download_url がない
   function receivedFiles() {
-    const at = (n, disp) => `${q.get('attbad') ? 'https://evil.example.com' : location.origin}/mail/u/0/?ui=2&attid=${n}&view=att&disp=${disp}`;
+    const at = (n, disp) => `${q.get('attbad') ? 'https://evil.example.com' : location.origin}/mail/u/0/?ui=2${q.get('attik') ? '&ik=0123456789' : ''}&attid=${n}&view=att&disp=${disp}`;
     const file = (name, size, url, n) => {
       const label = name || 'memo';
       const save = url && !q.get('nodl') && el('button', { 'aria-label': lang === 'ja' ? `添付ファイル ${label} をダウンロード` : `Download attachment ${label}` });
@@ -1114,6 +1114,8 @@
 
   document.body.append(composeBtn, nav, main);
   // 実際の Gmail のページにある、原文の URL に要る値 (ik)。noik=1: ない
+  // ikref=1: 値を入れる script より前に、名前だけを使う script がある
+  if (q.get('ikref')) document.head.append(el('script', { text: 'window.__hasIk = () => typeof GM_ID_KEY;' }));
   if (!q.get('noik')) document.head.append(el('script', { text: "var GM_ID_KEY = '0123456789';" }));
 
   // ---- 偽の chrome オブジェクトで elecxmail を読み込む ----
