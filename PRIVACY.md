@@ -26,7 +26,7 @@ Chrome 拡張機能「elecxmail for Gmail」(以下「本拡張機能」) が扱
 
 Gmail が長いメールを途中で切ったときに、利用者が `.` キーを押すか「メッセージ全体を表示」をクリックした場合だけ、本拡張機能はそのリンク先 (Gmail の印刷用の画面、mail.google.com) をブラウザ内で読み込み、メールの全体を表示します。また、利用者が `H` (全ヘッダ) か `,` (原文) のキーを押した場合だけ、Gmail の「原文を表示」のページ (mail.google.com) をブラウザ内で読み込み、メールのヘッダや原文を表示します。読み込んだものは、そのタブを開いている間だけ覚えます。どちらも Gmail の画面のリンクを開くのと同じ通信で、読み込む先は Gmail だけです。それ以外に、本拡張機能が Google のサーバーと直接通信することはありません。
 
-受信したメールの添付は、利用者が保存のキー (`y`) か開くキー (`v`) を押すか、添付の行をクリックした場合だけ、Gmail のダウンロードのボタンを押すか、Gmail の添付のリンクを新しいタブで開きます。ダウンロードや表示はブラウザが行い、本拡張機能は添付の中身を読みません。
+受信したメールの添付は、利用者が保存のキー (`y`) か開くキー (`v`) を押すか、添付の行をクリックした場合だけ、Gmail の添付のリンクを、保存なら画面に出さない枠で、表示なら新しいタブで開きます。ダウンロードや表示はブラウザが行い、本拡張機能は添付の中身を読みません。
 
 下書きを専用ウィンドウで書くとき (既定。設定でオフにできます) は、下書きの内容を、Gmail のタブと本拡張機能のウィンドウの間でブラウザ内だけで受け渡します。切り取った文は、そのウィンドウを開いている間だけ覚えます。切り取り・コピーのキーを使うと、その文は OS のクリップボードにも入ります (ふつうの切り取り・コピーと同じです)。
 
@@ -74,7 +74,7 @@ Actions such as marking as read, starring and moving to trash are done by pressi
 
 Only when Gmail clips a long message and the user presses `.` or clicks "View entire message" does the extension load that link (Gmail's print view on mail.google.com) in the browser to show the whole message. Likewise, only when the user presses `H` (all headers) or `,` (raw message) does the extension load Gmail's "Show original" page (on mail.google.com) in the browser to show the headers or the raw message. What was loaded is remembered only while that tab is open. Both are the same requests as opening the links in Gmail, and they only go to Gmail. Otherwise the extension never talks to Google's servers directly.
 
-Attachments of received mail are saved or opened only when the user presses the save key (`y`) or the open key (`v`), or clicks the line of the attachment. The extension then presses Gmail's download button or opens Gmail's attachment link in a new tab. The browser does the download or the display; the extension does not read the contents of the attachment.
+Attachments of received mail are saved or opened only when the user presses the save key (`y`) or the open key (`v`), or clicks the line of the attachment. The extension then opens Gmail's attachment link, in a hidden frame to save it or in a new tab to show it. The browser does the download or the display; the extension does not read the contents of the attachment.
 
 When drafts are written in their own window (the default; you can turn it off in the settings), the draft is passed between the Gmail tab and the extension's window, inside your browser only. Killed text is remembered only while that window is open. The cut and copy keys also put the text on the system clipboard, as an ordinary cut or copy does.
 

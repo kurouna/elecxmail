@@ -764,18 +764,33 @@
   }
 
   // 受信メールの添付。download_url の名前は % で書かれている。2 つ目は名前の欄がなく (attsafe=1: テキストの添付のように、開くリンクも disp=safe)、3 つ目は download_url がない
+  // 保存は、iframe の src に添付の URL が入って始まり (fx.saves)、0.6 秒そのままなら終わる (fx.downloads)
+  const saver = el('iframe', { style: 'display:none' });
+  document.body.append(saver);
+  new MutationObserver((list) => {
+    for (const m of list)
+      for (const f of m.type === 'attributes' ? [m.target] : m.addedNodes) {
+        const u = f.tagName === 'IFRAME' && f.src && new URL(f.src);
+        if (!u || u.searchParams.get('view') !== 'att' || u.searchParams.get('disp') !== 'safe') continue;
+        const { src } = f;
+        const n = u.searchParams.get('attid');
+        (fx.saves ??= []).push(n);
+        setTimeout(() => f.isConnected && f.src === src && (fx.downloads ??= []).push(n), 600);
+      }
+  }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
   function receivedFiles() {
     const at = (n, disp) => `${q.get('attbad') ? 'https://evil.example.com' : location.origin}/mail/u/0/?ui=2${q.get('attik') ? '&ik=0123456789' : ''}&attid=${n}&view=att&disp=${disp}`;
     const file = (name, size, url, n) => {
       const label = name || 'memo';
       const save = url && !q.get('nodl') && el('button', { 'aria-label': lang === 'ja' ? `添付ファイル ${label} をダウンロード` : `Download attachment ${label}` });
-      // 実際の Gmail は、mouseover も座標もない press() では保存しない (mouseover に続けて、座標と detail: 1 を付けた click で保存した)
+      // 実際の Gmail は、mouseover も座標もない press() では保存しない (mouseover に続けて、座標と detail: 1 を付けた click で保存した)。
+      // 保存には 1 つの隠れた iframe を使い回す (続けて押すと、前の保存は消える)
       let over = false;
       save?.addEventListener?.('mouseover', () => (over = true));
       save?.addEventListener?.('click', (e) => {
         const r = save.getBoundingClientRect();
         const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-        if (over && inside && r.width && e.detail === 1) (fx.downloads ??= []).push(n);
+        if (over && inside && r.width && e.detail === 1) saver.src = at(n, 'safe');
       });
       const drive = el('button', { 'aria-label': lang === 'ja' ? `ドライブにファイル（${label}）を追加` : `Add ${label} to Drive` });
       drive.addEventListener('click', () => (fx.downloads ??= []).push('drive'));

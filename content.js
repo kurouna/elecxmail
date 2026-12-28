@@ -10,7 +10,7 @@
   const { parseWhen, whenText, gmailDateText, gmailTimeText } = exmWhen;
   const { h, shown, firstShown, press, pressAt, setField, fit, width, pad2, leafTexts, textOf } = exmDom;
   const { linkify, tidyBody, isRich, cleanHtml, htmlToText, fullUrl, rawStart, rawText, parseHeaders, decodeWords } = exmHtml;
-  const { LABEL, labelOf, isLabel, labelStarts, parseHash, folderName, seenTotals, readFolders, headerDate, pagerNums, visibleRowEls, rowIds, bodyText, readRow, findRowEl, rowShown, movedRow, threadIs, receivedFiles, downloadButton, threadItems, messageId, permId, originalUrl, recipientEls, mailOf, readRecipients } = exmGmail;
+  const { LABEL, labelOf, isLabel, labelStarts, parseHash, folderName, seenTotals, readFolders, headerDate, pagerNums, visibleRowEls, rowIds, bodyText, readRow, findRowEl, rowShown, movedRow, threadIs, receivedFiles, threadItems, messageId, permId, originalUrl, recipientEls, mailOf, readRecipients } = exmGmail;
   const { editors, findUp, composeRoot, chipAddrs, chipsOf, attachedSize, chipName, chipSize, readCompose, editorText, lostImages, setBody, near, draftMismatch } = exmCompose;
 
   const html = document.documentElement;
@@ -899,32 +899,33 @@
     });
   }
 
-  // 保存は、Gmail の添付のダウンロードのボタンを押す。ボタンがなければ (! で Gmail が閉じた後など)、保存の URL を新しいタブで開く
-  // (ダウンロードになると、ブラウザがタブを閉じる。Gmail のタブで開くと、ログインの画面などに移ってしまうことがある)。
-  // いくつもあるときは間を空ける (続けて始めると、ブラウザが落とすことがある)。保存できたかは分からないので、始めたことだけを知らせる。
-  // 途中で C-g を押すか、ほかのメールへ移って押せなくなったら、残りはやめる
+  // 保存は、保存の URL を隠した iframe で開く。Gmail のダウンロードのボタンも同じことをするが、1 つの iframe を使い回すので、
+  // 続けて押すと、始まる前の保存が消える (実際の Gmail で確かめた)。そこで、ファイルごとに別の iframe を使う。
+  // 保存が始まれば load は来ない。来たら、ファイルの代わりにページ (エラーやログインの画面) が返っている
+  function download(f) {
+    const frame = h('iframe', { src: f.save, style: 'display:none' });
+    const end = () => frame.remove();
+    frame.addEventListener('load', () => {
+      end();
+      if (alive()) echo(t('saveFailed', f.name), 'exm-warn');
+    });
+    document.body.append(frame);
+    setTimeout(end, 600000); // Chrome が複数のダウンロードの許可を聞いている間は、消すと保存されない
+  }
+  // いくつもあるときは間を空ける。保存できたかは分からないので、始めたことだけを知らせる。途中で C-g を押したら、残りはやめる
   let saving = null; // いくつもの添付を続けて保存している途中なら、そのしるし (C-g で null にすると止まる)
   async function saveParts(files) {
     const many = files.length > 1;
     if (many && saving) return echo(t('stillSaving'), 'exm-warn');
-    const button = (f) => shown(f.el) && downloadButton(f.el);
-    // 新しいタブは、キーを 1 回押すごとに 1 つしか開けない
-    if (many && !files.every(button)) return echo(t('saveOneByOne'), 'exm-warn');
     echo(t('savingParts', String(files.length), files.map((f) => f.name).join(', ')));
     const run = {};
     if (many) saving = run;
-    try {
-      for (const [i, f] of files.entries()) {
-        if (i) await sleep(500);
-        if (!alive() || (many && saving !== run)) return;
-        const btn = button(f);
-        if (btn) pressAt(btn);
-        else if (!many) openTab(f.save);
-        else return echo(t('saveStopped', String(i), String(files.length)), 'exm-warn');
-      }
-    } finally {
-      if (saving === run) saving = null;
+    for (const [i, f] of files.entries()) {
+      if (i) await sleep(500);
+      if (!alive() || (many && saving !== run)) return;
+      download(f);
     }
+    if (saving === run) saving = null;
   }
   const savePart = (arg) => withPart(arg, saveParts, { need: 'save', label: 'promptSavePart', all: true });
   const viewPart = (arg) => withPart(arg, ([f]) => openTab(f.open), { need: 'open', label: 'promptViewPart' });

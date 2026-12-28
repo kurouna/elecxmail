@@ -14,6 +14,8 @@ Wanderlust の `H`、`,`、`m f` と同じキー。添付は、Wanderlust では
 
 - 添付 `.aZo` の `download_url` は「種類:名前:URL」。URL は `mail.google.com/mail/u/N/?…&view=att&…&disp=safe` の形。中の `a.aQy` の href は、PDF では `disp=inline`、テキストでは `disp=safe`。`safe` は保存になり (`Content-Disposition: attachment`)、`inline` に替えると表示になる。
 - 添付のダウンロードのボタンは、座標のない `press()` では動かない。`mouseover` に続けて、中央の座標を付けた mousedown / mouseup / click (`detail: 1`) を送ると保存できた。どれが要るのかは分けて確かめていない。`pressAt()` に直した後、`y` で保存でき、中身も元と一致した。`v` ではテキストの添付が新しいタブに表示された。
+- Gmail のダウンロードのボタンは、1 つの iframe の `src` を書き換えて保存する。0.5 秒おきに 3 つ押すと、最後の 1 つしか保存されなかった。別の iframe を作って `save` の URL を入れると、保存できた (`load` は来ない)。`y` の `a` で 3 つ保存すると、1 つ目はすぐ届き、残りは Chrome の許可を押した直後に届いた。`C-g` で残りは止まった。許可した後は、続けて保存しても確認は出なかった。
+- キーを押すたびに 1 つなら、続けて保存できた。キーを押さずに続けると、その後の保存が届かなくなった (Chrome が許可を聞いていると考えられる)。
 - `H`、`,`、`m f` (2 通) は、elecxmail のキーで動いた。`m f` の後、行のチェックは残らない (elecxmail が外す)。
 - メッセージの「その他」→「原文を表示」は `/mail/u/N/?ik=…&view=om&permmsgid=msg-f:…` を新しいタブで開く。
   - `permmsgid` は `[data-message-id]` の値から先頭の `#` を除いたもの。16 進にすると `data-legacy-message-id` と同じ。
@@ -23,14 +25,14 @@ Wanderlust の `H`、`,`、`m f` と同じキー。添付は、Wanderlust では
   - 1 行ごとに `件名.eml` が 1 つ付き、件名は空。大きさは 2 通で約 6.5 秒後に出て、進み具合の表示は約 8 秒後に消えた。行のチェックは残る。
   - メニューの項目は、座標のない `press()` では動かない。`mouseover` に続けて、項目の中央の `clientX` / `clientY` を付けた mousedown / mouseup / click を送ると動く。
 
-確かめていないこと: 英語の画面の文言 (`Forward as attachment`、`Download attachment …` と推定)、複数のメールのあるスレッドで付く数、`msg-a:` のメール、とても長い原文、いくつもの添付を続けて保存したときの Chrome の確認。
+確かめていないこと: 英語の画面の文言 (`Forward as attachment` と推定)、複数のメールのあるスレッドで付く数、`msg-a:` のメール、とても長い原文。
 
 ## 添付 (`y` / `v`)
 
-- `receivedFiles()` が `{ name, type, size, save, open, el }` を返す。`save` は `download_url` の URL、`open` は `a.aQy` の href (なければ `save`) の `disp` を `inline` に替えたもの。同じ origin で、`view=att`、`disp` が `safe` か `inline` のときだけ使う。
+- `receivedFiles()` が `{ name, type, size, save, open }` を返す。`save` は `download_url` の URL、`open` は `a.aQy` の href (なければ `save`) の `disp` を `inline` に替えたもの。同じ origin で、`view=att`、`disp` が `safe` か `inline` のときだけ使う。
 - 番号は、スレッド全体の通し番号。添付が 1 つなら聞かずに実行する。2 つ以上なら聞く。`C-u 2 y` は聞かずに 2 番 (`C-u y` は 4 番)。`y` は `a` ですべて。
-- 保存は、Gmail の添付のダウンロードのボタンを `pressAt()` で押す。ボタンが見えていなければ (`!` の後など)、`save` を新しいタブで開く (ダウンロードになると、Chrome がタブを閉じる)。`a[download]` は使わない。別の origin へ転送されると、Gmail のタブごと移るおそれがある。
-- すべて保存するときは、0.5 秒ずつ空ける。途中で `C-g` を押すか、ほかのメールへ移ると、残りはやめる。続けて保存している間は、もう一度すべてを保存するのを断る (同じファイルが 2 つできるため)。番号で 1 つを保存するのはできる。Chrome が複数のダウンロードの許可を聞くことがある。結果は分からないので「保存を始めました」と出す。
+- 保存は、`save` の URL を、ファイルごとに別の隠した iframe で開く。保存が始まれば `load` は来ないので、来たら「保存できませんでした」と知らせる。iframe は 10 分後に消す (Chrome が許可を聞いている間に消すと、保存されない)。`a[download]` は使わない。別の origin へ転送されると、Gmail のタブごと移るおそれがある。
+- すべて保存するときは、0.5 秒ずつ空ける。途中で `C-g` を押すと、残りはやめる。ほかのメールへ移っても続ける。続けて保存している間は、もう一度すべてを保存するのを断る (同じファイルが 2 つできるため)。番号で 1 つを保存するのはできる。1 回のキーで 2 つ目からは、Chrome が許可を聞くことがあり、許可するまで保存されない。結果は分からないので「保存を始めました」と出す。
 - 添付の行は本物のリンクにする。`v` は同じ URL を新しいタブで開く。
 - キーを押したときのファイルの一覧を覚え、聞いている間に別のメールへ移ったら何もしない。メールを開いている途中 (`loadingId`) は断る。
 

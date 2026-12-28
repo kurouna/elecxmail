@@ -61,6 +61,12 @@ export async function serve(routes) {
     }
     const q = new URL(req.url, 'http://x').searchParams;
     if (q.get('view') === 'om') return original(req, res, q);
+    if (q.get('view') === 'att') {
+      // 添付。?attfail=1 で開いたページには、保存にならないページを返す
+      const fail = /[?&]attfail=1/.test(req.headers.referer || '');
+      res.writeHead(200, fail ? { 'Content-Type': 'text/html' } : { 'Content-Type': 'text/plain', 'Content-Disposition': 'attachment; filename="a.txt"' });
+      return res.end('x');
+    }
     const delay = Number(q.get('delay') || 0);
     if (delay) await new Promise((r) => setTimeout(r, delay));
     const [prefix, base] = routes.find(([pre]) => p.startsWith(pre)) || [];

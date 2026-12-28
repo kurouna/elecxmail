@@ -10810,7 +10810,8 @@
       const add = (name, query, run) => list.push({ name, query, run });
       const pane = () => $('.exm-message-buf');
       const parts = () => $$('.exm-part');
-      const downs = () => (window.FX.downloads || []).join();
+      const downs = () => (window.FX.downloads || []).join(); // 保存し終えた添付
+      const saves = () => (window.FX.saves || []).join(); // 保存を始めた添付
       const mode = () => $$('.exm-modename').map((e) => e.textContent).join();
       const input = () => until(() => $('.exm-echo input'), 1000, 'prompt');
       // 新しいタブで開くリンクを、開かずに覚える
@@ -10836,23 +10837,28 @@
         await until(() => parts().length, 3000, 'parts');
       };
 
-      add('part: y saves the only file at once with the button of Gmail', 'att=one', async () => {
+      add('part: y saves the only file at once', 'att=one', async () => {
         await withParts();
         keys('y');
-        await until(() => downs() === '1', 1000, () => `saved (${downs()})`);
+        await until(() => downs() === '1', 3000, () => `saved (${downs()})`);
         eq(echo(), t('savingParts', '1', 'report.pdf'), 'echo');
         eq(links.length, 0, 'no link');
       });
-      add('part: English buttons', 'att=one&lang=en', async () => {
+      add('part: files saved one after another at once are all saved', 'att=1', async () => {
+        await withParts();
+        keys('C-u 1 y C-u 2 y');
+        await until(() => downs() === '1,2', 3000, () => `both (${downs()})`);
+      });
+      add('part: a page that comes instead of the file is told', 'att=one&attfail=1', async () => {
         await withParts();
         keys('y');
-        await until(() => downs() === '1', 1000, 'saved');
+        await until(() => echo() === t('saveFailed', 'report.pdf'), 3000, () => `told (${echo()})`);
       });
       add('part: y asks which file, a saves all one by one', 'att=1', async () => {
         await withParts();
         keys('y');
         await answer('2');
-        await until(() => downs() === '2', 1000, () => `second (${downs()})`);
+        await until(() => downs() === '2', 3000, () => `second (${downs()})`);
         keys('y');
         await answer('9');
         eq(echo(), t('noSuchPart', '9'), 'out of range');
@@ -10871,13 +10877,13 @@
         await withParts();
         keys('y');
         await answer('a');
-        await until(() => downs() === '1', 1000, 'the first');
+        await until(() => saves() === '1', 1000, 'the first');
         keys('C-g');
-        await sleep(900);
+        await sleep(1300);
         eq(downs(), '1', 'stopped');
         eq(echo(), t('quit'), 'quit');
         keys('C-u 2 y');
-        await until(() => downs() === '1,2', 1000, 'can be used again');
+        await until(() => downs() === '1,2', 3000, 'can be used again');
       });
       add('part: saving all again while it is going on does not save twice', 'att=1', async () => {
         await withParts();
@@ -10886,39 +10892,38 @@
           await answer('a');
         };
         await all();
-        await until(() => downs() === '1', 1000, 'the first');
+        await until(() => saves() === '1', 1000, 'the first');
         await all();
         eq(echo(), t('stillSaving'), 'told');
-        await sleep(1200);
+        await sleep(1700);
         eq(downs(), '1,2', 'once each');
         await all();
-        await until(() => downs() === '1,2,1', 1000, 'again after the end');
+        await until(() => saves() === '1,2,1', 1000, 'again after the end');
         keys('C-g');
         await all();
-        await sleep(1200);
+        await sleep(1900);
         eq(downs(), '1,2,1,1,2', 'at once after C-g, and the stopped one does not go on');
       });
       add('part: one file can be saved while all are being saved', 'att=1', async () => {
         await withParts();
         keys('y');
         await answer('a');
-        await until(() => downs() === '1', 1000, 'the first');
+        await until(() => saves() === '1', 1000, 'the first');
         keys('C-u 1 y');
-        await until(() => downs() === '1,1,2', 1500, () => `the rest goes on (${downs()})`);
+        await until(() => downs() === '1,1,2', 3000, () => `the rest goes on (${downs()})`);
       });
-      add('part: moving to another mail while saving stops it and tells', 'att=1', async () => {
+      add('part: moving to another mail while saving does not stop it', 'att=1', async () => {
         await withParts();
         keys('y');
         await answer('a');
-        await until(() => downs() === '1', 1000, 'the first');
+        await until(() => saves() === '1', 1000, 'the first');
         keys('n');
-        await until(() => echo() === t('saveStopped', '1', '2'), 2000, () => `told (${echo()})`);
-        eq(downs(), '1', 'only the first');
+        await until(() => downs() === '1,2', 3000, () => `both (${downs()})`);
       });
       add('part: C-u 2 y does not ask, a file without a link is refused', 'att=1', async () => {
         await withParts();
         keys('C-u 2 y');
-        await until(() => downs() === '2', 1000, 'second');
+        await until(() => downs() === '2', 3000, 'second');
         keys('C-u 3 y');
         eq(echo(), t('noPartUrl', '<b>odd</b>.bin'), 'no url');
         keys('C-u 3 v');
@@ -10934,7 +10939,7 @@
         keys('v');
         await answer('a');
         eq(echo(), t('noSuchPart', 'a'), 'not all');
-        eq(downs(), '', 'nothing saved');
+        eq(saves(), '', 'nothing saved');
       });
       add('part: v shows a text file whose link in Gmail is for saving', 'att=1&attsafe=1', async () => {
         await withParts();
@@ -10942,7 +10947,7 @@
         keys('C-u 2 v');
         eq(links.join('|'), '2,inline,_blank,true', 'opened, not saved');
         keys('C-u 2 y');
-        await until(() => downs() === '2', 1000, () => `saved (${downs()})`);
+        await until(() => downs() === '2', 3000, () => `saved (${downs()})`);
       });
       add('part: each line is a link, only to Gmail', 'att=1', async () => {
         await withParts();
@@ -10958,18 +10963,13 @@
         eq(echo(), t('noPartUrl', 'report.pdf'), 'refused');
         eq(links.length, 0, 'not opened');
       });
-      add('part: without the button the file is saved from a new tab', 'att=1&nodl=1', async () => {
-        await withParts();
-        keys('C-u 1 y');
-        await until(() => links[0] === '1,safe,_blank,true', 1000, () => `link (${links})`);
-      });
       add('part: after ! the files can still be saved', 'att=one&nosplit=1', async () => {
         await withParts();
         keys('!');
         await until(() => !$('.thread h2, h2.hP')?.getClientRects().length, 4000, 'closed in Gmail');
         await sleep(300);
         keys('y');
-        await until(() => links[0] === '1,safe,_blank,true', 1000, () => `saved from a new tab (${links}, ${downs()})`);
+        await until(() => downs() === '1', 3000, () => `saved (${downs()})`);
       });
       add('part: saving all does not take the focus from a draft begun meanwhile', 'att=1', async () => {
         await withParts();
@@ -10981,12 +10981,12 @@
         await sleep(100);
         eq(document.activeElement, area, 'focus');
       });
-      add('part: files without the button are saved one at a time', 'att=1&nodl=1', async () => {
+      add('part: the button of Gmail is not needed', 'att=1&nodl=1', async () => {
         await withParts();
         keys('y');
         await answer('a');
-        eq(echo(), t('saveOneByOne'), 'told');
-        eq(links.length, 0, 'none');
+        await until(() => downs() === '1,2', 3000, () => `both (${downs()})`);
+        eq(links.length, 0, 'no new tab');
       });
       add('part: no mail or no files', '', async () => {
         keys('y');
@@ -11007,7 +11007,7 @@
         eq(parts()[1].textContent, '[2 report.pdf <application/pdf> 120 KB]', 'numbers');
         i.value = '1';
         key('Enter', {}, i);
-        await until(() => downs() === '1', 1000, () => `the file that was 1 (${downs()})`);
+        await until(() => downs() === '1', 3000, () => `the file that was 1 (${downs()})`);
       });
       add('part: moving to another mail while asking saves nothing', 'att=1', async () => {
         await withParts();
@@ -11021,7 +11021,7 @@
           key('Enter', {}, i);
         }
         await sleep(200);
-        eq(downs(), '', 'nothing');
+        eq(saves(), '', 'nothing');
       });
 
       // ---- 全ヘッダと原文 ----

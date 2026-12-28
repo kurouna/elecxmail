@@ -192,9 +192,9 @@ const exmGmail = (() => {
     }
   };
 
-  // 受信したメールの添付 [{ name, type, size, save, open, el }]。Gmail が本文の後ろに並べたもの (.aZo) を読む。
+  // 受信したメールの添付 [{ name, type, size, save, open }]。Gmail が本文の後ろに並べたもの (.aZo) を読む。
   // 種類は download_url (「種類:名前:URL」。後から付くことがある) から取る。属性がなければ名前と大きさだけ。
-  // save は保存する URL、open は表示する URL (なければ '')、el は Gmail の要素 (downloadButton で使う)
+  // save は保存する URL、open は表示する URL (なければ '')
   function receivedFiles(li) {
     return [...li.querySelectorAll('.aZo')]
       .filter((e) => !e.closest('.a3s'))
@@ -203,12 +203,10 @@ const exmGmail = (() => {
         const save = partUrl(url);
         // テキストなどは、開くリンクも disp=safe (保存になる) なので、inline に替える
         const open = partUrl(e.querySelector('a.aQy')?.href, 'inline') || partUrl(save, 'inline');
-        return { name: oneLine(e.querySelector('.aV3')) || unescapeName(name), type, size: oneLine(e.querySelector('.aYp')), save, open, el: e };
+        return { name: oneLine(e.querySelector('.aV3')) || unescapeName(name), type, size: oneLine(e.querySelector('.aYp')), save, open };
       })
       .filter((f) => f.name);
   }
-  // 添付のダウンロードのボタン (「添付ファイル … をダウンロード」「Download attachment …」)
-  const downloadButton = (el) => [...el.querySelectorAll('button, [role="button"]')].find((b) => /^Download |をダウンロード$/.test(labelOf(b))) || null;
 
   // 開いているスレッドのメールの要素と、メールの ID
   function threadItems(h2) {
@@ -254,5 +252,5 @@ const exmGmail = (() => {
     return all.size === split.size && [...all].every((a) => split.has(a)) ? out : null;
   }
 
-  return { recipientEls, mailOf, readRecipients, LABEL, labelOf, isLabel, labelStarts, parseHash, folderName, seenTotals, readFolders, headerDate, pagerNums, visibleRowEls, rowIds, bodyText, readRow, findRowEl, rowShown, movedRow, threadIs, receivedFiles, downloadButton, threadItems, messageId, permId, originalUrl };
+  return { recipientEls, mailOf, readRecipients, LABEL, labelOf, isLabel, labelStarts, parseHash, folderName, seenTotals, readFolders, headerDate, pagerNums, visibleRowEls, rowIds, bodyText, readRow, findRowEl, rowShown, movedRow, threadIs, receivedFiles, threadItems, messageId, permId, originalUrl };
 })();

@@ -1258,17 +1258,6 @@
       }
     }
   },
-  "saveStopped": {
-    "message": "Stopped saving because another message was opened ($A1$ of $A2$)",
-    "placeholders": {
-      "a1": {
-        "content": "$1"
-      },
-      "a2": {
-        "content": "$2"
-      }
-    }
-  },
   "headersAll": {
     "message": "Showing all headers"
   },
@@ -1281,8 +1270,13 @@
   "stillSaving": {
     "message": "Still saving the attachments (C-g stops it)"
   },
-  "saveOneByOne": {
-    "message": "These attachments cannot be saved together. Choose them one at a time by number"
+  "saveFailed": {
+    "message": "Could not save: $A1$",
+    "placeholders": {
+      "a1": {
+        "content": "$1"
+      }
+    }
   },
   "noParts": {
     "message": "This message has no attachments"
