@@ -554,10 +554,10 @@
     "message": "キーの一覧を別ウィンドウに出したままにする (もう一度で閉じる)"
   },
   "helpWindowNote": {
-    "message": "このウィンドウを開いたまま、Gmail のタブで操作できます。C-? (Ctrl+Shift+/) でも閉じます。"
+    "message": "このウィンドウを開いたまま、Gmail のタブで操作できます。絞り込みの欄からは Enter で抜けます。C-? (Ctrl+Shift+/) でも閉じます。"
   },
   "helpWindowOpened": {
-    "message": "キーの一覧を別ウィンドウに出しました (C-? で閉じる)"
+    "message": "キーの一覧を別ウィンドウに出しました (Enter で Gmail に戻る、C-? で閉じる)"
   },
   "helpWindowClosed": {
     "message": "キーの一覧のウィンドウを閉じました"
@@ -619,7 +619,7 @@
     "message": "スヌーズできたか確かめられませんでした (行が一覧に残っています)"
   },
   "helpFilter": {
-    "message": "絞り込み (キーや説明の一部。Escape で消す)"
+    "message": "キーや説明の一部で絞り込み (Escape で消す)"
   },
   "helpNoMatch": {
     "message": "合うキーはありません"
@@ -1290,7 +1290,7 @@
     }
   },
   "noPartUrl": {
-    "message": "この添付は、ここからは開けません。` で Gmail の画面に戻ってください: $A1$",
+    "message": "この添付は、ここからは開くことも保存することもできません。` で Gmail の画面に戻ってください: $A1$",
     "placeholders": {
       "a1": {
         "content": "$1"

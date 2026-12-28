@@ -459,7 +459,7 @@
   const markReadItem = el('div', { role: 'menuitem', class: 'J-N', text: M.markRead });
   markReadItem.addEventListener('mouseover', () => (labelAsArmed = true));
   // 「添付ファイルとして転送」。実際の Gmail は、メニューを開いたときと同じ座標の mouseup を無視する (座標のない press() では動かない)。
-  // fwddelay=ms: 作成ウィンドウが出るまで、fwddead=1: 何も起きない、fwdalert=1: エラーのダイアログ、nofwd=1: 項目がない
+  // fwddelay=ms: 作成ウィンドウが出るまで、fwddead=1: 何も起きない、fwdalert=1: エラーのダイアログ (late: 行のチェックを外すときに、遅れてフォーカスを取る)、nofwd=1: 項目がない
   let menuAt = '';
   const at = (e) => `${e.clientX},${e.clientY}`;
   const forwardItem = q.get('nofwd') ? null : el('div', { role: 'menuitem', class: 'J-N', text: lang === 'ja' ? '添付ファイルとして転送' : 'Forward as attachment' });
@@ -474,6 +474,7 @@
       const dlg = el('div', { role: 'alertdialog' }, 'TOO-LARGE', okBtn);
       okBtn.addEventListener('click', () => dlg.remove());
       document.body.append(dlg);
+      if (q.get('fwdalert') === 'late') return document.addEventListener('click', (e) => e.target.closest('.oZ-x3') && okBtn.focus(), { capture: true });
       return okBtn.focus();
     }
     setTimeout(() => {
@@ -763,9 +764,10 @@
     document.body.append(dlg);
   }
 
-  function clipped(div) {
+  // 続きのページの URL は、実際の Gmail と同じく、メールを開き直しても変わらない
+  function clipped(div, id) {
     const delay = q.get('clipdelay') ? `&delay=${q.get('clipdelay')}` : '';
-    if (q.get('clip')) div.append(el('div', { class: 'iX' }, el('span', { text: L.clip }), ' ', el('a', { href: `/print.html?ui=2&view=lg&permmsgid=x${(fx.clips = (fx.clips || 0) + 1)}${delay}`, target: '_blank', text: L.clipLink })));
+    if (q.get('clip')) div.append(el('div', { class: 'iX' }, el('span', { text: L.clip }), ' ', el('a', { href: `/print.html?ui=2&view=lg&permmsgid=${id}${delay}`, target: '_blank', text: L.clipLink })));
     return div;
   }
 
@@ -895,7 +897,7 @@
         el('span', { class: 'gD', email: m.from[1], name: m.from[0], text: m.from[0] }),
         ...recipients(m),
         el('span', { class: 'g3', title: threadTitle(m.at), text: '' }),
-        r.thread === 'evil' ? evilMail() : m.html ? newsletter(m.html) : m.body ? clipped(el('div', { class: 'a3s', text: m.body })) : el('span', { class: 'iA g6', text: m.snippet }),
+        r.thread === 'evil' ? evilMail() : m.html ? newsletter(m.html) : m.body ? clipped(el('div', { class: 'a3s', text: m.body }), `${r.id}m${i}`) : el('span', { class: 'iA g6', text: m.snippet }),
         q.get('att') && i === th.messages.length - 1 ? receivedFiles() : null,
         q.get('att') === 'all' && !i ? el('div', { class: 'aQH' }, el('span', { class: 'aZo', download_url: 'text/plain:100%.txt:https://mail.example.com/d' })) : null,
       ),

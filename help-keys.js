@@ -312,6 +312,10 @@ input.exm-filter::placeholder { color: var(--dim); }
 // C-? (Ctrl+Shift+/) か。配列によって e.key が ? にならないこともあるので、キーの位置でも見る
 const exmHelpWindowKey = (e) => e.ctrlKey && !e.altKey && !e.metaKey && (e.key === '?' || (e.code === 'Slash' && e.shiftKey));
 
+// やめるキー (C-g と、入力欄での Escape) か。日本語入力がオンのときの C-g は、文字ではなくキーの位置で分かる
+const exmIsQuit = (e) => e.ctrlKey && (e.key.toLowerCase() === 'g' || (e.key === 'Process' && e.code === 'KeyG'));
+const exmQuitKey = (e) => e.key === 'Escape' || exmIsQuit(e);
+
 // キーを 1 つずつ枠で囲んだ要素にする (端末風の画面の ? と、別ウィンドウで使う)
 function exmKeyChips(doc, keys) {
   return keys.map((k) => {
@@ -323,7 +327,7 @@ function exmKeyChips(doc, keys) {
 }
 
 // キーの一覧を doc の中に作る (innerHTML は使わない)。作り直すときは、絞り込みの文字とフォーカスを引き継ぐ。t は文言を返す関数、draftWindow は exmHelpRows と同じ
-function exmHelpDoc(doc, t, draftWindow) {
+function exmHelpDoc(doc, t, draftWindow, onLeave) {
   const el = (tag, cls, text) => {
     const e = doc.createElement(tag);
     if (cls) e.className = cls;
@@ -353,7 +357,8 @@ function exmHelpDoc(doc, t, draftWindow) {
   sheet.replaceSync(EXM_HELP_CSS);
   doc.adoptedStyleSheets = [sheet];
 
-  // 絞り込み: 空白で区切った語をすべて含む行 (キーか説明。大文字・小文字は区別しない) だけを出す。Escape で空にする
+  // 絞り込み: 空白で区切った語をすべて含む行 (キーか説明。大文字・小文字は区別しない) だけを出す。Escape か C-g で空にする。
+  // Enter か、空のときの Escape と C-g で欄から抜ける (続けて onLeave を呼ぶ)
   const old = doc.querySelector('.exm-filter');
   const focused = !!old && doc.activeElement === old;
   const filter = el('input', 'exm-filter');
@@ -380,8 +385,12 @@ function exmHelpDoc(doc, t, draftWindow) {
   };
   filter.addEventListener('input', apply);
   filter.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || !filter.value) return;
+    if (e.isComposing || (e.key !== 'Enter' && !exmQuitKey(e))) return; // 変換中のキーは IME のもの
     e.preventDefault();
+    if (e.key === 'Enter' || !filter.value) {
+      filter.blur();
+      return onLeave?.();
+    }
     filter.value = '';
     apply();
   });

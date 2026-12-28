@@ -78,16 +78,13 @@ const exmKeys = (() => {
     return true;
   }
 
-  // C-g か。日本語入力がオンのときは、文字ではなくキーの位置で分かる
-  const isQuit = (e) => e.ctrlKey && (e.key.toLowerCase() === 'g' || (e.key === 'Process' && e.code === 'KeyG'));
-
-  return { isModifier, isPending, isQuit, reset, run };
+  return { isModifier, isPending, reset, run };
 })();
 
 // ミニバッファ (エコー欄での入力)。
 //  el: エコー欄の要素、t(文言のキー)、echo(文, 種類)、
 //  setMini(しるし): 入力が始まったらその入力のしるし、終わったら null を渡す、mini(): いまのしるし、focus(): 終わった後にフォーカスを戻す、
-//  ready(): 答えを使ってよいか (拡張機能の更新で画面を片づけた後の答えでは、取り消したことにする)
+//  ready(): 答えを使ってよいか (拡張機能を更新した後は、答えも取り消しも伝えずに終わる)
 function exmMinibuffer({ el, t, echo, mini, setMini, focus, ready = () => true }) {
   const make = (tag, props, text) => {
     const e = document.createElement(tag);
@@ -113,23 +110,23 @@ function exmMinibuffer({ el, t, echo, mini, setMini, focus, ready = () => true }
     el.replaceChildren(make('span', { class: 'exm-prompt' }, label), input);
     const finish = (value) => {
       setMini(null);
-      el.replaceChildren();
+      if (el.contains(input)) el.replaceChildren(); // 画面を片づけるときに出した文は消さない
       focus();
-      if (value != null && ready()) onDone(value);
+      if (!ready()) return;
+      if (value != null) onDone(value);
       else onCancel?.();
     };
-    const quitKey = (e) => e.key === 'Escape' || exmKeys.isQuit(e);
+    const quit = () => {
+      finish(null);
+      if (ready()) echo(t('quit'));
+    };
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
       // y-or-n-p: 1 文字で答える。入力欄には何も入れず、Enter でも決めない。
       // 日本語入力がオンでも答えられるように、文字ではなくキーの位置 (KeyY / KeyN) で見る
       if (single) {
         e.preventDefault();
-        if (quitKey(e)) {
-          finish(null);
-          echo(t('quit'));
-          return;
-        }
+        if (exmQuitKey(e)) return quit();
         if (exmKeys.isModifier(e) || e.ctrlKey || e.altKey || e.metaKey) return;
         // ふだんは押した文字で見る (配列が違っても y は y)。日本語入力中 (Process) や全角の文字のときだけ、キーの位置で見る
         let k = e.key;
@@ -143,10 +140,9 @@ function exmMinibuffer({ el, t, echo, mini, setMini, focus, ready = () => true }
       if (e.key === 'Enter') {
         e.preventDefault(); // フォーカスが下書きに戻ってから、改行が入らないように
         finish(input.value.trim());
-      } else if (quitKey(e)) {
+      } else if (exmQuitKey(e)) {
         e.preventDefault();
-        finish(null);
-        echo(t('quit'));
+        quit();
       } else if (e.key === 'Tab' && complete) {
         e.preventDefault();
         const { value, hint: text } = complete(input.value);

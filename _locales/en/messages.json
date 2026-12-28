@@ -554,10 +554,10 @@
     "message": "Keep the key list open in a separate window (again to close)"
   },
   "helpWindowNote": {
-    "message": "Keep this window open while you work in the Gmail tab. C-? (Ctrl+Shift+/) also closes it."
+    "message": "Keep this window open while you work in the Gmail tab. Enter leaves the filter box. C-? (Ctrl+Shift+/) also closes it."
   },
   "helpWindowOpened": {
-    "message": "Opened the key list in a separate window (C-? closes it)"
+    "message": "Opened the key list in a separate window (Enter goes back to Gmail, C-? closes it)"
   },
   "helpWindowClosed": {
     "message": "Closed the key list window"
@@ -1290,7 +1290,7 @@
     }
   },
   "noPartUrl": {
-    "message": "This attachment cannot be opened from here. Go back to Gmail with `: $A1$",
+    "message": "This attachment cannot be opened or saved from here. Go back to Gmail with `: $A1$",
     "placeholders": {
       "a1": {
         "content": "$1"

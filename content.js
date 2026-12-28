@@ -307,7 +307,7 @@
     holdCancel: false, // Gmail で決めた後の確かめの途中。C-g は heldCancel に取っておき、確かめが済んでから cancel にする
     heldCancel: false,
     switching: false, // 表示を切り替える途中 (下書きを書き写している)
-    fullLoading: null, // 途中で切られたメールの全体を読み込んでいる途中なら、そのしるし { key }
+    fullLoading: new Map(), // 途中で切られたメールの全体を読み込んでいるスレッド (sourceKey → AbortController)
     busy: false, // 印を実行している途中
     marks: new Map(), // 一時的な印 (行の ID → { mark: d | o | *, dest })。Wanderlust と同じく x でまとめて実行する
     lastRefile: '', // 前回 o で答えた行き先 (次の o の既定。%trash は覚えない)
@@ -522,7 +522,7 @@
   async function setOn(on) {
     if (!ui) {
       ui = buildUi();
-      minibuffer = exmMinibuffer({ el: ui.echo, t, echo, mini: () => state.mini, setMini, focus: focusHome, ready: () => !retired });
+      minibuffer = exmMinibuffer({ el: ui.echo, t, echo, mini: () => state.mini, setMini, focus: focusHome, ready: alive });
     }
     if (state.switching) return; // 下書きを書き写して閉じる途中 (ツールバーのボタンを続けて押したときなど)
     // 続き待ちを捨てたら、エコー欄の C-c- なども消す
@@ -607,6 +607,9 @@
     state.busy = on;
     html.classList.toggle('exm-driving', on);
   }
+
+  // エコー欄に text が残っていれば消す (終わらせた操作の「…しています」が残り続けないように)
+  const unsay = (text) => ui.echo.textContent === text && echo('');
 
   function clearEcho() {
     state.pending = null;
@@ -771,9 +774,10 @@
 
   // 途中で切られたメールの全体を読み込む。Gmail の「メッセージ全体を表示」のページ (印刷用の画面) を取ってきて、
   // その本文を使う。XHR の document で読むので、innerHTML や DOMParser (Trusted Types で止められる) は使わない
-  function loadFull(href, keep) {
+  function loadFull(href, keep, signal) {
     return new Promise((resolve) => {
       const x = new XMLHttpRequest();
+      signal.addEventListener('abort', () => x.abort());
       x.open('GET', href);
       x.responseType = 'document';
       x.timeout = 20000;
@@ -797,26 +801,30 @@
   async function showFull() {
     const th = paneThread();
     const key = th && sourceKey(th);
-    if (th && state.fullLoading?.key === key) return;
     const clipped = (th?.messages || []).filter((m) => m.clip);
     const keep = new Set(clipped.map((m) => m.clip));
     const clips = clipped.filter((m) => !m.full).map((m) => m.clip);
     if (!clips.length) return echo(t('notClipped'));
-    closeRaw(); // 原文を出したままだと、全体を読み込んでも見えない
-    const run = (state.fullLoading = { key });
-    echo(t('loadingFull'));
+    // 原文やキーの一覧を出したままだと、全体を読み込んでも見えない
+    leaveRaw();
+    if (state.view === 'help') leaveHelp();
+    const said = t('loadingFull');
+    echo(said);
+    if (state.fullLoading.has(key)) return;
+    const ctl = new AbortController();
+    state.fullLoading.set(key, ctl);
     try {
-      const ok = (await Promise.all(clips.map((c) => loadFull(c, keep)))).every(Boolean);
+      const ok = (await Promise.all(clips.map((c) => loadFull(c, keep, ctl.signal)))).every(Boolean);
       // ほかのメールへ移っていたら、知らせない (読み込んだものは覚えてあるので、戻れば全体で出る)
       const now = paneThread();
-      if (!alive() || state.fullLoading !== run || !now || sourceKey(now) !== key) return;
-      // 読み込んでいる間に下書きを始めていたら、下書きのまま (メールは次に表示したときに全体で出る)
-      if (state.view !== 'draft') state.view = 'message';
+      if (ctl.signal.aborted || !alive()) return;
+      if (!now || sourceKey(now) !== key) return void (state.fullLoading.has(now && sourceKey(now)) || unsay(said)); // 移った先でも読み込んでいる途中なら、残す
+      // 読み込んでいる間に下書きやキーの一覧を出していたら、そのまま (メールは次に表示したときに全体で出る)
       state.threadKey = '';
       refresh();
       echo(ok ? t('loadingFull') + t('done') : t('loadFullFailed'), ok ? '' : 'exm-warn');
     } finally {
-      if (state.fullLoading === run) state.fullLoading = null;
+      if (state.fullLoading.get(key) === ctl) state.fullLoading.delete(key);
     }
   }
 
@@ -954,7 +962,8 @@
   const RAW_MAX = 1000000; // 原文を出す長さ
   const headersId = (m) => m.id || m.perm;
   const fullHeaders = new Map(); // メールの ID (headersId) → [[名前, 値], ...] (復号したもの)
-  let sourceLoad = null; // 読み込んでいる途中なら、その AbortController (C-g で止める)
+  let sourceLoad = null; // 読み込んでいる途中なら、その AbortController (C-g で止める)。key は sourceKey、what は読んでいるもの (HEADERS か、原文の番号)
+  const HEADERS = 'headers';
 
   // 原文を、headOnly ならヘッダの終わりまで、そうでなければ RAW_MAX まで読む。大きな添付があっても、残りは読まずに切る。
   // 返すのは { text, cut }。読めなければ null
@@ -989,15 +998,19 @@
     if (!sourceLoad) return;
     sourceLoad.quit = true;
     sourceLoad.abort();
+    sourceLoad = null;
   }
+  // 原文を出すための読み込みだけをやめる (全ヘッダの読み込みは続ける)
+  const quitRawLoad = () => sourceLoad && sourceLoad.what !== HEADERS && quitLoad();
 
-  // 出しているメールの原文を読む間、二重に始めないようにし、済んだときに同じメールを出していれば show(結果) を呼ぶ
-  async function withOriginal(th, load, show) {
+  // 出しているメールの原文を読む間、二重に始めないようにし、済んだときに同じメールを出していれば show(結果) を呼ぶ。
+  // what: 読むもの。同じメールでもほかのものを読んでいる途中なら、後から頼まれた方だけを読む
+  async function withOriginal(th, what, load, show) {
     const key = sourceKey(th);
-    if (sourceLoad?.key === key) return echo(t('loadingOriginal'));
-    quitLoad(); // 前のメールの分は、もう要らない
+    if (sourceLoad?.key === key && sourceLoad.what === what) return echo(t('loadingOriginal'));
+    quitLoad(); // 前に頼まれた分は、もう要らない
     const ctl = (sourceLoad = new AbortController());
-    ctl.key = key;
+    Object.assign(ctl, { key, what });
     const timer = setTimeout(() => ctl.abort(), 20000);
     echo(t('loadingOriginal'));
     let got = null;
@@ -1009,7 +1022,7 @@
     }
     if (ctl.quit || !alive() || !state.on) return;
     const now = readyThread();
-    if (!now || sourceKey(now) !== key) return;
+    if (!now || sourceKey(now) !== key) return unsay(t('loadingOriginal'));
     if (!got) return echo(t('originalFailed'), 'exm-warn');
     show(got, key);
     echo(t('loadingOriginal') + t('done'));
@@ -1028,7 +1041,7 @@
   async function toggleAllHeaders() {
     const th = readyThread();
     if (!th) return echo(t('threadNotOpen'), 'exm-warn');
-    if (state.source?.raw) closeRaw();
+    leaveRaw();
     if (state.source?.headers) {
       showSource(null);
       return echo(t('headersShort'));
@@ -1044,6 +1057,7 @@
     if (todo.some((m) => !originalUrl(m.perm))) return echo(t('noOriginal'), 'exm-warn');
     await withOriginal(
       th,
+      HEADERS,
       async (ctl) => {
         let ok = true;
         const queue = [...todo];
@@ -1079,6 +1093,7 @@
     if (!url) return echo(t('noOriginal'), 'exm-warn');
     await withOriginal(
       th,
+      no,
       (ctl) => loadOriginal(url, ctl, false),
       (got, key) => showSource({ key, headers: !!state.source?.headers, raw: { n: no, no: th.messages.length > 1 ? ` ${no}/${th.messages.length}` : '', ...got, top: state.source?.raw?.top ?? ui.message.buf.scrollTop } }),
     );
@@ -1088,20 +1103,30 @@
   function closeRaw() {
     const src = state.source;
     if (state.view !== 'message' || !src?.raw) return false;
+    quitRawLoad(); // 別のメールの原文を読んでいる途中 (C-u 1 ,) なら、後から出さない
     showSource({ ...src, raw: null }, src.raw.top);
     return true;
   }
 
-  // C-g: 原文の読み込みと、添付の残りの保存を止める
+  // メールの表示を変える操作 (H M . E) の前に、原文を閉じる。まだ読み込んでいる途中なら、後から出さない
+  function leaveRaw() {
+    quitRawLoad();
+    const src = state.source;
+    if (!closeRaw() && src?.raw) state.source = src.headers ? { ...src, raw: null } : null; // キーの一覧を重ねている間は、描き直さずに捨てる
+  }
+
+  // C-g: 原文やメール全体の読み込みと、添付の残りの保存を止める
   function quitCommand() {
     saving = null;
     quitLoad();
+    for (const ctl of state.fullLoading.values()) ctl.abort();
+    state.fullLoading.clear();
     echo(t('quit'));
   }
 
   // M: HTML と文字の表示を切り替える (Wanderlust の M と同じく、表示のしかたを変えて出し直す)
   function toggleFormat() {
-    closeRaw(); // 原文を出したままだと、切り替えても見えない
+    leaveRaw(); // 原文を出したままだと、切り替えても見えない
     state.format = htmlMode() ? 'text' : 'html';
     if (state.view === 'message' && state.thread) {
       state.threadKey = '';
@@ -1136,7 +1161,12 @@
   //  Document Picture-in-Picture のウィンドウ (ほかのウィンドウより手前に出続ける) に一覧を出し、見ながら操作できるようにする。
   //  開けないとき (古い Chrome など) は、拡張機能のページを別ウィンドウで開く (background.js)。もう一度押すと閉じる
   let helpWin = null;
-  const renderHelpWindow = () => helpWin && !helpWin.closed && exmHelpDoc(helpWin.document, t, exmUsesDraftWindow(settings));
+  const renderHelpWindow = () => helpWin && !helpWin.closed && exmHelpDoc(helpWin.document, t, exmUsesDraftWindow(settings), helpToGmail);
+  // 絞り込みの欄から抜けたら、Gmail のタブに戻る (書きかけの下書きがあれば、その続きを書ける)
+  function helpToGmail() {
+    window.focus();
+    focusHome();
+  }
   async function helpWindow() {
     if (helpWin && !helpWin.closed) {
       helpWin.close();
@@ -1146,7 +1176,7 @@
     try {
       const w = await window.documentPictureInPicture.requestWindow({ width: 480, height: 680 });
       helpWin = w;
-      renderHelpWindow();
+      renderHelpWindow().focus(); // 開いたらすぐ絞り込みの文字を打てるように (欄から抜けるキーは exmHelpDoc)
       applySettings();
       w.addEventListener('pagehide', () => helpWin === w && (helpWin = null));
       // 別ウィンドウにフォーカスがあるときに押したキーも、端末風の画面の操作にする (下書きを書いている間は除く)
@@ -1410,6 +1440,11 @@
   // カーソルの行のメールを出す。キーの一覧から、! の後も出しておいたメールに戻るときは、開き直さない (既読になるため)
   function showCurrent() {
     if (state.view !== 'help' || !isHeld()) return displayCurrent();
+    leaveHelp();
+  }
+
+  // キーの一覧から、Gmail を操作せずに、出していたメールへ戻る
+  function leaveHelp() {
     state.view = 'message';
     state.threadKey = '';
     refresh();
@@ -1904,15 +1939,16 @@
     // reason: '' はできた、null は C-g、MIXED は 1 行ずつやり直す、文字はできなかった理由。
     // できたときもメニューが残っていれば閉じる (一覧が空になると、Gmail の「移動」のメニューが開いたまま残る)
     const end = async (reason) => {
-      const dialog = gmailDialog(document.activeElement) ? document.activeElement : null; // Gmail が断ったときのダイアログ
+      const inDialog = () => (gmailDialog(document.activeElement) && shown(document.activeElement) ? document.activeElement : null); // Gmail が断ったときのダイアログ
+      const dialog = inDialog();
       await closeMenu();
       if (reason !== '' || stay) {
         for (const el of mineChecked()) press(rowBox(el));
         // チェックが外れたと見えるまで待つ (見えるのが遅れると、次の操作の始めにもう一度押して、チェックを入れ直してしまう)
         for (let i = 0; i < 20 && mineChecked().length; i++) await sleep(50);
       }
-      // ダイアログが出ていれば、Enter などで閉じられるように、フォーカスはそこに置く
-      (dialog?.isConnected && shown(dialog) ? dialog : ui.root).focus({ preventScroll: true });
+      // ダイアログが出ていれば、Enter などで閉じられるように、フォーカスはそこに置く (待っている間にフォーカスを取ることもある)
+      if (!inDialog()) (dialog?.isConnected && shown(dialog) ? dialog : ui.root).focus({ preventScroll: true });
       const done = !acted ? new Set() : stay ? new Set(reason === '' ? ids : []) : gone();
       // 一覧から消えた行は、メッセージ欄に出しているものでなくなる (actOnRow と同じ)
       if (!stay && done.has(state.shownId)) state.shownId = '';
@@ -3982,7 +4018,7 @@
     const btn = [...document.querySelectorAll('[role="main"] [aria-label], [role="main"] [data-tooltip]')].find(
       (e) => shown(e) && isLabel(e, 'expandAll'),
     );
-    closeRaw(); // 原文を出したままだと、展開しても見えない
+    leaveRaw(); // 原文を出したままだと、展開しても見えない
     if (btn) press(btn);
     else echo(t('noButton'), 'exm-warn');
   }
@@ -4081,6 +4117,7 @@
     },
     folders: () => {
       if (closeRaw()) return; // 原文を閉じる (Wanderlust と同じ)
+      quitRawLoad(); // フォルダ欄へ移った後から、原文を出さない
       state.focus = 'folder';
       showFolders(true);
       if (!visibleRowEls().length) showList(); // 分割表示でない Gmail ではスレッドを閉じて一覧に戻る (同じページへ)
@@ -4227,7 +4264,7 @@
       if (exmKeys.isModifier(e)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (exmKeys.isQuit(e)) {
+      if (exmIsQuit(e)) {
         if (state.holdCancel) state.heldCancel = true;
         else state.cancel = true;
       }
@@ -4245,7 +4282,7 @@
       e.stopImmediatePropagation();
       if (windowRunning()) echo(t('draftBusy'), 'exm-warn');
       // 作成ウィンドウを開くのを待っている間は、C-g でやめられる
-      if (state.opening && exmKeys.isQuit(e)) {
+      if (state.opening && exmIsQuit(e)) {
         state.cancel = true;
         echo(t('quit'));
       }

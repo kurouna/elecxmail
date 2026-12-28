@@ -148,11 +148,12 @@ Keys are ignored while you type in a text box. Ctrl keys such as `C-v` work with
 
 `C-?` (Ctrl+Shift+/) opens the key list in a small separate window. It stays on top of other windows (Chrome's Picture-in-Picture), so you can keep it in view while you work in the Gmail tab. Use it as a cheat sheet until the keys become second nature.
 
-- Type in the box at the top to show only lines whose key or description contains the text (like `C-c` or `snooze`; words separated by spaces must all match). `Escape` clears it.
+- The box at the top has the focus when the window opens. Type to show only lines whose key or description contains the text (like `C-c` or `snooze`; words separated by spaces must all match). `Escape` clears it.
+- `Enter` keeps the filter and goes back to the Gmail tab (to the draft, if you are writing one in the message pane). `C-g` works like `Escape`; when the box is empty, both work like `Enter`.
 - Keys pressed while that window has focus still drive the terminal screen (except while typing in the filter box).
 - Press `C-?` again or close the window to hide it. It also closes when the Gmail tab is closed or reloaded (the normal window described below stays; close it yourself).
 - `C-?` works in the draft buffer too.
-- If a Picture-in-Picture window cannot be opened, a normal window is used instead (it goes behind Gmail when you click the Gmail window).
+- If a Picture-in-Picture window cannot be opened, a normal window is used instead (it goes behind Gmail when you click the Gmail window). `C-?` in the draft window also opens a normal window. There, `Enter` only leaves the box.
 
 ## Drafts
 

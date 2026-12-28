@@ -2338,6 +2338,63 @@
       },
     },
     {
+      name: 'helpwin: C-g in the filter box clears it and then leaves it',
+      query: 'pip=1',
+      async run() {
+        key('?', { ctrlKey: true, shiftKey: true, code: 'Slash' });
+        const f = await until(() => $('iframe.fake-pip'), 2000, 'window');
+        const input = await until(() => f.contentDocument.querySelector('input.exm-filter'), 2000, 'filter box');
+        const quit = () => {
+          const e = new f.contentWindow.KeyboardEvent('keydown', { key: 'g', code: 'KeyG', ctrlKey: true, bubbles: true, cancelable: true });
+          input.dispatchEvent(e);
+          ok(e.defaultPrevented, 'not the search of Chrome');
+        };
+        input.focus();
+        input.value = 'x';
+        quit();
+        eq(input.value, '', 'cleared');
+        eq(f.contentDocument.activeElement, input, 'still in the box');
+        quit();
+        ok(f.contentDocument.activeElement !== input, 'left');
+      },
+    },
+    ...['Enter', 'Escape'].map((k) => ({
+      name: `helpwin: ${k} in the filter box goes back to the draft on the screen`,
+      query: 'pip=1',
+      async run() {
+        const area = await newDraft();
+        area.focus();
+        area.setSelectionRange(2, 2);
+        key('?', { ctrlKey: true, shiftKey: true, code: 'Slash' }, area);
+        const f = await until(() => $('iframe.fake-pip'), 2000, 'window');
+        const input = await until(() => f.contentDocument.querySelector('input.exm-filter'), 2000, 'filter box');
+        await until(() => document.activeElement === f, 1000, 'focus in the window');
+        let focused = 0;
+        const orig = window.focus;
+        window.focus = () => focused++;
+        try {
+          input.dispatchEvent(new f.contentWindow.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+        } finally {
+          window.focus = orig;
+        }
+        eq(focused, 1, 'the tab of Gmail');
+        eq(document.activeElement, area, 'the draft');
+        eq(area.selectionStart, 2, 'the place in it');
+        ok($('iframe.fake-pip'), 'the window stays');
+      },
+    })),
+    {
+      name: 'helpwin: the fallback page starts in the filter box, and Enter leaves it',
+      async run() {
+        const f = window.FX.el('iframe', { src: '/helppage.html' });
+        document.body.append(f);
+        const input = await until(() => f.contentDocument?.querySelector('input.exm-filter'), 3000, 'filter box');
+        eq(f.contentDocument.activeElement, input, 'focus');
+        input.dispatchEvent(new f.contentWindow.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        ok(f.contentDocument.activeElement !== input, 'left');
+      },
+    },
+    {
       name: 'helpwin: typing in the filter box stays in the window',
       query: 'pip=1',
       async run() {
@@ -2361,6 +2418,51 @@
         eq(focused, 0, 'focus not taken');
         eq($('.exm-summary-buf .exm-cur').dataset.i, before, 'cursor not moved');
         ok(!$$('.exm-summary-buf .exm-tmark').some((e) => e.textContent === 'd'), 'no mark');
+      },
+    },
+    {
+      name: 'helpwin: the filter box has the focus when the window opens',
+      query: 'pip=1',
+      async run() {
+        key('?', { ctrlKey: true, shiftKey: true, code: 'Slash' });
+        const f = await until(() => $('iframe.fake-pip'), 2000, 'window');
+        const input = await until(() => f.contentDocument.querySelector('input.exm-filter'), 2000, 'filter box');
+        await until(() => f.contentDocument.activeElement === input, 1000, 'focus');
+        // 描き直しても、欄から抜けた後にフォーカスを取り戻さない
+        input.blur();
+        for (const fn of window.FX.changeListeners) fn({ draftBuffer: { newValue: false } }, 'sync');
+        ok(!f.contentDocument.activeElement?.matches('input'), 'focus not taken again');
+      },
+    },
+    {
+      name: 'helpwin: Enter, or Escape in an empty box, leaves the filter box so that keys drive the screen again',
+      query: 'pip=1',
+      async run() {
+        key('?', { ctrlKey: true, shiftKey: true, code: 'Slash' });
+        const f = await until(() => $('iframe.fake-pip'), 2000, 'window');
+        const doc = f.contentDocument;
+        const input = await until(() => doc.querySelector('input.exm-filter'), 2000, 'filter box');
+        const press = (k, init = {}) => (doc.activeElement || doc.body).dispatchEvent(new f.contentWindow.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init }));
+        input.focus();
+        input.value = 'c-c';
+        input.dispatchEvent(new f.contentWindow.Event('input'));
+        // 変換中の Enter と Escape は、変換のもの
+        press('Enter', { isComposing: true });
+        press('Escape', { isComposing: true });
+        eq(doc.activeElement, input, 'still in the box while composing');
+        eq(input.value, 'c-c', 'text kept while composing');
+        press('Enter');
+        ok(doc.activeElement !== input, 'Enter leaves the box');
+        eq(input.value, 'c-c', 'Enter keeps the filter');
+        const before = $('.exm-summary-buf .exm-cur').dataset.i;
+        press('j');
+        ok($('.exm-summary-buf .exm-cur').dataset.i !== before, 'j moves the cursor');
+        input.focus();
+        press('Escape');
+        eq(input.value, '', 'the first Escape clears');
+        eq(doc.activeElement, input, 'the first Escape stays');
+        press('Escape');
+        ok(doc.activeElement !== input, 'the second Escape leaves');
       },
     },
     {
@@ -6811,6 +6913,69 @@
       },
     },
     {
+      name: 'mx: parts: an answer that cannot be used runs neither onDone nor onCancel',
+      async run() {
+        const w = await loadParts();
+        const el = w.document.createElement('div');
+        w.document.body.append(el);
+        const said = [];
+        let mini = null;
+        let ready = true;
+        const m = w.eval('exmMinibuffer')({ el, t: (k) => k, echo: (s) => said.push(s), mini: () => mini, setMini: (v) => (mini = v), focus() {}, ready: () => ready });
+        const answer = (k, init = {}) => {
+          const calls = [];
+          said.length = 0;
+          ready = true;
+          m.prompt('? ', { onDone: () => calls.push('done'), onCancel: () => calls.push('cancel') });
+          const input = el.querySelector('input');
+          ready = !init.dead;
+          if (init.shown) el.replaceChildren(init.shown); // 画面を片づけるときに出した文
+          input.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+          eq(mini, null, 'over');
+          return `${calls.join()}|${said.join()}|${el.textContent}`;
+        };
+        eq(answer('Enter'), 'done||', 'Enter');
+        eq(answer('Escape'), 'cancel|quit|', 'Escape');
+        eq(answer('Enter', { dead: true }), '||', 'Enter after the update');
+        eq(answer('Escape', { dead: true }), '||', 'Escape after the update');
+        eq(answer('Enter', { dead: true, shown: 'SAVE THIS' }), '||SAVE THIS', 'the warning stays');
+      },
+    },
+    {
+      name: 'mx: F asked before the extension was updated does not move Gmail',
+      query: 'nosplit=1',
+      async run() {
+        keys('SPC');
+        await until(() => location.hash.includes('/t01') && $('.exm-message-buf .exm-hdr'), 3000, 'open');
+        await sleep(300);
+        keys('F');
+        const input = await until(() => $('.exm-echo input'), 5000, 'prompt');
+        const at = location.hash;
+        ok(!at.includes('/t01'), 'the list');
+        window.FX.chrome.runtime.id = undefined;
+        key('Enter', {}, input);
+        await sleep(200);
+        eq(location.hash, at, 'not moved');
+        ok(!$('#exm'), 'overlay gone');
+      },
+    },
+    {
+      name: 'mx: an answer after the update does nothing while a draft window keeps the screen',
+      query: 'dw=1',
+      async run() {
+        await winDraft();
+        keys('g');
+        const input = await until(() => $('.exm-echo input'), 1000, 'prompt');
+        const at = location.hash;
+        input.value = 'sent';
+        window.FX.chrome.runtime.id = undefined;
+        key('Enter', {}, input);
+        await sleep(100);
+        eq(location.hash, at, 'not moved');
+        await until(() => !html.classList.contains('exm-on'), 5000, 'cleaned up');
+      },
+    },
+    {
       name: 'mx: M-x version in the draft on the screen keeps the text and the focus',
       async run() {
         const area = await newDraft();
@@ -7042,8 +7207,7 @@
             eq(clicks(), 0, 'hidden: not pressed');
             b.click();
             keys('`');
-            await until(() => $('.exm-message-buf .exm-hdr') || (keys('Enter'), null), 2000, 'message').catch(() => {});
-            await until(() => hdr('Cc'), 2000, 'Cc');
+            await until(() => hdr('Cc'), 3000, 'Cc');
             eq(clicks(), 1, 'only the click of the user');
             ok(openTables() > 0, 'left open');
           },
@@ -11330,6 +11494,182 @@
         keys('E');
         ok(!raw() && subject(), 'mail');
       });
+      for (const [k, query] of [['q', ''], [',', ''], ['M', ''], ['.', '&clip=1'], ['E', '']])
+        add(`raw: ${k} while another original is loading goes back to the mail and stays there`, `om=slow${query}`, async () => {
+          await open();
+          keys(',');
+          await until(raw, 3000, 'last');
+          keys('C-u 1 ,');
+          await sleep(100);
+          keys(k);
+          ok(!raw() && subject(), 'the mail');
+          ok(echo() !== t('loadingOriginal'), 'not told as loading');
+          await sleep(1300);
+          ok(!raw() && subject(), 'still the mail');
+        });
+      for (const [k, query] of [['M', ''], ['.', '&clip=1'], ['E', '']])
+        add(`raw: ${k} while the original is loading stops it`, `om=slow${query}`, async () => {
+          await open();
+          keys(',');
+          await sleep(100);
+          keys(k);
+          await sleep(1300);
+          ok(!raw() && subject(), 'the mail');
+          ok(echo() !== t('loadingOriginal'), 'not told as loading');
+        });
+      add('header: M while all headers are loading does not stop them', 'om=slow', async () => {
+        await open();
+        keys('H');
+        await sleep(100);
+        keys('M');
+        await until(() => pane().textContent.includes('X-Test-Id'), 3000, () => `headers (${echo()})`);
+      });
+      for (const [k, query, msg] of [[',', 'om=slow', 'loadingOriginal'], ['.', 'clip=1&clipdelay=800', 'loadingFull']])
+        add(`raw: the message of ${k} does not stay after moving to another mail`, query, async () => {
+          await open();
+          keys(k);
+          eq(echo(), t(msg), 'loading');
+          lines()[1].click(); // キーで移ると、エコー欄はいつも消える
+          await sleep(100);
+          eq(echo(), t(msg), 'still told while loading');
+          await sleep(1500);
+          ok(echo() !== t(msg), 'gone');
+        });
+      add('raw: . on two mails, then back to the first, shows all of the first', 'clip=1&clipdelay=4000', async () => {
+        await open();
+        const first = subject();
+        keys('.');
+        await sleep(50);
+        keys('n');
+        await until(() => subject() && subject() !== first, 1000, 'next mail');
+        keys('.');
+        await sleep(50);
+        keys('p');
+        await until(() => subject() === first, 1000, 'first mail');
+        ok(pane().textContent.includes(t('clippedHint')), 'clipped');
+        await until(() => !pane().textContent.includes(t('clippedHint')), 7000, () => `all of it (${echo()})`);
+      });
+      for (const [before, what] of [['', 'the short headers'], ['H', 'all headers']])
+        add(`raw: H while the original is loading stops it (from ${what})`, 'om=slow', async () => {
+          const all = () => pane().textContent.includes('X-Test-Id');
+          await open();
+          keys('H');
+          await until(all, 3000, 'headers');
+          if (!before) keys('H');
+          eq(all(), !!before, 'before');
+          keys(',');
+          await sleep(100);
+          keys('H');
+          await sleep(1300);
+          ok(!raw() && subject(), 'the mail');
+          eq(all(), !before, 'H did its work');
+        });
+      add('raw: another original asked for while one is loading is shown instead', 'om=slow', async () => {
+        await open();
+        keys(',');
+        await sleep(100);
+        keys('C-u 1 ,');
+        await until(raw, 3000, () => `raw (${echo()})`);
+        ok(mode().includes('Raw 1/'), mode());
+        await sleep(300);
+        ok(mode().includes('Raw 1/'), mode());
+      });
+      add('raw: H and , asked for while the other is loading: the last one wins', 'om=slow', async () => {
+        await open();
+        keys('H');
+        await sleep(100);
+        keys(',');
+        await until(raw, 3000, () => `raw (${echo()})`);
+        keys('q C-u 1 ,');
+        await sleep(100);
+        keys('H');
+        await until(() => pane().textContent.includes('Received:'), 3000, () => `headers (${echo()})`);
+        await sleep(300);
+        ok(!raw() && subject(), 'the mail');
+      });
+      add('raw: the same key again while loading does not start over', 'om=slow', async () => {
+        await open();
+        const n = () => performance.getEntriesByType('resource').filter((e) => e.name.includes('view=om')).length;
+        const before = n();
+        for (let i = 0; i < 3; i++) {
+          keys(',');
+          eq(echo(), t('loadingOriginal'), 'told');
+          await sleep(100);
+        }
+        await until(raw, 3000, 'raw');
+        await sleep(200);
+        eq(n() - before, 1, 'read once');
+      });
+      add('raw: q before the original is shown stops loading', 'om=slow', async () => {
+        await open();
+        keys(',');
+        await sleep(100);
+        keys('q');
+        await sleep(1300);
+        ok(!raw(), 'not shown');
+      });
+      add('raw: . again goes back from the original that was shown while all of the mail was loading', 'clip=1&clipdelay=1500', async () => {
+        await open();
+        keys('. ,');
+        await until(raw, 1000, 'raw');
+        keys('.');
+        ok(!raw() && subject(), 'the mail');
+        eq(echo(), t('loadingFull'), 'told');
+        await until(() => !pane().textContent.includes(t('clippedHint')), 4000, () => `all of it (${echo()})`);
+      });
+      add('raw: . finishing while the list of keys is shown keeps the list', 'clip=1&clipdelay=600', async () => {
+        await open();
+        keys('. ?');
+        await sleep(1300);
+        ok(mode().includes('Help'), mode());
+        keys('Enter');
+        await until(() => subject() && !pane().textContent.includes(t('clippedHint')), 2000, 'all of the mail after the list');
+      });
+      add('raw: . in the list of keys goes back to the mail and loads all of it', 'clip=1&clipdelay=600', async () => {
+        await open();
+        keys('?');
+        ok(mode().includes('Help'), mode());
+        keys('.');
+        ok(subject() && !mode().includes('Help'), 'the mail');
+        ok($('.exm-summary-buf .exm-shown'), 'its line is marked as shown');
+        await until(() => !pane().textContent.includes(t('clippedHint')), 3000, () => `all of it (${echo()})`);
+      });
+      for (const [k, what] of [['.', 'loads all of the mail'], ['M', 'changes the format']])
+        add(`raw: ${k} in the list of keys opened over the original ${what} and does not go back to the original`, 'clip=1&clipdelay=300', async () => {
+          await open();
+          keys(',');
+          await until(raw, 3000, 'raw');
+          keys(`? ${k}`);
+          if (k === 'M') keys('Enter');
+          else await until(() => subject() && !pane().textContent.includes(t('clippedHint')), 3000, () => `all of it (${echo()})`);
+          await until(() => subject(), 2000, 'the mail');
+          ok(!raw(), 'not the original');
+        });
+      add('raw: C-g stops loading all of a mail, and . can be used again', 'clip=1&clipdelay=600', async () => {
+        await open();
+        keys('.');
+        await sleep(100);
+        keys('C-g');
+        await sleep(1000);
+        ok(pane().textContent.includes(t('clippedHint')), 'still clipped');
+        eq(echo(), t('quit'), 'quit');
+        keys('.');
+        await until(() => !pane().textContent.includes(t('clippedHint')), 3000, () => `all of it (${echo()})`);
+      });
+      add('raw: the message of . stays when the mail moved to is still loading', 'clip=1&clipdelay=2500', async () => {
+        await open();
+        const before = subject();
+        keys('.');
+        const at = performance.now();
+        lines()[1].click();
+        await until(() => subject() && subject() !== before, 2000, 'next mail');
+        const till = (ms) => sleep(at + ms - performance.now()); // 1 つ目は 2500 で済み、2 つ目は早くて 3500
+        await till(1000);
+        keys('.');
+        await till(3000);
+        eq(echo(), t('loadingFull'), 'the first is over, the second is not');
+        await until(() => echo() === t('loadingFull') + t('done'), 3000, () => `the second (${echo()})`);
+      });
       add('raw: the left edge is the same as the text', 'om=big', async () => {
         await open();
         keys(',');
@@ -11517,6 +11857,12 @@
         const button = $('[role=alertdialog] button');
         eq(document.activeElement, button, 'the dialog keeps the focus');
         ok(!key('Enter', {}, button).defaultPrevented, 'and its keys');
+      });
+      add('mf: a dialog that takes the focus late keeps it', 'fwdalert=late', async () => {
+        keys('* m f');
+        await until(() => echo().includes('TOO-LARGE'), 4000, () => `told (${echo()})`);
+        await sleep(300);
+        eq(document.activeElement, $('[role=alertdialog] button'), 'the dialog keeps the focus');
       });
       add('mf: C-g stops waiting, and a compose window that comes late is not taken for a new mail', 'fwddelay=2500', async () => {
         keys('* m f');
