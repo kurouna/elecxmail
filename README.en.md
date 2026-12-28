@@ -336,6 +336,15 @@ Start your screen recording, then click the window to start (about 70 seconds). 
 
 ## Changelog
 
+- **1.4.0** (2026-12-28):
+  - Received files: `y` saves them and `v` shows them in a new tab.
+  - `m f`: forwards all the mails marked with `*` in one draft, attached as `.eml` files.
+  - `H` shows all headers and `,` shows the original. Gmail's "Show original" page is loaded only when you press the key.
+  - To, Cc and Bcc of a received mail are now shown on separate lines.
+  - The `C-?` key list opens ready for you to type in its filter box. `Enter` goes back to the Gmail tab.
+  - `M-x version` shows the version of elecxmail.
+  - `C-g` now stops loading a whole mail with `.`. Fixed the key list disappearing when it was opened during that loading.
+  - Fixed an answer in the minibuffer still being carried out in an old tab after the extension was updated.
 - **1.3.1** (2026-12-25):
   - Fixed a draft with several `To:`, `Cc:` or `Bcc:` lines going only to the recipients of the last one. It now goes to all of them.
   - Fixed the subject being lost when an empty `Subject:` line was left below it. The last one that is not empty is used.
