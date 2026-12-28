@@ -196,5 +196,26 @@ function exmMinibuffer({ el, t, echo, mini, setMini, focus }) {
     });
   }
 
-  return { prompt, ask, hint };
+  // M-x: 名前で動かすコマンド (version は elecxmail の版。wl-version は Wanderlust での名前)
+  const showVersion = () => chrome.runtime?.id && echo(`elecxmail ${chrome.runtime.getManifest().version}`); // 拡張機能を更新した後の古いタブでは使えない
+  const EXTENDED = new Map([
+    ['version', showVersion],
+    ['wl-version', showVersion],
+  ]);
+  function executeCommand() {
+    prompt('M-x ', {
+      complete(v) {
+        const c = [...EXTENDED.keys()].filter((n) => n.startsWith(v.trim()));
+        return c.length === 1 ? { value: c[0] } : { value: v, hint: c.join('  ') };
+      },
+      onDone(v) {
+        if (!v) return;
+        const run = EXTENDED.get(v);
+        if (run) run();
+        else echo(t('noCommand', v), 'exm-warn');
+      },
+    });
+  }
+
+  return { prompt, ask, hint, executeCommand };
 }

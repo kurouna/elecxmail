@@ -116,5 +116,83 @@ const exmHtml = (() => {
     }
   }
 
-  return { linkify, tidyBody, isRich, cleanHtml, htmlToText, fullUrl };
+  // 添付を開く・保存する URL (Gmail の view=att) だけを通す。違えば ''
+  function partUrl(href, disp = '') {
+    if (!href) return '';
+    try {
+      const u = new URL(href, location.href);
+      if (u.origin !== location.origin || u.searchParams.get('view') !== 'att' || !['safe', 'inline'].includes(u.searchParams.get('disp'))) return '';
+      if (disp) u.searchParams.set('disp', disp);
+      return u.href;
+    } catch {
+      return '';
+    }
+  }
+
+  // ---------- 原文 (Gmail の「原文を表示」のページ) ----------
+
+  // ページの HTML (途中まででもよい) から、原文を取り出す。まだ原文の欄がなければ null
+  const RAW_PRE = /<pre\b[^>]*\bid="?raw_message_text"?[^>]*>\n?/;
+  const ENTITY = { lt: '<', gt: '>', quot: '"', amp: '&', apos: "'" };
+  function rawText(page) {
+    const m = RAW_PRE.exec(page);
+    if (!m) return null;
+    const from = m.index + m[0].length;
+    const end = page.indexOf('</pre>', from);
+    return page
+      .slice(from, end < 0 ? undefined : end)
+      .replace(/\r\n?/g, '\n')
+      .replace(/&(?:(lt|gt|quot|amp|apos)|#(\d{1,7})|#x([0-9a-f]{1,6}));/gi, (s, name, dec, hex) => {
+        if (name) return ENTITY[name.toLowerCase()];
+        const n = dec ? Number(dec) : parseInt(hex, 16);
+        return n <= 0x10ffff ? String.fromCodePoint(n) : s;
+      });
+  }
+
+  // 原文のヘッダを [[名前, 値], ...] にする。折り返した行はつなぐ。空行の後 (本文) は見ない
+  function parseHeaders(raw) {
+    const out = [];
+    for (const line of raw.replace(/\r\n?/g, '\n').split('\n')) {
+      if (!line) break;
+      const m = /^([\x21-\x39\x3b-\x7e]+):[ \t]*(.*)$/.exec(line);
+      if (/^[ \t]/.test(line) && out.length) out.at(-1)[1] = `${out.at(-1)[1]} ${line.trim()}`.trim();
+      else if (m) out.push([m[1], m[2].trimEnd()]);
+    }
+    return out;
+  }
+
+  // ヘッダの符号化語 (RFC 2047) を文字にする。1 文字が 2 つの語に分かれることがあるので、同じ文字コードの続く語は、バイト列をつないでから読む。
+  // 知らない文字コードや壊れたものは、そのまま残す。制御文字と文字の向きを変える文字は空白にする (ほかのヘッダに見せかけられないように)
+  const WORD = /=\?([\w-]+)(?:\*[\w-]*)?\?([bq])\?([^?\s]*)\?=/gi;
+  const wordBytes = (enc, text) => {
+    const bin = /b/i.test(enc) ? atob(text) : text.replace(/_/g, ' ').replace(/=([0-9a-f]{2})/gi, (_, x) => String.fromCharCode(parseInt(x, 16)));
+    return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  };
+  function decodeWords(text) {
+    const run = new RegExp(`${WORD.source}(?:\\s+${WORD.source})*`, 'gi');
+    return text
+      .replace(run, (all) => {
+        try {
+          const groups = [];
+          for (const [, cs, enc, body] of all.matchAll(WORD)) {
+            const charset = cs.toLowerCase();
+            if (groups.at(-1)?.charset !== charset) groups.push({ charset, bytes: [] });
+            groups.at(-1).bytes.push(...wordBytes(enc, body));
+          }
+          return groups
+            .map(({ charset, bytes }) => {
+              // ISO-2022-JP の語は、どれも ASCII に戻して終わる。すぐ次の切り替えが続くと TextDecoder が化かすので、除く
+              const bin = String.fromCharCode(...bytes);
+              const one = charset === 'iso-2022-jp' ? bin.replace(/\x1b\([BJ](?=\x1b[($])/g, '') : bin;
+              return new TextDecoder(charset).decode(Uint8Array.from(one, (c) => c.charCodeAt(0)));
+            })
+            .join('');
+        } catch {
+          return all;
+        }
+      })
+      .replace(/[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]+/g, ' ');
+  }
+
+  return { linkify, tidyBody, isRich, cleanHtml, htmlToText, fullUrl, partUrl, rawText, parseHeaders, decodeWords };
 })();

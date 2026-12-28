@@ -1,6 +1,7 @@
 // Gmail の画面 (フォルダ、一覧、開いているメール) を読む。読むだけで、Gmail の操作はしない。端末風の画面の状態は使わない。
 const exmGmail = (() => {
   const { shown, firstShown, pad2, oneLine, EMOJI, textOf, visibleLines } = exmDom;
+  const { partUrl } = exmHtml;
 
   // Gmail の表示言語で変わる文言 (日本語と英語)
   const LABEL = {
@@ -22,6 +23,7 @@ const exmGmail = (() => {
     save: ['保存', 'Save'],
     cancel: ['キャンセル', 'Cancel'],
     create: ['作成', 'Create'],
+    forwardAttached: ['添付ファイルとして転送', 'Forward as attachment'],
   };
   const labelOf = (el) => (el.getAttribute('data-tooltip') || el.getAttribute('aria-label') || el.textContent || '').trim();
   const isLabel = (el, key) => LABEL[key].includes(labelOf(el));
@@ -190,17 +192,59 @@ const exmGmail = (() => {
     }
   };
 
-  // 受信したメールの添付 [{ name, type, size }]。Gmail が本文の後ろに並べたもの (.aZo) を読むだけで、ダウンロードはしない。
-  // 種類は download_url (「種類:名前:URL」。後から付くことがある) から取る。属性がなければ名前と大きさだけ
+  // 受信したメールの添付 [{ name, type, size, save, open, el }]。Gmail が本文の後ろに並べたもの (.aZo) を読む。
+  // 種類は download_url (「種類:名前:URL」。後から付くことがある) から取る。属性がなければ名前と大きさだけ。
+  // save は保存する URL、open は表示する URL (なければ '')、el は Gmail の要素 (downloadButton で使う)
   function receivedFiles(li) {
     return [...li.querySelectorAll('.aZo')]
       .filter((e) => !e.closest('.a3s'))
       .map((e) => {
-        const [, type = '', name = ''] = (e.getAttribute('download_url') || '').match(/^([^:]*):(.*?):https?:\/\//) || [];
-        return { name: oneLine(e.querySelector('.aV3')) || unescapeName(name), type, size: oneLine(e.querySelector('.aYp')) };
+        const [, type = '', name = '', url = ''] = (e.getAttribute('download_url') || '').match(/^([^:]*):(.*?):(https?:\/\/.*)$/) || [];
+        const save = partUrl(url);
+        // テキストなどは、開くリンクも disp=safe (保存になる) なので、inline に替える
+        const open = partUrl(e.querySelector('a.aQy')?.href, 'inline') || partUrl(save, 'inline');
+        return { name: oneLine(e.querySelector('.aV3')) || unescapeName(name), type, size: oneLine(e.querySelector('.aYp')), save, open, el: e };
       })
       .filter((f) => f.name);
   }
+  // 添付のダウンロードのボタン (「添付ファイル … をダウンロード」「Download attachment …」)
+  const downloadButton = (el) => [...el.querySelectorAll('button, [role="button"]')].find((b) => /^Download |をダウンロード$/.test(labelOf(b))) || null;
 
-  return { LABEL, labelOf, isLabel, labelStarts, parseHash, folderName, seenTotals, readFolders, headerDate, pagerNums, visibleRowEls, rowIds, bodyText, readRow, findRowEl, rowShown, movedRow, threadIs, receivedFiles };
+  // メールの原文のページ (Gmail の「原文を表示」) に要る ID。[data-message-id] の「#msg-f:数字」か「#msg-a:r数字」から取る
+  function permId(li) {
+    const e = li.matches('[data-message-id]') ? li : li.querySelector('[data-message-id]');
+    return /^#?(msg-[af]:[\w-]+)$/.exec(e?.getAttribute('data-message-id') || '')?.[1] || '';
+  }
+  // 原文のページの URL。ik (利用者ごとの値) は、Gmail のページの script か、添付の URL から取る。本文の中は見ない。なければ ''
+  let ik = '';
+  function originalUrl(id) {
+    if (!id) return '';
+    if (!ik) {
+      const text = [...document.scripts].find((s) => !s.src && s.textContent.includes('GM_ID_KEY'))?.textContent || '';
+      const urls = [...document.querySelectorAll('[download_url]')].filter((e) => !e.closest('.a3s')).map((e) => partUrl(e.getAttribute('download_url').match(/https?:\/\/.*$/)?.[0]));
+      const found = [/GM_ID_KEY\s*=\s*['"]([^'"]+)['"]/.exec(text)?.[1], ...urls.filter(Boolean).map((u) => new URL(u).searchParams.get('ik'))];
+      ik = found.find((x) => /^[0-9a-f]{6,20}$/.test(x || '')) || '';
+    }
+    return ik && `${location.origin}${location.pathname}?${new URLSearchParams({ ik, view: 'om', permmsgid: id })}`;
+  }
+
+  // メールの宛先 (.g2)。Gmail は To と Cc と Bcc を区別せずに並べる
+  const recipientEls = (li) => [...li.querySelectorAll('.g2[email]')];
+  const mailOf = (el) => el.getAttribute('email').trim().toLowerCase();
+
+  // 「詳細を表示」(.ajy) の表 (tr.ajv) から、宛先を { to, cc, bcc } (アドレスの Set) に分ける。
+  // 見出しは、日本語の画面で「To:」「Cc:」、英語の画面で「to:」「cc:」(実際の Gmail で確かめた)。
+  // 上の宛先と過不足なく合わなければ、分けずに null を返す
+  function readRecipients(li) {
+    const out = { to: new Set(), cc: new Set(), bcc: new Set() };
+    for (const tr of li.querySelectorAll('tr.ajv')) {
+      const key = (tr.children[0]?.textContent || '').trim().replace(/\s*[:\uff1a]$/, '').toLowerCase();
+      if (Object.hasOwn(out, key)) for (const e of tr.querySelectorAll('[email]')) out[key].add(mailOf(e));
+    }
+    const all = new Set(recipientEls(li).map(mailOf));
+    const split = new Set([...out.to, ...out.cc, ...out.bcc]);
+    return all.size === split.size && [...all].every((a) => split.has(a)) ? out : null;
+  }
+
+  return { recipientEls, mailOf, readRecipients, LABEL, labelOf, isLabel, labelStarts, parseHash, folderName, seenTotals, readFolders, headerDate, pagerNums, visibleRowEls, rowIds, bodyText, readRow, findRowEl, rowShown, movedRow, threadIs, receivedFiles, downloadButton, permId, originalUrl };
 })();

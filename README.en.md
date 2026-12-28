@@ -72,6 +72,7 @@ These are the keys for the mail list and messages. For drafts, see [Drafts](#dra
 | `m d` `m o` `m O` `m e` `m z` | Turn `*` lines into `d` / `o` / `O` / `e` / `z` |
 | `m !` / `m R` / `m $` | Mark `*` lines as unread / as read / star them right away (`C-u m $` removes the stars) |
 | `m ?` | Mark lines with `*` whose sender or subject has the words you type (this page only; all words must match) |
+| `m f` | Forward the `*` lines in one message (Gmail's "Forward as attachment"; one `.eml` for each line) |
 | `m a` / `m u` | Mark all lines with `*` / remove all marks |
 | `!` | Toggle read / unread (the mail on the screen stays readable) |
 | `R` | Mark as read |
@@ -81,11 +82,15 @@ These are the keys for the mail list and messages. For drafts, see [Drafts](#dra
 | `E` | Expand all messages in the thread (in `%drafts`, go on writing the saved draft) |
 | `M` | Switch between HTML and plain text |
 | `.` | Show the whole of a long message that Gmail clipped |
+| `H` | Toggle all headers and the usual ones. Moving to another mail goes back to the usual ones |
+| `,` | Show the raw message; `q` or `,` goes back. In a thread, the last open mail (`C-u 2 ,` is the second from the top) |
+| `y` / `v` | Save an attachment / open it in a new tab. With two or more, it asks for the number (`a` saves all with `y`; `C-u 2 y` takes the second without asking) |
 | `s` | Refresh |
 | `C-u` | Give the next command an argument (`C-u a` / `C-u A` reply to all, `C-u 3 j` moves down 3 lines, `C-u 5 Enter` scrolls the message 5 lines; `C-u` alone is 4) |
 | `?` | Show the keys |
 | `C-?` | Keep the keys open in a separate window (press again to close) |
 | `` ` `` / `Q` | Hide the terminal screen (`` ` `` shows it again) |
+| `M-x` | Run a command by name (`Tab` completes). `M-x version` (`M-x wl-version`) shows the elecxmail version. Works in drafts too |
 | `C-c o` | Open the options (`C-c` copies when text is selected) |
 | `C-O` | Hide the terminal screen and open the Gmail settings (Ctrl+Shift+O; leaving the settings, with Cancel for example, brings the terminal screen back. Chrome also uses this key for the Bookmark Manager; while the terminal screen is shown, `C-O` wins) |
 | `C-x }` `C-x {` | Make the current pane wider / narrower |
@@ -103,11 +108,13 @@ To put mail in the trash back in the inbox, press `o` in `%trash`, answer `%inbo
 
 `F` shows the cursor line's labels in the minibuffer, comma-separated (like `Work, Travel`). Edit them and press Enter: each difference is added or removed one at a time and confirmed (no mark is used; the change is applied at once). `Tab` completes the name after the last comma from all labels, collapsed ones included. As with `o`, a name may start with `%` (`%Travel`). For a name that is not a label, you are asked whether to create it (undo does not remove a created label). If creating fails, `F` stops there and removes nothing. Only removing every label asks first. Categories (Social, Updates and so on) are neither shown nor changed. Labels whose names contain a comma cannot be edited and are kept. Removing the label you are viewing takes the line out of the list (Gmail stays on the list even if the thread was open). When a change fails or `C-g` stops it, the echo area lists what was done and what was not.
 
-The message header shows the thread's labels as `X-Gmail-Labels: Work, Travel` (the inbox and categories are left out).
+The message header shows `From:`, `To:`, `Cc:`, `Subject:` and `Date:`. For mail with two or more recipients, `Cc:` (and `Bcc:`) is read from Gmail's "Show details", which is opened behind the screen and closed at once when you pause typing (until then everyone is in `To:`). If it cannot be read, everyone is shown in `To:`.
+
+The thread's labels are shown as `X-Gmail-Labels: Work, Travel` (the inbox and categories are left out).
 
 `x` deletes (`d` and `o %trash`) and archives two or more mails with one operation each, so `C-/` brings them back together. The summary is updated once, when everything is done.
 
-Deleting and archiving several mails, refiling to a label, `o %inbox` in the trash, `e` in a label view, `O` and `F` check the rows in Gmail and use the toolbar. Rows you had checked in Gmail before `x` are unchecked.
+Deleting and archiving several mails, refiling to a label, `o %inbox` in the trash, `e` in a label view, `O`, `F` and `m f` check the rows in Gmail and use the toolbar. Rows you had checked in Gmail before `x` are unchecked.
 
 Archiving (`e` and `o %all`) works in `%inbox` and its category tabs. In a label view (`%Work` and so on) it removes that label, like refiling from `%Work` to `%all` in Wanderlust. It does not work in other lists, because archived rows stay there and success cannot be checked. In `%trash`, `%spam`, `%drafts` and searches with `in:trash`, `in:anywhere` and the like, the row's delete button may delete forever, so `d` and `o` marks are refused there (except `o %inbox` in `%trash`, which restores to the inbox). `x` also checks that the button it presses says Delete or Archive. `C-g` stops the rest of `x`.
 
@@ -129,7 +136,7 @@ Full-width digits work too. `Tab` shows how the input is read (like `12/24(Thu) 
 - Summary lines follow Wanderlust's default format (`%n%T%P%M/%D(%W)%h:%m [%17(%c %f%)] %s`). After the number come the temporary mark (`d` `o` `*`) and the persistent mark (`$` starred, `U` unread). A thread with several messages shows the rest as `+2:` before the sender.
 - The summary mode line looks like `elecxmail: %inbox {T}(0/3/1284)`. `{T}` means threads and `{S}` single messages. The numbers are new/unread/all; Gmail has no "new", so the first is 0.
 - Folder lines also show `%inbox:0/3/1284` (new/unread/all). The total is known only for the open folder and for drafts and scheduled mail, where Gmail shows it. Other folders keep the number from when you last opened them, until you open them again, and show `*` if you have not opened them yet (reloading Gmail brings `*` back).
-- Mail with attachments has `@` in the summary. When you open it, the header shows the count as `X-Gmail-Attachments: 2`, and each file is listed after the body with its name, type and size, like `[1 report.pdf <application/pdf> 120 KB]`. To open or save them, go back to Gmail with `` ` ``. The files of a collapsed message are not listed until you open it.
+- Mail with attachments has `@` in the summary. When you open it, the header shows the count as `X-Gmail-Attachments: 2`, and each file is listed after the body with its name, type and size, like `[1 report.pdf <application/pdf> 120 KB]`. Click the line or press `v` to open a file, and press `y` to save it. Types the browser cannot show are downloaded with `v` too. When you save several with `a`, Chrome may ask to allow multiple downloads. The files of a collapsed message are not listed until you open it.
 
 Right after `C-x }` and friends, `}` `{` `^` repeat without `C-x` (like Emacs repeat-mode). You can also drag the border lines between panes, and double-click a border to reset it. The sizes are saved in the options.
 
@@ -322,7 +329,7 @@ Start your screen recording, then click the window to start (about 70 seconds). 
 
 - The extension depends on how the Gmail page is built (class names and so on), so a Gmail update may break some actions.
 - HTML mail is a copy of the body Gmail displays. Gmail's buttons inside the body (such as "…" to show trimmed quotes) do not work there; press `` ` `` to use them in Gmail.
-- Gmail clips long messages and shows a "View entire message" link. Press `.` or click that link to load the linked page (Gmail's print view) and show the whole message. Only then does the extension load a page from Gmail (mail.google.com).
+- Gmail clips long messages and shows a "View entire message" link. Press `.` or click that link to load the linked page (Gmail's print view) and show the whole message. `H` and `,` load Gmail's "Show original" page. These three keys are the only times the extension loads a page from Gmail (mail.google.com).
 - Mail without formatting is shown as terminal text even in the HTML view.
 - The summary lists only the page Gmail shows (usually 50 conversations). Press `]` for the next page.
 

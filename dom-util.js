@@ -21,6 +21,16 @@ const exmDom = (() => {
     }
   }
 
+  // 座標のない press() (いつも 0,0) では動かないものを、その中央の座標で押す (実際の Gmail で確かめた)。
+  // メニューの項目 (Gmail は、メニューを開いたときと同じ座標の mouseup を無視する) と、添付のダウンロードのボタン
+  function pressAt(el) {
+    const r = el.getBoundingClientRect();
+    const at = { clientX: Math.round(r.left + r.width / 2) || 1, clientY: Math.round(r.top + r.height / 2) || 1 };
+    for (const type of ['mouseover', 'mousedown', 'mouseup', 'click']) {
+      el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window, button: 0, detail: type === 'click' ? 1 : 0, ...at }));
+    }
+  }
+
   // 欄に書き込んで、Gmail に読ませる (欄を離れたときに Gmail が値を確かめる)
   function setField(input, value) {
     input.focus();
@@ -163,5 +173,5 @@ const exmDom = (() => {
     return lines;
   }
 
-  return { h, shown, firstShown, press, setField, fit, width, pad2, oneLine, leafTexts, EMOJI, textOf, visibleLines };
+  return { h, shown, firstShown, press, pressAt, setField, fit, width, pad2, oneLine, leafTexts, EMOJI, textOf, visibleLines };
 })();

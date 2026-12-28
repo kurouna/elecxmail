@@ -8,9 +8,9 @@
 
   // 画面の状態を使わない部品 (それぞれのファイルにある)
   const { parseWhen, whenText, gmailDateText, gmailTimeText } = exmWhen;
-  const { h, shown, firstShown, press, setField, fit, width, pad2, leafTexts, textOf } = exmDom;
-  const { linkify, tidyBody, isRich, cleanHtml, htmlToText, fullUrl } = exmHtml;
-  const { LABEL, labelOf, isLabel, labelStarts, parseHash, folderName, seenTotals, readFolders, headerDate, pagerNums, visibleRowEls, rowIds, bodyText, readRow, findRowEl, rowShown, movedRow, threadIs, receivedFiles } = exmGmail;
+  const { h, shown, firstShown, press, pressAt, setField, fit, width, pad2, leafTexts, textOf } = exmDom;
+  const { linkify, tidyBody, isRich, cleanHtml, htmlToText, fullUrl, rawText, parseHeaders, decodeWords } = exmHtml;
+  const { LABEL, labelOf, isLabel, labelStarts, parseHash, folderName, seenTotals, readFolders, headerDate, pagerNums, visibleRowEls, rowIds, bodyText, readRow, findRowEl, rowShown, movedRow, threadIs, receivedFiles, downloadButton, permId, originalUrl, recipientEls, mailOf, readRecipients } = exmGmail;
   const { editors, findUp, composeRoot, chipAddrs, chipsOf, attachedSize, chipName, chipSize, readCompose, editorText, lostImages, setBody, near, draftMismatch } = exmCompose;
 
   const html = document.documentElement;
@@ -116,20 +116,96 @@
   // 聞いている間に一覧が変わっても取り違えないように、行 r を覚える (targetId と backToRow で、今の行を探す)
   const rowRef = (r) => ({ id: r.id, tid: r.tid, known: new Set(state.rows.map((x) => x.id)) });
 
+  // 開いているスレッドのメールの要素と、メールの ID
+  function threadItems(h2) {
+    const scope = h2.closest('[role="main"]') || document;
+    return [...scope.querySelectorAll('.hx [role="listitem"]')].filter(shown);
+  }
+  const messageId = (li) => (li.matches('[data-legacy-message-id]') ? li : li.querySelector('[data-legacy-message-id]'))?.getAttribute('data-legacy-message-id') || '';
+
+  // To と Cc と Bcc の区別は「詳細を表示」の表にしかないので、宛先が 2 人以上のメールでは、開いて読み、すぐ閉じる。
+  // うまくいかなければ null を覚え、今までどおり全員を To に出す (同じメールでは押し直さない)。
+  // 開閉には 1 秒ほどかかり、その間は画面が止まる (実際の Gmail で測った)。そこで本文を先に出し、キー操作が止まってから 1 通ずつ読む
+  const recipients = new Map(); // メールの ID → { to, cc, bcc } か null
+  const DETAILS_IDLE = 300; // キー操作が止まってから読むまでの時間
+  const DETAILS_WAIT = 500; // すぐに開かなかったとき、もう一度だけ見るまでの時間
+  let detailsTimer = 0;
+  let lastKeyAt = 0;
+  const hasDetails = (li) => !!li.querySelector('tr.ajv');
+  const detailsShown = (li) => [...li.querySelectorAll('tr.ajv')].some(shown);
+  // click だけを送る。表が出ているときの mousedown は表を閉じ、続く click でまた開いてしまう (実際の Gmail で確かめた)。フォーカスが移ったら戻す
+  function toggleDetails(button) {
+    const before = document.activeElement;
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, button: 0 }));
+    const now = document.activeElement;
+    if (now === before) return;
+    if (!before || before === document.body) now?.blur();
+    else before.focus({ preventScroll: true });
+  }
+  function readDetails(li) {
+    try {
+      return readRecipients(li);
+    } catch {
+      return null; // Gmail の作りが変わったとき。分けずに出す
+    }
+  }
+  // 開いた表を読んで閉じる。閉じなければ使わない
+  function takeDetails(li, button) {
+    const found = readDetails(li);
+    toggleDetails(button);
+    return detailsShown(li) ? null : found;
+  }
+  // まだ読んでいないメール (宛先が 2 人以上) の要素
+  function unreadDetails() {
+    const h2 = firstShown('h2.hP');
+    return h2 && threadItems(h2).find((li) => messageId(li) && !recipients.has(messageId(li)) && li.querySelector('.ajy') && new Set(recipientEls(li).map(mailOf)).size > 1);
+  }
+  function planDetails() {
+    if (!detailsTimer && unreadDetails()) detailsTimer = setTimeout(learnDetails, DETAILS_IDLE);
+  }
+  function learnDetails() {
+    detailsTimer = 0;
+    if (!alive() || !state.on || state.view !== 'message') return;
+    if (tabBusy() || Date.now() - lastKeyAt < DETAILS_IDLE) return planDetails();
+    const li = unreadDetails();
+    if (!li) return;
+    const id = messageId(li);
+    const button = li.querySelector('.ajy');
+    recipients.set(id, null);
+    // 前に開いた表が残っていれば、押さずに読む (Gmail の画面で開いてあるものは、閉じない)
+    if (hasDetails(li)) recipients.set(id, readDetails(li));
+    else {
+      toggleDetails(button);
+      if (hasDetails(li)) recipients.set(id, takeDetails(li, button));
+      else {
+        setTimeout(() => {
+          if (!alive() || tabBusy() || !li.isConnected || !detailsShown(li)) return; // 入力中などは、フォーカスを動かさないように何もしない
+          recipients.set(id, takeDetails(li, button));
+          refresh();
+        }, DETAILS_WAIT);
+      }
+    }
+    refresh(); // 次のメールがあれば、続けて読む
+  }
+
   // いま開いているスレッド。各メールの差出人・宛先・日時と、開いているメールの本文
   function readThread() {
     const h2 = firstShown('h2.hP');
     if (!h2) return null;
-    const scope = h2.closest('[role="main"]') || document;
-    const items = [...scope.querySelectorAll('.hx [role="listitem"]')].filter(shown);
-    const messages = items.map((li) => {
+    const messages = threadItems(h2).map((li) => {
       const from = li.querySelector('.gD[email]');
       const body = li.querySelector('.a3s');
-      const to = [...li.querySelectorAll('.g2[email]')].map((e) => {
-        const name = (e.getAttribute('name') || e.textContent || '').trim();
-        const mail = e.getAttribute('email');
-        return name && name !== mail ? `${name} <${mail}>` : mail;
-      });
+      const id = messageId(li);
+      const people = recipientEls(li);
+      const known = recipients.get(id);
+      const addrs = (only) => {
+        const list = people.filter((e) => !only || only.has(mailOf(e))).map((e) => {
+          const name = (e.getAttribute('name') || e.textContent || '').trim();
+          const mail = e.getAttribute('email');
+          return name && name !== mail ? `${name} <${mail}>` : mail;
+        });
+        return [...new Set(list)].join(', ');
+      };
       // Gmail が長いメールを途中で切ったときの「メッセージ全体を表示」のリンク。全体を読み込んであれば、そちらを使う
       const open = !!body && shown(body);
       const iX = open ? li.querySelector('.iX') : null;
@@ -139,11 +215,14 @@
       // 文字の表示では、Gmail の「[メッセージの一部が表示されています] メッセージ全体を表示」(押せない) を除く。代わりに案内を出す
       if (text && iX) text = text.replace(bodyText(iX).trim(), '').trimEnd();
       return {
-        id: (li.matches('[data-legacy-message-id]') ? li : li.querySelector('[data-legacy-message-id]'))?.getAttribute('data-legacy-message-id') || '',
+        id,
+        perm: permId(li), // 原文を読むための ID
         clip,
         full: !!full,
         from: from ? `${from.getAttribute('name') || from.textContent.trim()} <${from.getAttribute('email')}>` : '',
-        to: [...new Set(to)].join(', '),
+        to: addrs(known?.to),
+        cc: known ? addrs(known.cc) : '',
+        bcc: known ? addrs(known.bcc) : '',
         date: li.querySelector('.g3[title]')?.getAttribute('title') || '',
         body: text,
         el: open ? body : null, // HTML で表示するときに複製する本文の要素
@@ -215,6 +294,7 @@
     mini: null, // ミニバッファで入力中なら、その入力のしるし
     pending: null, // 「…を開いています...」のように、終わったら「完了」を付ける表示 { text, done(), until }
     thread: null, // メッセージ欄に出しているスレッド (readThread の結果)
+    source: null, // H と , の表示 { key: 出しているスレッド (sourceKey), headers: 全ヘッダを出すか, raw: 原文 { id, text, cut, top } か null }
     full: new Map(), // 途中で切られたメールの全体 (「メッセージ全体を表示」のリンク → { el, text })
     opening: false, // 作成ウィンドウを開いている途中
     resizeRepeat: false, // 欄の大きさを変えた直後 ({ } ^ を続けて押せる)
@@ -739,13 +819,26 @@
     const top = buf.scrollTop;
     const lines = [];
     state.htmlShown = false;
+    const raw = state.source?.raw;
+    if (raw) {
+      buf.replaceChildren(h('div', { class: 'exm-raw' }, raw.text), ...(raw.cut ? [h('div', { class: 'exm-dim' }, t('rawCut'))] : []));
+      buf.scrollTop = keepScroll ? top : 0;
+      return;
+    }
+    let part = 0; // 添付の番号は、スレッド全体で通しにする (y と v で選ぶ)
     const header = (k, v) => v && lines.push(h('div', { class: 'exm-hdr' }, span('exm-hk', `${k}: `), span('exm-hv', v)));
     th.messages.forEach((m, i) => {
       if (i) lines.push(h('div', { class: 'exm-sep' }, '─'.repeat(60)));
-      header('From', m.from);
-      header('To', m.to);
-      header('Subject', th.subject);
-      header('Date', headerDate(m.date));
+      const all = state.source?.headers && m.body != null && fullHeaders.get(m.id);
+      if (all) all.forEach(([k, v]) => header(k, v));
+      else {
+        header('From', m.from);
+        header('To', m.to);
+        header('Cc', m.cc);
+        header('Bcc', m.bcc);
+        header('Subject', th.subject);
+        header('Date', headerDate(m.date));
+      }
       if (!i && th.labels?.length) header('X-Gmail-Labels', th.labels.join(', '));
       if (m.files.length) header('X-Gmail-Attachments', String(m.files.length));
       if (m.body == null) {
@@ -766,11 +859,200 @@
       if (m.clip && !m.full) lines.push(h('div', { class: 'exm-dim' }, t('clippedHint')));
       // 添付は、Wanderlust (SEMI) のパートのボタンと同じ形で、本文の後ろに並べる
       if (m.files.length) lines.push(h('div', { class: 'exm-blank' }, ' '));
-      m.files.forEach((f, n) => lines.push(h('div', { class: 'exm-part', title: t('partHint') }, `[${n + 1} ${f.name}${f.type && ` <${f.type}>`}${f.size && ` ${f.size}`}]`)));
+      for (const f of m.files) {
+        const text = `[${++part} ${f.name}${f.type && ` <${f.type}>`}${f.size && ` ${f.size}`}]`;
+        lines.push(h('div', { class: 'exm-part', title: t('partHint') }, f.open ? h('a', { href: f.open, target: '_blank', rel: 'noopener noreferrer' }, text) : text));
+      }
     });
     buf.replaceChildren(...lines);
     // 同じスレッドを描き直すとき (本文の読み込みが進んだときなど) は、読んでいる位置を変えない
     buf.scrollTop = keepScroll ? top : 0;
+  }
+
+  // ---------- 受信した添付 (y: 保存する、v: 開く) ----------
+
+  // メッセージ欄に出しているメール。メールを出していないときと、次のメールを開いている途中 (前のメールが残っている) は null
+  const readyThread = () => (state.view === 'message' && !state.loadingId && paneThread()) || null;
+  const sourceKey = (th) => [state.shownId, listHash(), th.tid, th.messages[0]?.id].join('\n');
+  // 新しいタブで開く (キーを押してすぐに呼ぶ。待つと、ブラウザがポップアップとして止める)
+  const openTab = (href) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }).click();
+
+  // 番号 arg (なければ、1 つだけならそれ、いくつもあれば聞く) の添付で act(ファイルの配列) を行う。all: 「a」ですべてを選べる。
+  // 番号は、聞き始めたときのもの。聞いている間にほかのメールへ移ったら、何もしない
+  function withPart(arg, act, { need, label, all = false }) {
+    const th = readyThread();
+    if (!th) return echo(t('threadNotOpen'), 'exm-warn');
+    const files = th.messages.flatMap((m) => m.files);
+    if (!files.length) return echo(t('noParts'), 'exm-warn');
+    const pick = (v) => {
+      const got = all && v === 'a' ? files.filter((f) => f[need]) : /^\d+$/.test(v) && files[v - 1] ? [files[v - 1]] : [];
+      if (!got.length) return echo(t('noSuchPart', v), 'exm-warn');
+      const bad = got.find((f) => !f[need]);
+      if (bad) return echo(t('noPartUrl', bad.name), 'exm-warn');
+      act(got);
+    };
+    if (arg != null) return pick(String(arg));
+    if (files.length === 1) return pick('1');
+    const key = sourceKey(th);
+    prompt(t(label, String(files.length)), {
+      onDone(v) {
+        const now = readyThread();
+        if (!now || sourceKey(now) !== key) return echo(t('threadNotOpen'), 'exm-warn');
+        if (v) pick(v.normalize('NFKC').toLowerCase());
+      },
+    });
+  }
+
+  // 保存は、Gmail の添付のダウンロードのボタンを押す。ボタンがなければ (! で Gmail が閉じた後など)、保存の URL を新しいタブで開く
+  // (ダウンロードになると、ブラウザがタブを閉じる。Gmail のタブで開くと、ログインの画面などに移ってしまうことがある)。
+  // いくつもあるときは間を空ける (続けて始めると、ブラウザが落とすことがある)。保存できたかは分からないので、始めたことだけを知らせる
+  async function saveParts(files) {
+    const button = (f) => shown(f.el) && downloadButton(f.el);
+    // 新しいタブは、キーを 1 回押すごとに 1 つしか開けない
+    if (files.length > 1 && !files.every(button)) return echo(t('saveOneByOne'), 'exm-warn');
+    echo(t('savingParts', String(files.length), files.map((f) => f.name).join(', ')));
+    for (const [i, f] of files.entries()) {
+      if (i) await sleep(500);
+      if (!alive()) return;
+      const btn = button(f);
+      if (btn) pressAt(btn);
+      else if (files.length === 1) openTab(f.save);
+    }
+  }
+  const savePart = (arg) => withPart(arg, saveParts, { need: 'save', label: 'promptSavePart', all: true });
+  const viewPart = (arg) => withPart(arg, ([f]) => openTab(f.open), { need: 'open', label: 'promptViewPart' });
+
+  // ---------- 全ヘッダ (H) と原文 (,) ----------
+  //  Gmail の「原文を表示」のページを、キーを押したときだけ読む。設計は docs/received-mail-design.md
+
+  const RAW_MAX = 1000000; // 原文を出す長さ
+  const fullHeaders = new Map(); // メールの ID → [[名前, 値], ...] (復号したもの)
+  let sourceLoad = null; // 読み込んでいる途中なら、その AbortController (C-g で止める)
+
+  // 原文を、headOnly ならヘッダの終わりまで、そうでなければ RAW_MAX まで読む。大きな添付があっても、残りは読まずに切る。
+  // 返すのは { text, cut }。読めなければ null
+  async function loadOriginal(url, ctl, headOnly) {
+    const stop = new AbortController(); // この 1 通だけを切る
+    const signal = AbortSignal.any([ctl.signal, stop.signal]);
+    try {
+      const res = await fetch(url, { signal });
+      if (!res.ok || !res.body) return null;
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let page = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (value) page += value;
+        const at = page.search(/<pre\b[^>]*raw_message_text/);
+        const body = at < 0 ? '' : page.slice(at);
+        const ended = done || body.includes('</pre>');
+        const enough = page.length > RAW_MAX * 2 || body.length > RAW_MAX || (headOnly && /\n\r?\n/.test(body)); // 欄がないページも、読み続けない
+        if (!ended && !enough) continue;
+        const text = rawText(page);
+        return text && { text: text.slice(0, RAW_MAX), cut: !ended || text.length > RAW_MAX };
+      }
+    } catch {
+      return null;
+    } finally {
+      stop.abort();
+    }
+  }
+
+  // 出しているメールの原文を読む間、二重に始めないようにし、済んだときに同じメールを出していれば show(結果) を呼ぶ
+  async function withOriginal(th, load, show) {
+    if (sourceLoad) return echo(t('loadingOriginal'));
+    const key = sourceKey(th);
+    const ctl = (sourceLoad = new AbortController());
+    const timer = setTimeout(() => ctl.abort(), 20000);
+    echo(t('loadingOriginal'));
+    let got = null;
+    try {
+      got = await load(ctl);
+    } finally {
+      clearTimeout(timer);
+      sourceLoad = null;
+    }
+    if (ctl.quit || !alive() || !state.on) return;
+    const now = readyThread();
+    if (!now || sourceKey(now) !== key) return;
+    if (!got) return echo(t('originalFailed'), 'exm-warn');
+    show(got, key);
+    echo(t('loadingOriginal') + t('done'));
+  }
+
+  // 表示を変えて描き直す (読む位置は top)
+  function showSource(source, top = 0) {
+    state.source = source?.headers || source?.raw ? source : null;
+    state.threadKey = '';
+    refresh();
+    ui.message.buf.scrollTop = top;
+    renderMessageMode();
+  }
+
+  // H: 開いているメールの全ヘッダと、いつものヘッダを切り替える (Wanderlust と同じ)。ほかのメールへ移ると戻る
+  async function toggleAllHeaders() {
+    const th = readyThread();
+    if (!th) return echo(t('threadNotOpen'), 'exm-warn');
+    if (state.source?.raw) closeRaw();
+    if (state.source?.headers) return showSource(null);
+    const open = th.messages.filter((m) => m.body != null);
+    const todo = open.filter((m) => !fullHeaders.has(m.id));
+    const show = () => showSource({ key: sourceKey(th), headers: true, raw: null });
+    if (!todo.length) return show();
+    if (todo.some((m) => !originalUrl(m.perm))) return echo(t('noOriginal'), 'exm-warn');
+    await withOriginal(
+      th,
+      async (ctl) => {
+        let ok = true;
+        const queue = [...todo];
+        const work = async () => {
+          for (let m; ok && (m = queue.shift()); ) {
+            const got = await loadOriginal(originalUrl(m.perm), ctl, true);
+            const list = got ? parseHeaders(got.text) : [];
+            if (list.length) fullHeaders.set(m.id, list.map(([k, v]) => [k, decodeWords(v)]));
+            else ok = false;
+          }
+        };
+        await Promise.all([work(), work(), work()]);
+        // 覚えるのは 100 通まで (出しているスレッドのものは残す)
+        const keep = new Set(open.map((m) => m.id));
+        for (const id of [...fullHeaders.keys()]) if (fullHeaders.size > 100 && !keep.has(id)) fullHeaders.delete(id);
+        return ok;
+      },
+      show,
+    );
+  }
+
+  // ,: 開いているメールのうち最後のもの (C-u 2 , なら上から 2 通目) の原文を出す。もう一度押すか q で、読んでいた位置に戻る
+  async function toggleRaw(arg) {
+    if (closeRaw()) return;
+    const th = readyThread();
+    if (!th) return echo(t('threadNotOpen'), 'exm-warn');
+    const m = arg == null ? th.messages.findLast((x) => x.body != null) || th.messages.at(-1) : th.messages[arg - 1];
+    if (!m) return echo(t('noSuchMail', String(arg ?? '')), 'exm-warn');
+    const url = originalUrl(m.perm);
+    if (!url) return echo(t('noOriginal'), 'exm-warn');
+    await withOriginal(
+      th,
+      (ctl) => loadOriginal(url, ctl, false),
+      (got, key) => showSource({ key, headers: !!state.source?.headers, raw: { id: m.id, ...got, top: ui.message.buf.scrollTop } }),
+    );
+  }
+
+  // 原文を出していれば、メールに戻して真を返す
+  function closeRaw() {
+    const src = state.source;
+    if (state.view !== 'message' || !src?.raw) return false;
+    showSource({ ...src, raw: null }, src.raw.top);
+    return true;
+  }
+
+  // C-g: 原文の読み込みを止める
+  function quitCommand() {
+    if (sourceLoad) {
+      sourceLoad.quit = true;
+      sourceLoad.abort();
+    }
+    echo(t('quit'));
   }
 
   // M: HTML と文字の表示を切り替える (Wanderlust の M と同じく、表示のしかたを変えて出し直す)
@@ -858,7 +1140,7 @@
     // 専用ウィンドウの下書きは、メッセージ欄には出ないので、ここで知らせる
     const link = state.draft?.link;
     const note = link ? `  [${t(link.connected ? 'draftWindowMode' : 'draftWindowKept')}]` : '';
-    modeline(ui.message.mode, state.htmlShown ? 'Message HTML' : 'Message', (th ? `${th.subject}  ${pos}` : '') + note, false);
+    modeline(ui.message.mode, state.source?.raw ? 'Message Raw' : state.htmlShown ? 'Message HTML' : 'Message', (th ? `${th.subject}  ${pos}` : '') + note, false);
   }
 
   function modeline(el, mode, text, active, flag = '%%') {
@@ -951,8 +1233,11 @@
     }
 
     if (state.loadingId && threadIs(state.rows.find((r) => r.id === state.loadingId))) state.loadingId = '';
+    if (state.view === 'message') planDetails();
     const th = state.view === 'message' ? paneThread() : null;
-    const tkey = th ? th.subject + th.messages.map((m) => m.id + m.from + m.date + (m.body == null ? 'c' : m.body.length) + m.files.map((f) => `/${f.name}${f.type}${f.size}`).join('')).join('|') + `#${th.labels.join(',')}` : '';
+    if (state.view === 'message' && state.source && (!th || state.source.key !== sourceKey(th))) state.source = null; // ほかのメールへ移った
+    const src = state.source;
+    const tkey = th ? (src ? `${src.headers}/${src.raw?.id}|` : '') + th.subject + th.messages.map((m) => m.id + m.from + `${m.to}/${m.cc}/${m.bcc}` + m.date + (m.body == null ? 'c' : m.body.length) + m.files.map((f) => `/${f.name}${f.type}${f.size}${f.open}`).join('')).join('|') + `#${th.labels.join(',')}` : '';
     // メッセージ欄は、中身が変わったときだけ描き直す (描き直す側の操作は threadKey を空にする)。
     // 描き直すと HTML の複製や選んでいる文字が消えるので、欄の切り替えなどでは描き直さない
     if (state.view === 'message' && tkey !== state.threadKey) {
@@ -1677,27 +1962,35 @@
     return true;
   }
 
-  // 「その他」→「ラベルを付ける」のサブメニューを開いて返す。開けなければ理由の文言、C-g なら null
-  async function openLabelMenu() {
+  // ツールバーの「その他」のメニューを開いて { menu, old } を返す。開けなければ理由の文言、C-g なら null。
+  // 前に開いたまま残ったメニューは、先に閉じておく。「その他」のメニュー (has が真のもの) が Escape で閉じずに残っていれば、それを使う (old)。
+  // もう一度「その他」を押すと、開いている「その他」のメニューは閉じてしまう
+  async function openMoreMenu(has) {
     const more = firstShown('.G-atb [role="button"].nf');
     if (!more || !labelStarts(more, 'more')) return t('noButton');
-    const labelAs = (m) => [...m.querySelectorAll('[role="menuitem"].J-Ph')].find((i) => shown(i) && labelStarts(i, 'labelAs'));
-    // 前に開いたまま残ったメニューは、先に閉じておく。「その他」のメニューが Escape で閉じずに残っていれば、それを使う
-    // (もう一度「その他」を押すと、開いている「その他」のメニューは閉じてしまう)
     await closeMenu();
-    let moreMenu = openMenus().find(labelAs);
-    if (moreMenu) {
+    const old = openMenus().find(has);
+    if (old) return { menu: old, old: true };
+    const before = new Set(openMenus());
+    press(more);
+    const menu = await waitFor(() => newMenu(before), 3000);
+    return menu ? { menu, old: false } : state.cancel ? null : '';
+  }
+
+  // 「その他」→「ラベルを付ける」のサブメニューを開いて返す。開けなければ理由の文言、C-g なら null
+  async function openLabelMenu() {
+    const labelAs = (m) => [...m.querySelectorAll('[role="menuitem"].J-Ph')].find((i) => shown(i) && labelStarts(i, 'labelAs'));
+    // 「その他」のメニューが開いて、「ラベルを付ける」を探す (詳細なツールバーでは、ここにないことがある)
+    const got = await openMoreMenu(labelAs);
+    if (!got) return got === null ? null : t('noLabelMenu');
+    if (typeof got === 'string') return got;
+    const moreMenu = got.menu;
+    if (got.old) {
       // 残った「その他」では、同じ「ラベルを付ける」にカーソルを乗せ直してもサブメニューが開かない (実際の Gmail)。
       // いったんほかの項目に乗せてから乗せる
       const other = [...moreMenu.querySelectorAll('[role="menuitem"]')].find((i) => shown(i) && !labelStarts(i, 'labelAs'));
       other?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, view: window }));
-    } else {
-      const before = new Set(openMenus());
-      press(more);
-      // 「その他」のメニューが開いて、「ラベルを付ける」を探す (詳細なツールバーでは、ここにないことがある)
-      moreMenu = await waitFor(() => newMenu(before), 3000);
     }
-    if (!moreMenu) return state.cancel ? null : t('noLabelMenu');
     const opener = await waitFor(() => labelAs(moreMenu), 1000);
     if (!opener) return state.cancel ? null : t('noLabelMenu');
     // サブメニューは、カーソルを乗せると開く
@@ -3472,6 +3765,78 @@
     if (sb) press(sb);
   }
 
+  // m f: * の行をまとめて 1 通で転送する (Wanderlust と同じ)。チェックを入れて、ツールバーの「その他」→「添付ファイルとして転送」を選ぶ。
+  // メールは 1 行ごとに .eml で付く。分割表示でない Gmail では、一覧に戻って行い、下書きを開き終えてから元のメールに戻る
+  async function forwardTargets() {
+    if (state.busy) return echo(t('marksBusy'), 'exm-warn');
+    if (!hasTargets()) return;
+    const stars = () => state.rows.filter((r) => markOf(r) === '*').map((r) => r.id);
+    const count = [...state.marks.values()].filter((m) => m.mark === '*').length;
+    const back = parseHash().thread ? location.hash : '';
+    let editor = null;
+    await openDraft(async () => {
+      refresh(); // 行の ID が変わっていれば、印を移しておく
+      const folder = state.listFolder;
+      const ids = stars();
+      const fail = (why) => {
+        echo(why, 'exm-warn');
+        return false;
+      };
+      // 一覧からなくなった行を、黙って抜かない (その印は refresh で消えるので、もう一度押せば残りを転送できる)
+      if (ids.length < count) return fail(t('targetsHidden', String(count - ids.length)));
+      echo(t('forwarding', String(ids.length)));
+      let res;
+      setBusy(true);
+      try {
+        if (back) holdOpen();
+        await showList();
+        res = parseHash().folder === folder ? await onChecked(ids, async () => ((editor = await forwardChecked(ids)), typeof editor === 'object' && editor ? true : editor), { stay: true }) : { reason: t('noTarget') };
+      } finally {
+        setBusy(false); // state.cancel は残す (openDraftNow が見て、下書きを開かずにやめる)
+      }
+      if (res.cancelled) {
+        echo(t('quit'));
+        return false;
+      }
+      if (res.reason) return fail(res.reason);
+      for (const id of ids) if (state.marks.get(id)?.mark === '*') state.marks.delete(id);
+      refresh();
+      renderSummary();
+    }, 'forward');
+    backTo(back);
+    // 下書きバッファを使わないときは、Gmail の作成ウィンドウで書く。フォーカスを端末風の画面から戻す
+    if (!settings.draftBuffer && editor?.isConnected) editor.focus();
+  }
+
+  // チェックした行を「添付ファイルとして転送」して、開いた作成ウィンドウの本文の欄を返す。C-g なら null、だめなら理由の文言。
+  // 待ちきれなくても、C-g でやめても、作成ウィンドウは後から出ることがある。popping に残して、次の下書きと取り違えないようにする
+  async function forwardChecked(ids) {
+    const item = (m) => [...m.querySelectorAll('[role="menuitem"]')].find((i) => shown(i) && isLabel(i, 'forwardAttached') && i.getAttribute('aria-disabled') !== 'true');
+    const got = await openMoreMenu(item);
+    if (!got || typeof got === 'string') return got === null ? null : got || t('noForwardItem');
+    const hit = await waitFor(() => item(got.menu), 1000);
+    if (!hit) return state.cancel ? null : t('noForwardItem');
+    if (checkedIds().sort().join('\n') !== [...ids].sort().join('\n')) return t('checkMismatch');
+    const alerts = () => shownDialogs().filter((d) => d.getAttribute('role') === 'alertdialog');
+    const before = new Set(alerts());
+    const ms = Math.min(30000, 10000 + ids.length * 1000);
+    const pop = (popping = { inline: null, before: editors(), end: Date.now() + ms });
+    pressAt(hit);
+    // Gmail が断ったとき (大きすぎるなど) は、待たずに見せる
+    const alert = () => alerts().find((d) => !before.has(d));
+    await waitFor(() => popped(pop) || alert(), ms);
+    const editor = popped(pop);
+    if (editor && !state.cancel) {
+      popping = null;
+      return editor;
+    }
+    if (!alert()) pop.end = Date.now() + 15000; // 後から出るものを、次の下書きを始めるときに待つ
+    if (state.cancel) return null;
+    if (!alert()) return t('composeNotOpened');
+    popping = null;
+    return alert().textContent.trim().slice(0, 200) || t('composeNotOpened');
+  }
+
   function compose() {
     openDraft(() => {
       const btn = firstShown('.T-I.T-I-KE') || document.querySelector('.T-I.T-I-KE');
@@ -3666,6 +4031,7 @@
       refresh(true);
     },
     folders: () => {
+      if (closeRaw()) return; // 原文を閉じる (Wanderlust と同じ)
       state.focus = 'folder';
       showFolders(true);
       if (!visibleRowEls().length) showList(); // 分割表示でない Gmail ではスレッドを閉じて一覧に戻る (同じページへ)
@@ -3708,6 +4074,7 @@
     'target-unread': () => flagTargets('unread'),
     'target-read': () => flagTargets('read'),
     'target-star': ({ arg }) => flagTargets(arg == null ? 'star' : 'unstar'),
+    'target-forward': forwardTargets,
     'target-clear': clearMarks,
     'target-all': targetAll,
     'target-match': targetMatch,
@@ -3718,8 +4085,13 @@
     expand: expandOrReedit,
     format: toggleFormat,
     full: showFull,
+    'save-part': ({ arg }) => savePart(arg),
+    'view-part': ({ arg }) => viewPart(arg),
+    'toggle-all-headers': toggleAllHeaders,
+    raw: ({ arg }) => toggleRaw(arg),
     undo,
     help: renderHelp,
+    'execute-command': () => minibuffer.executeCommand(),
     'help-window': helpWindow,
     options: () => alive() && chrome.runtime.sendMessage({ type: 'exm-options' }).catch(() => {}),
     'gmail-settings': gmailSettings,
@@ -3727,7 +4099,7 @@
     widen: resizeCommand('}'),
     narrow: resizeCommand('{'),
     taller: resizeCommand('^'),
-    quit: () => echo(t('quit')),
+    quit: quitCommand,
     // 下書きバッファ
     send: () => draftSend(),
     attach: () => {
@@ -3782,6 +4154,7 @@
   const editing = (el) => isElement(el) && !!el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]');
 
   function onKeydown(e) {
+    lastKeyAt = Date.now();
     // 拡張機能を更新・再読み込みしたあとに残った古いスクリプトは、画面を片づけて何もしない
     if (ownKeys.has(e)) return; // Gmail のメニューへ自分で送ったキー
     if (!alive()) {

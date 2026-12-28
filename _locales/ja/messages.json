@@ -536,6 +536,17 @@
   "help_arg": {
     "message": "次のコマンドに引数を付ける (C-u a / C-u A は全員に返信、C-u 3 j は 3 行下へ)"
   },
+  "help_mx": {
+    "message": "名前でコマンドを動かす (M-x version で elecxmail のバージョンを表示)"
+  },
+  "noCommand": {
+    "message": "$NAME$ というコマンドはありません",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
   "help_help": {
     "message": "キーの一覧をメッセージ欄に出す"
   },
@@ -936,7 +947,7 @@
     "message": "作成ウィンドウが開きませんでした。` で Gmail の画面に戻って確かめてください"
   },
   "partHint": {
-    "message": "開く・保存するには、` で Gmail の画面に戻ってください"
+    "message": "クリックか v で開き、y で保存します"
   },
   "noMoreUnreadFolder": {
     "message": "この先に未読のあるフォルダはありません"
@@ -1210,5 +1221,102 @@
   },
   "help_editCenter": {
     "message": "カーソルの行を中央に出す"
+  },
+  "help_headers": {
+    "message": "全ヘッダといつものヘッダを切り替え / 原文を表示 (q か , で戻る)"
+  },
+  "help_parts": {
+    "message": "添付を保存 / 新しいタブで開く (C-u 2 y のように番号も)"
+  },
+  "help_targetForward": {
+    "message": "* の行をまとめて 1 通で転送 (.eml で添付)"
+  },
+  "promptSavePart": {
+    "message": "保存する添付 (1-$A1$、a ですべて): ",
+    "placeholders": {
+      "a1": {
+        "content": "$1"
+      }
+    }
+  },
+  "promptViewPart": {
+    "message": "開く添付 (1-$A1$): ",
+    "placeholders": {
+      "a1": {
+        "content": "$1"
+      }
+    }
+  },
+  "savingParts": {
+    "message": "保存を始めました ($A1$ 個): $A2$",
+    "placeholders": {
+      "a1": {
+        "content": "$1"
+      },
+      "a2": {
+        "content": "$2"
+      }
+    }
+  },
+  "saveOneByOne": {
+    "message": "この添付はまとめて保存できません。1 つずつ、番号で選んでください"
+  },
+  "noParts": {
+    "message": "このメールに添付はありません"
+  },
+  "noSuchPart": {
+    "message": "そのような番号の添付はありません: $A1$",
+    "placeholders": {
+      "a1": {
+        "content": "$1"
+      }
+    }
+  },
+  "noPartUrl": {
+    "message": "この添付は、ここからは開けません。` で Gmail の画面に戻ってください: $A1$",
+    "placeholders": {
+      "a1": {
+        "content": "$1"
+      }
+    }
+  },
+  "noSuchMail": {
+    "message": "そのような番号のメールはありません: $A1$",
+    "placeholders": {
+      "a1": {
+        "content": "$1"
+      }
+    }
+  },
+  "loadingOriginal": {
+    "message": "原文を読み込んでいます..."
+  },
+  "originalFailed": {
+    "message": "原文を読み込めませんでした"
+  },
+  "noOriginal": {
+    "message": "このメールの原文は、ここからは読めません"
+  },
+  "rawCut": {
+    "message": "(長いので、ここまでを表示しています。全体は、Gmail の「原文を表示」で見られます)"
+  },
+  "forwarding": {
+    "message": "まとめて転送する下書きを開いています ($A1$ 件)... C-g でやめます",
+    "placeholders": {
+      "a1": {
+        "content": "$1"
+      }
+    }
+  },
+  "targetsHidden": {
+    "message": "* の行のうち $A1$ 件が一覧からなくなりました。残りだけを転送するなら、もう一度 m f を押してください",
+    "placeholders": {
+      "a1": {
+        "content": "$1"
+      }
+    }
+  },
+  "noForwardItem": {
+    "message": "Gmail のメニューに「添付ファイルとして転送」が見つかりません"
   }
 }

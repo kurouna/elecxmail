@@ -153,7 +153,7 @@ Shows the Gmail web app in a keyboard-driven, terminal-style screen for reading 
 |---|---|---|
 | `storage` | 設定 (テーマ、文字の大きさ、欄の幅と高さ、メッセージの表示のしかたなど) を保存するために使います。 | Used to store the settings (theme, font size, pane sizes, message view and so on). |
 | `clipboardRead` (任意の権限) | 設定画面で利用者が許可のボタンを押すか、下書きの専用ウィンドウの設定をオンにしたときにだけ、許可を求めます。Emacs の C-y (貼り付け) を押したときにだけクリップボードの文を読み、下書きに貼るために使います。 | Optional. Requested only when the user presses the allow button in the options, or turns on the draft window there. The clipboard is read only when the user presses C-y (the Emacs paste key), to insert its text into the draft. |
-| ホスト権限 `https://mail.google.com/*` (content script) | Gmail の画面の上に端末風の画面を表示し、開いている Gmail の画面からフォルダ、メールの一覧、本文を読み取って表示するため、および返信や送信などで Gmail のボタンを押すために使います。Gmail 以外のサイトにはアクセスしません。 | Used to draw the terminal-style screen over Gmail, to read the folders, message list and message bodies from the open Gmail page to display them, and to press Gmail's own buttons for actions such as reply and send. No other site is accessed. |
+| ホスト権限 `https://mail.google.com/*` (content script) | Gmail の画面の上に端末風の画面を表示し、開いている Gmail の画面からフォルダ、メールの一覧、本文を読み取って表示するため、利用者がキーを押したときに Gmail の「原文を表示」などのページを読んで表示するため、および返信や送信などで Gmail のボタンを押すために使います。Gmail 以外のサイトにはアクセスしません。 | Used to draw the terminal-style screen over Gmail, to read the folders, message list and message bodies from the open Gmail page to display them, to load Gmail pages such as "Show original" when the user presses the key for them, and to press Gmail's own buttons for actions such as reply and send. No other site is accessed. |
 
 ### リモートコード
 

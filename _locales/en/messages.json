@@ -536,6 +536,17 @@
   "help_arg": {
     "message": "Give the next command an argument (C-u a / C-u A reply to all, C-u 3 j moves down 3 lines)"
   },
+  "help_mx": {
+    "message": "Run a command by name (M-x version shows the elecxmail version)"
+  },
+  "noCommand": {
+    "message": "No command named $NAME$",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
   "help_help": {
     "message": "Show the key list in the message pane"
   },
@@ -936,7 +947,7 @@
     "message": "The compose window did not open. Press ` to check the Gmail screen"
   },
   "partHint": {
-    "message": "To open or save it, go back to Gmail with `"
+    "message": "Click or press v to open it, y to save it"
   },
   "noMoreUnreadFolder": {
     "message": "No more folders with unread mail"
@@ -1210,5 +1221,102 @@
   },
   "help_editCenter": {
     "message": "Scroll the cursor line to the middle"
+  },
+  "help_headers": {
+    "message": "Toggle all headers / show the raw message (q or , goes back)"
+  },
+  "help_parts": {
+    "message": "Save an attachment / open it in a new tab (a number works too: C-u 2 y)"
+  },
+  "help_targetForward": {
+    "message": "Forward the * lines in one message (attached as .eml)"
+  },
+  "promptSavePart": {
+    "message": "Save attachment (1-$A1$, a for all): ",
+    "placeholders": {
+      "a1": {
+        "content": "$1"
+      }
+    }
+  },
+  "promptViewPart": {
+    "message": "Open attachment (1-$A1$): ",
+    "placeholders": {
+      "a1": {
+        "content": "$1"
+      }
+    }
+  },
+  "savingParts": {
+    "message": "Started saving ($A1$): $A2$",
+    "placeholders": {
+      "a1": {
+        "content": "$1"
+      },
+      "a2": {
+        "content": "$2"
+      }
+    }
+  },
+  "saveOneByOne": {
+    "message": "These attachments cannot be saved together. Choose them one at a time by number"
+  },
+  "noParts": {
+    "message": "This message has no attachments"
+  },
+  "noSuchPart": {
+    "message": "No such attachment: $A1$",
+    "placeholders": {
+      "a1": {
+        "content": "$1"
+      }
+    }
+  },
+  "noPartUrl": {
+    "message": "This attachment cannot be opened from here. Go back to Gmail with `: $A1$",
+    "placeholders": {
+      "a1": {
+        "content": "$1"
+      }
+    }
+  },
+  "noSuchMail": {
+    "message": "No such message: $A1$",
+    "placeholders": {
+      "a1": {
+        "content": "$1"
+      }
+    }
+  },
+  "loadingOriginal": {
+    "message": "Loading the original message..."
+  },
+  "originalFailed": {
+    "message": "Could not load the original message"
+  },
+  "noOriginal": {
+    "message": "The original of this message cannot be read from here"
+  },
+  "rawCut": {
+    "message": "(Only this much is shown because it is long. Use \"Show original\" in Gmail to see it all)"
+  },
+  "forwarding": {
+    "message": "Opening a draft to forward $A1$ lines... C-g to stop",
+    "placeholders": {
+      "a1": {
+        "content": "$1"
+      }
+    }
+  },
+  "targetsHidden": {
+    "message": "$A1$ of the * lines are no longer in this list. Press m f again to forward the rest",
+    "placeholders": {
+      "a1": {
+        "content": "$1"
+      }
+    }
+  },
+  "noForwardItem": {
+    "message": "\"Forward as attachment\" was not found in Gmail's menu"
   }
 }

@@ -9,6 +9,9 @@
 //   empty=#trash     その # のフォルダにはメールがない (エンコードして渡す)。行も、件数の表示も出ない
 //   nodate=i         i 番目 (0 から) の行の日時を出さない
 //   cc=1             返信の作成ウィンドウに Cc の宛先を入れておく
+//   rcpt=cc|bcc|both|ccall|to   受信したメールの宛先を To 2 人と Cc 1 人にする (bcc は Bcc も、both は同じ人が To と Cc、ccall は Cc だけ、to は To だけ)
+//   details=...      宛先の「詳細を表示」の失敗: none ボタンがない、dead 押しても開かない、late 遅れて開く、nolabel 見出しが読めない、
+//                    mismatch 宛先が足りない、extra 宛先が多い、throw 読むと例外、stuck 閉じない、focus フォーカスを奪う
 //   evil=1           危ない HTML を含むメールを足す
 //   fontSize, theme, htmlDark   設定
 //   rejectSet=1      chrome.storage.sync.set を失敗させる
@@ -455,9 +458,29 @@
   labelAs?.addEventListener('mouseover', openLabelMenu);
   const markReadItem = el('div', { role: 'menuitem', class: 'J-N', text: M.markRead });
   markReadItem.addEventListener('mouseover', () => (labelAsArmed = true));
-  const moreMenu = el('div', { class: 'J-M mock-more', role: 'menu', tabindex: '-1' }, markReadItem, labelAs);
+  // 「添付ファイルとして転送」。実際の Gmail は、メニューを開いたときと同じ座標の mouseup を無視する (座標のない press() では動かない)。
+  // fwddelay=ms: 作成ウィンドウが出るまで、fwddead=1: 何も起きない、fwdalert=1: エラーのダイアログ、nofwd=1: 項目がない
+  let menuAt = '';
+  const at = (e) => `${e.clientX},${e.clientY}`;
+  const forwardItem = q.get('nofwd') ? null : el('div', { role: 'menuitem', class: 'J-N', text: lang === 'ja' ? '添付ファイルとして転送' : 'Forward as attachment' });
+  forwardItem?.addEventListener('mouseup', (e) => {
+    if (at(e) === menuAt) return;
+    const rs = checkedRows();
+    closeMenus();
+    (fx.forwarded ??= []).push(rs.map((tr) => tr.dataset.id).join(','));
+    if (q.get('fwddead')) return;
+    if (q.get('fwdalert')) return void document.body.append(el('div', { role: 'alertdialog', text: 'TOO-LARGE' }));
+    setTimeout(() => {
+      openCompose();
+      const dlg = [...document.querySelectorAll('.compose')].at(-1);
+      dlg.dataset.eml = '1';
+      for (const tr of rs) dlg.append(el('div', { class: 'dL' }, el('div', { class: 'vI', text: `${tr.dataset.id}.eml` }), el('div', { class: 'vJ', text: '(1K)' })));
+    }, Number(q.get('fwddelay') || 100));
+  });
+  const moreMenu = el('div', { class: 'J-M mock-more', role: 'menu', tabindex: '-1' }, markReadItem, forwardItem, labelAs);
   moreMenu.addEventListener('keydown', (e) => e.key === 'Escape' && !q.get('moredeaf') && closeMenus());
-  moreBtn.addEventListener('click', () => {
+  moreBtn.addEventListener('click', (e) => {
+    menuAt = at(e);
     if (moreMenu.isConnected) return closeMenus();
     if (!checkedRows().length) return;
     labelAsArmed = true;
@@ -740,15 +763,31 @@
     return div;
   }
 
-  // 受信メールの添付。download_url の名前は % で書かれている。2 つ目は名前の欄がなく、3 つ目は download_url がない
+  // 受信メールの添付。download_url の名前は % で書かれている。2 つ目は名前の欄がなく (attsafe=1: テキストの添付のように、開くリンクも disp=safe)、3 つ目は download_url がない
   function receivedFiles() {
-    const file = (name, size, url) => el('span', { class: 'aZo', ...(url && { download_url: url }) }, name && el('span', { class: 'aV3', text: name }), el('div', { class: 'aYp' }, el('span', { text: size })));
+    const at = (n, disp) => `${q.get('attbad') ? 'https://evil.example.com' : location.origin}/mail/u/0/?ui=2&attid=${n}&view=att&disp=${disp}`;
+    const file = (name, size, url, n) => {
+      const label = name || 'memo';
+      const save = url && !q.get('nodl') && el('button', { 'aria-label': lang === 'ja' ? `添付ファイル ${label} をダウンロード` : `Download attachment ${label}` });
+      // 実際の Gmail は、mouseover も座標もない press() では保存しない (mouseover に続けて、座標と detail: 1 を付けた click で保存した)
+      let over = false;
+      save?.addEventListener?.('mouseover', () => (over = true));
+      save?.addEventListener?.('click', (e) => {
+        const r = save.getBoundingClientRect();
+        const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+        if (over && inside && r.width && e.detail === 1) (fx.downloads ??= []).push(n);
+      });
+      const drive = el('button', { 'aria-label': lang === 'ja' ? `ドライブにファイル（${label}）を追加` : `Add ${label} to Drive` });
+      drive.addEventListener('click', () => (fx.downloads ??= []).push('drive'));
+      return el('span', { class: 'aZo', ...(url && { download_url: url }) }, name && el('span', { class: 'aV3', text: name }), el('div', { class: 'aYp' }, el('span', { text: size })), url && (n === 1 || q.get('attsafe')) ? el('a', { class: 'aQy', href: at(n, n === 1 ? 'inline' : 'safe') }) : null, drive, save || null);
+    };
+    if (q.get('att') === 'one') return el('div', { class: 'aQH' }, file('report.pdf', '120 KB', `application/pdf:report.pdf:${at(1, 'safe')}`, 1));
     return el(
       'div',
       { class: 'aQH' },
-      file('report.pdf', '120 KB', 'application/pdf:report.pdf:https://mail.example.com/a?x=1'),
-      file('', '2 KB', 'text/plain:memo%2010%3A30.txt:https://mail.example.com/b'),
-      file('<b>odd</b>.bin', '', ''),
+      file('report.pdf', '120 KB', `application/pdf:report.pdf:${at(1, 'safe')}`, 1),
+      file('', '2 KB', `text/plain:memo%2010%3A30.txt:${at(2, 'safe')}`, 2),
+      file('<b>odd</b>.bin', '', '', 3),
     );
   }
 
@@ -777,6 +816,50 @@
     tr.classList.toggle('zE', on);
     tr.querySelector('li.brr').setAttribute('data-tooltip', on ? L.read : L.unread);
   }
+  // 宛先。実際の Gmail は、上には To と Cc を区別せずに並べ (.g2)、「詳細を表示」(.ajy) を押すとその場で表 (tr.ajv) を出す。
+  // もう一度押すと隠れるが、表は残る。
+  // 表が出ているときは mousedown だけで隠れ、続く click でまた出る (だから click だけを送る)。見出しは日本語の画面で「To:」「Cc:」、英語の画面で「to:」「cc:」(2026-12-28 に確かめた)
+  function recipients(m) {
+    const kind = q.get('rcpt');
+    const bob = ['Bob', 'Bob@example.com'];
+    const carol = ['Carol', 'carol@example.com'];
+    const to = kind === 'ccall' ? [] : kind ? [...m.to, bob] : m.to;
+    const cc = { cc: [carol], bcc: [carol], both: [carol, bob], ccall: [bob, carol] }[kind] || [];
+    const bcc = kind === 'bcc' ? [['Dave', 'dave@example.com']] : [];
+    const top = [...to, ...cc, ...bcc].map(([n, a]) => el('span', { class: 'g2', email: a, name: n, text: n }));
+    const mode = q.get('details');
+    if (mode === 'none' || !(m.body || m.html)) return top;
+    const button = el('div', { class: 'ajy', role: 'button' });
+    let table = null;
+    const row = (label, list) => {
+      const list2 = mode === 'mismatch' && /^cc/i.test(label) ? [] : mode === 'extra' && /^cc/i.test(label) ? [...list, ['Eve', 'eve@example.com']] : list;
+      const tr = el('tr', { class: 'ajv' }, el('th', { text: mode === 'nolabel' ? '?' : lang === 'en' ? label.toLowerCase() : label }), el('td', {}, el('ol', {}, ...list2.map(([n, a]) => el('li', {}, el('span', { email: a.toLowerCase(), text: `${n} <${a}>` }))))));
+      if (mode === 'throw') tr.querySelectorAll = () => { throw new Error('details'); };
+      return tr;
+    };
+    const toggle = () => {
+      if (table) {
+        if (mode !== 'stuck') table.style.display = table.style.display ? '' : 'none';
+        return;
+      }
+      table = el('table', {}, row('From:', [m.from]), ...(to.length ? [row('To:', to)] : []), ...(cc.length ? [row('Cc:', cc)] : []), ...(bcc.length ? [row('Bcc:', bcc)] : []));
+      button.after(table);
+    };
+    button.addEventListener('mousedown', () => {
+      if (table && !table.style.display) toggle();
+    });
+    button.addEventListener('click', () => {
+      fx.firstDetail ??= { body: !!document.querySelector('.exm-message-buf .exm-text, .exm-message-buf .exm-html'), at: performance.now() };
+      fx.detailClicks = (fx.detailClicks || 0) + 1;
+      if (mode === 'focus') {
+        button.tabIndex = -1;
+        button.focus();
+      }
+      if (mode === 'late' && !table) setTimeout(toggle, 150);
+      else if (mode !== 'dead') toggle();
+    });
+    return [...top, button];
+  }
   function openThread(r, tr) {
     fx.opened = (fx.opened || 0) + 1;
     setUnread(r, tr, false);
@@ -787,9 +870,9 @@
     const items = th.messages.map((m, i) =>
       el(
         'div',
-        { role: 'listitem', class: 'adn', 'data-legacy-message-id': i === th.messages.length - 1 ? `${r.id}m` : `${r.id}m${i}` },
+        { role: 'listitem', class: 'adn', 'data-legacy-message-id': i === th.messages.length - 1 ? `${r.id}m` : `${r.id}m${i}`, 'data-message-id': `#msg-${q.get('msga') ? 'a:r' : 'f:'}${Number(r.id.replace(/\D/g, '')) * 10 + i}` },
         el('span', { class: 'gD', email: m.from[1], name: m.from[0], text: m.from[0] }),
-        ...m.to.map(([n, a]) => el('span', { class: 'g2', email: a, name: n, text: n })),
+        ...recipients(m),
         el('span', { class: 'g3', title: threadTitle(m.at), text: '' }),
         r.thread === 'evil' ? evilMail() : m.html ? newsletter(m.html) : m.body ? clipped(el('div', { class: 'a3s', text: m.body })) : el('span', { class: 'iA g6', text: m.snippet }),
         q.get('att') && i === th.messages.length - 1 ? receivedFiles() : null,
@@ -1030,6 +1113,8 @@
   }
 
   document.body.append(composeBtn, nav, main);
+  // 実際の Gmail のページにある、原文の URL に要る値 (ik)。noik=1: ない
+  if (!q.get('noik')) document.head.append(el('script', { text: "var GM_ID_KEY = '0123456789';" }));
 
   // ---- 偽の chrome オブジェクトで elecxmail を読み込む ----
   const get = (p) => fetch(`/ext/${p}`, { cache: 'no-store' }).then((r) => r.text());
@@ -1125,7 +1210,7 @@
     const f = fx.wins.find((x) => x.contentWindow === w);
     w.close = () => fx.closeWindow(f);
     return {
-      runtime: { id: 'fixture', sendMessage: (m) => Promise.resolve(void fx.messages.push(m)) },
+      runtime: { id: 'fixture', getManifest: () => ({ version: '9.8.7' }), sendMessage: (m) => Promise.resolve(void fx.messages.push(m)) },
       i18n: { getMessage },
       storage: { sync: fake.storage.sync, local: { set: async (v) => (fx.place = v) }, onChanged: { addListener() {} } },
       tabs: {
@@ -1154,6 +1239,7 @@
   const fake = {
     runtime: {
       id: 'fixture',
+      getManifest: () => ({ version: '9.8.7' }),
       sendMessage: (m) => {
         fx.messages.push(m);
         if (m.type === 'exm-draft-open') {

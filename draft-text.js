@@ -32,7 +32,7 @@ const exmDraft = (() => {
     txt: 'text/plain', csv: 'text/csv', html: 'text/html', htm: 'text/html', md: 'text/markdown', ics: 'text/calendar',
     png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', heic: 'image/heic',
     mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', mp4: 'video/mp4', mov: 'video/quicktime',
-    pdf: 'application/pdf', zip: 'application/zip', json: 'application/json', xml: 'application/xml',
+    pdf: 'application/pdf', zip: 'application/zip', eml: 'message/rfc822', json: 'application/json', xml: 'application/xml',
     doc: 'application/msword', xls: 'application/vnd.ms-excel', ppt: 'application/vnd.ms-powerpoint',
     docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

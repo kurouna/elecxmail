@@ -917,6 +917,7 @@
     save: () => perform('save'),
     'back-to-gmail': () => perform('back'),
     'help-window': () => chrome.runtime.sendMessage({ type: 'exm-help-window' }).catch(() => {}),
+    'execute-command': () => minibuffer.executeCommand(),
     ignore: () => {},
   };
 
