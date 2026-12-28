@@ -49,7 +49,7 @@ Gmail の画面の上に重ねて表示するだけなので、Gmail の機能�
 左にフォルダ、右上にサマリ、右下にメッセージを表示します。全角文字は半角 2 文字ぶんの幅でそろえます。
 
 ・キーボードだけで操作
-n / p で次と前のメール、Space で読み進め、a で返信、d と x で印を付けてまとめてゴミ箱へ、g でフォルダへ移動、/ で検索。? でキーの一覧を表示し、Ctrl+Shift+/ なら一覧を別ウィンドウに出したまま操作できます (上の欄で絞り込めます)。Ctrl+Shift+O で Gmail の設定を開けます。
+n / p で次と前のメール、Space で読み進め、a で返信、d と x で印を付けてまとめてゴミ箱へ、g でフォルダへ移動、/ で検索。? でキーの一覧を表示し、Ctrl+Shift+/ なら一覧を別ウィンドウに出したまま操作できます (開いてすぐ文字を打つと絞り込めます)。Ctrl+Shift+O で Gmail の設定を開けます。
 
 ・Emacs 風のキーで書ける専用ウィンドウ
 新規作成・返信・転送の下書きを、タブのない専用ウィンドウで開きます。
@@ -63,6 +63,15 @@ z を押して 9:00 や 12/24 0900 のように日時を入力すると、その
 
 ・HTML メールも表示
 書式のあるメールは HTML のまま表示し、M キーで文字だけの表示と切り替えられます。HTML は明るい背景の上に出すので、暗いテーマでも読めます。
+
+・受信した添付
+y で保存、v で新しいタブに表示します。
+
+・まとめて転送
+* で印を付けたメールを、m f でまとめて 1 通の下書きに添付 (.eml) して転送できます。
+
+・全ヘッダと原文
+H ですべてのヘッダを、, (カンマ) でメールの原文を表示します。
 
 ・端末風の下書き
 新規作成・返信・転送は、ヘッダーと本文をテキストとして書く下書きバッファで書きます。C-c C-c で送信、C-c C-k で破棄、C-c C-z で保存して閉じます。宛先は TAB で補完できます。
@@ -78,7 +87,7 @@ z を押して 9:00 や 12/24 0900 のように日時を入力すると、その
 
 ■ プライバシー
 
-メールの内容を含め、いかなる情報も開発者や第三者のサーバーに送信しません。メールは開いている Gmail の画面から読むだけで、パスワード、OAuth、Gmail API は使いません。広告やアクセス解析もありません。
+メールの内容を含め、いかなる情報も開発者や第三者のサーバーに送信しません。メールは開いている Gmail の画面から読みます。全ヘッダ (H)、原文 (,)、途中で切られた長いメールの全体 (.) を表示するときだけ、Gmail のページをブラウザ内で読み込みます。パスワード、OAuth、Gmail API は使いません。広告やアクセス解析もありません。
 
 ■ ご注意
 
@@ -103,10 +112,13 @@ It is drawn on top of Gmail, so every Gmail feature keeps working. Press ` (back
 FEATURES
 
 - Three-pane terminal screen: folders on the left, the summary at the top right and the message at the bottom right. Full-width (CJK) characters take two columns so the columns line up.
-- Keyboard only: n / p for the next and previous message, Space to read on, a to reply, d then x to mark and trash in a batch (as in Wanderlust), g to go to a folder, / to search. ? shows all keys, and Ctrl+Shift+/ keeps them open in a separate window, with a filter box, while you work. Ctrl+Shift+O opens the Gmail settings.
+- Keyboard only: n / p for the next and previous message, Space to read on, a to reply, d then x to mark and trash in a batch (as in Wanderlust), g to go to a folder, / to search. ? shows all keys, and Ctrl+Shift+/ keeps them open in a separate window while you work, ready for you to type and filter them. Ctrl+Shift+O opens the Gmail settings.
 - Draft window with Emacs-style keys: new mail, replies and forwards open in a window without tabs. Move with C-a / C-e / C-f / C-b / C-n / C-p / M-f / M-b; set the mark with C-SPC, cut and copy with C-w / M-w / C-k / M-d, yank with C-y and M-y; undo with C-/, plus C-t, M-u / M-l / M-c, C-u counts and more. You can keep reading other mail in the Gmail tab while you write. Turn it off in the options to write on the same screen instead. It covers the common editing commands, not all of Emacs.
 - Snooze: press z and type a time like 9:00 or 12/24 0900 to snooze the mail at once, or mark lines with Z and snooze them together with x. Gmail's own error is shown for a time in the past.
 - HTML mail too: formatted mail is shown as HTML, and M switches to plain text and back. HTML is shown on a light background, so it stays readable in the dark theme.
+- Received files: y saves them and v shows them in a new tab.
+- Forward together: mark mails with * and press m f to forward them all in one draft, attached as .eml files.
+- All headers and the original: H shows every header, and , (comma) shows the raw message.
 - Terminal-style drafts: new mail, replies and forwards are written as plain-text headers and body in a draft buffer. C-c C-c sends, C-c C-k discards, C-c C-z saves and closes. TAB completes addresses.
 - Minibuffer: type folder names and searches in the echo area at the bottom. Tab completes folder names.
 - Resizable panes: drag the borders, or use C-x } / C-x { / C-x ^.
@@ -114,7 +126,7 @@ FEATURES
 
 PRIVACY
 
-The extension sends no information, including the content of your mail, to the developer or to any third party. Mail is read from the Gmail page you have open. No passwords, no OAuth, no Gmail API, no ads and no analytics.
+The extension sends no information, including the content of your mail, to the developer or to any third party. Mail is read from the Gmail page you have open. Only to show all headers (H), the original (,) or the whole of a clipped long message (.) does it load a Gmail page, inside your browser. No passwords, no OAuth, no Gmail API, no ads and no analytics.
 
 NOTES
 
