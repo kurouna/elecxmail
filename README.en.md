@@ -336,6 +336,8 @@ Start your screen recording, then click the window to start (about 70 seconds). 
 
 ## Changelog
 
+- **1.4.1** (2026-12-28):
+  - Fixed the scripts that run the tests and the demo. The extension works the same as 1.4.0.
 - **1.4.0** (2026-12-28):
   - Received files: `y` saves them and `v` shows them in a new tab.
   - `m f`: forwards all the mails marked with `*` in one draft, attached as `.eml` files.
