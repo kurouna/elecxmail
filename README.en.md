@@ -72,7 +72,7 @@ These are the keys for the mail list and messages. For drafts, see [Drafts](#dra
 | `m d` `m o` `m O` `m e` `m z` | Turn `*` lines into `d` / `o` / `O` / `e` / `z` |
 | `m !` / `m R` / `m $` | Mark `*` lines as unread / as read / star them right away (`C-u m $` removes the stars) |
 | `m ?` | Mark lines with `*` whose sender or subject has the words you type (this page only; all words must match) |
-| `m f` | Forward the `*` lines in one message (Gmail's "Forward as attachment"; one `.eml` for each line) |
+| `m f` | Forward the `*` lines in one message (Gmail's "Forward as attachment"; one `.eml` for each line, with only the latest message of a conversation) |
 | `m a` / `m u` | Mark all lines with `*` / remove all marks |
 | `!` | Toggle read / unread (the mail on the screen stays readable) |
 | `R` | Mark as read |
