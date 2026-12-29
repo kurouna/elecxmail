@@ -1,5 +1,8 @@
 // スヌーズの日時の読み書き。Gmail の画面にも、端末風の画面の状態にも触らない。
 const exmWhen = (() => {
+  // 曜日は、一覧でもメッセージの Date: でも、画面の言語によらず英語で出す
+  const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
   // 日時の書き方を読む。読めなければ null
   //   9:00 / 09:00 / 0900 / 900  次のその時刻 (今日のその時刻が過ぎていれば明日)
   //   12/24 9:00 / 12/24 0900    その日のその時刻 (年を書かずに今日より前の日なら来年)
@@ -32,13 +35,12 @@ const exmWhen = (() => {
     return date ? { date, time } : null;
   }
 
-  // 日時を見せる形 (12/24(木) 9:00)。今年でなければ年も付ける (2027/12/24(金) 9:00)。t は文言を引く関数 (曜日の名前に使う)。
+  // 日時を見せる形 (12/24(Thu) 9:00)。今年でなければ年も付ける (2027/12/24(Fri) 9:00)。
   // 年を省くのは見せるときだけ。Gmail には、date の年まで書く (gmailDateText)
-  function whenText({ date, time }, t, now = new Date()) {
-    const wd = t('weekdays').split(',')[date.getDay()];
+  function whenText({ date, time }, now = new Date()) {
     const hm = time ? ` ${time.h}:${String(time.m).padStart(2, '0')}` : '';
     const y = date.getFullYear() === now.getFullYear() ? '' : `${date.getFullYear()}/`;
-    return `${y}${date.getMonth() + 1}/${date.getDate()}(${wd})${hm}`;
+    return `${y}${date.getMonth() + 1}/${date.getDate()}(${WEEKDAYS[date.getDay()]})${hm}`;
   }
 
   // Gmail の日付・時刻の欄と同じ書き方で書く。欄に最初から入っている値 (sample) と同じになる書き方を、
@@ -88,5 +90,5 @@ const exmWhen = (() => {
     );
   }
 
-  return { parseWhen, whenText, gmailDateText, gmailTimeText };
+  return { WEEKDAYS, parseWhen, whenText, gmailDateText, gmailTimeText };
 })();

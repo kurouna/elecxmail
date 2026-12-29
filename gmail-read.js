@@ -99,7 +99,7 @@ const exmGmail = (() => {
     if (!d) return s;
     const off = -d.getTimezoneOffset();
     const tz = `${off < 0 ? '-' : '+'}${pad2(Math.floor(Math.abs(off) / 60))}${pad2(Math.abs(off) % 60)}`;
-    const wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()];
+    const wd = exmWhen.WEEKDAYS[d.getDay()];
     const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()];
     return `${wd}, ${d.getDate()} ${mon} ${d.getFullYear()} ${pad2(d.getHours())}:${pad2(d.getMinutes())} ${tz}`;
   }

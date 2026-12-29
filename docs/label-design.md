@@ -113,7 +113,7 @@ elecxmail のキーではなく、`moveTo` と同じ手順をページの中で�
 - 行の「受信トレイ」のラベルは `Inbox`。
 - 日付の `title`: 一覧は `Fri, Sep 16, 2011, 11:26 PM`、スレッドは `Oct 27, 2026, 10:16 AM` (どちらも PM / AM の前は U+202F)。`Date:` は正しく出た。
 - スレッド: `Expand all` と `Collapse all` は入れ替わり、elecxmail の `E` で切り替わった。返信のボタンは `Reply` `Forward`。
-- 前のメールと中身が同じメールは、開いても本文 (`.a3s`) が `display: none` のままで、`.ajR` (`Show trimmed content`) だけが出る (言語によらないはず)。elecxmail では「折りたたみ中」と出る。
+- 前のメールと中身が同じメールは、開いても本文 (`.a3s`) が `display: none` のままで、`.ajR` (`Show trimmed content`) だけが出る (言語によらないはず)。elecxmail は、このボタンが見えていれば隠れた本文を読んで出す (前は「折りたたみ中」と出していた。直した後は実際の Gmail で確かめていない)。
 - **elecxmail のキー** (どれも行の表示が期待どおりに変わり、印は残らなかった):
   - `#inbox`: `Z` (年をまたぐ日時)、`d`、`$`
   - `#snoozed`: `Z` で日時の変更、`o` でラベルへ、`o` の空の答えで受信トレイへ、`e`

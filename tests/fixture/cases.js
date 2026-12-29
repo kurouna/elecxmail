@@ -595,6 +595,20 @@
         ok(buf.scrollTop > 0, 'scrolled');
       },
     },
+    ...['', 'lang=en'].map((query) => ({
+      name: `summary: the day of the week is in English, like Date: in the mail${query ? ' (en)' : ''}`,
+      query,
+      async run() {
+        const dates = $$('.exm-summary-buf .exm-date').map((e) => e.textContent);
+        ok(dates.length > 1, 'rows');
+        for (const d of dates) ok(/^\d\d\/\d\d\((Sun|Mon|Tue|Wed|Thu|Fri|Sat)\)\d\d:\d\d$/.test(d), d);
+        const day = dates[0].slice(6, 9);
+        keys('SPC');
+        await until(() => $('.exm-message-buf .exm-hdr'), 3000, 'the mail');
+        const head = $$('.exm-message-buf .exm-hdr').map((e) => e.textContent).filter((s) => s.startsWith('Date:'));
+        ok(head.some((s) => s.includes(` ${day}, `)), `${day}: ${head}`);
+      },
+    })),
     {
       name: 'summary: a row without a date keeps the columns aligned (ja)',
       query: 'nodate=1',
@@ -1823,7 +1837,7 @@
       query,
       async run() {
         setNow(new Date(2026, 11, 29, 10, 0));
-        const wd = t('weekdays').split(',');
+        const wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
         await refile(`%${LB().work}`);
         await refile(`%${LB().travel}`, 'O');
         keys('e Z');
@@ -1960,7 +1974,7 @@
       name: `arg: a snooze marked before the new year keeps its year when x runs after it${query ? ' (en)' : ''}`,
       query,
       async run() {
-        const wd = t('weekdays').split(',');
+        const wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
         const typed = [];
         document.addEventListener('change', (e) => e.target.closest('[role=dialog]') && typed.push(e.target.value), true);
         setNow(new Date(2026, 11, 29, 10, 0));
@@ -11082,6 +11096,37 @@
         }
       },
     })),
+    ...['1', 'rich'].map((kind) => ({
+      name: `expand: a mail whose body Gmail hides as trimmed is shown, not told as folded (${kind})`,
+      query: `foldbtn=1&trimmed=${kind}`,
+      async run() {
+        const pane = () => $('.exm-message-buf');
+        const folded = () => pane().textContent.split(t('collapsed')).length - 1;
+        keys('SPC');
+        await until(() => pane().querySelector('.exm-hdr') && folded(), 3000, 'the others are folded');
+        const n = folded();
+        ok(pane().textContent.includes('trimmed one'), 'the hidden body is read');
+        keys('E');
+        await until(() => !folded(), 3000, () => `all are open (${folded()} of ${n})`);
+        if (kind === '1') ok([...pane().querySelectorAll('.exm-text')].some((e) => e.textContent === 'trimmed two'), 'line by line');
+        else {
+          const box = $$('.exm-message-buf .exm-html').at(-1);
+          ok(box?.textContent.includes('trimmed two') && box.getBoundingClientRect().height > 40, 'shown as HTML');
+        }
+        ok(!$('.thread .ii .a3s').offsetHeight, 'Gmail is left as it is');
+      },
+    })),
+    {
+      name: 'expand: a trimmed mail that is folded is told as folded',
+      query: 'trimmed=1',
+      async run() {
+        keys('SPC');
+        await until(() => $('.exm-message-buf').textContent.includes('trimmed one'), 3000, 'open');
+        $('.thread .ii').parentElement.style.display = 'none';
+        $('.thread').append(document.createElement('i')); // 画面が変わったことを知らせる
+        await until(() => !$('.exm-message-buf').textContent.includes('trimmed one'), 3000, 'folded');
+      },
+    },
     {
       name: 'expand: E from the original only goes back to the mail and does not fold it',
       query: 'foldbtn=1&om=1',
@@ -11737,11 +11782,10 @@
         eq(gmailTimeText('8:00\u202fAM', { h: 13, m: 5 }), '1:05 PM', 'English time');
         eq(gmailTimeText('8:00', { h: 13, m: 5 }), '13:05', '24-hour time');
         eq(gmailTimeText('???', { h: 9, m: 5 }), '9:05', 'unknown time format');
-        const wd = () => 'Sun,Mon,Tue,Wed,Thu,Fri,Sat';
-        eq(whenText({ date: day, time: { h: 9, m: 5 } }, wd, new Date(2027, 11, 31)), '1/5(Tue) 9:05', 'date and time');
-        eq(whenText({ date: day, time: null }, wd, new Date(2027, 0, 1)), '1/5(Tue)', 'date only');
-        eq(whenText({ date: day, time: { h: 9, m: 5 } }, wd, new Date(2026, 11, 31, 23, 59)), '2027/1/5(Tue) 9:05', 'next year');
-        eq(whenText({ date: day, time: null }, wd, new Date(2028, 0, 1)), '2027/1/5(Tue)', 'last year');
+        eq(whenText({ date: day, time: { h: 9, m: 5 } }, new Date(2027, 11, 31)), '1/5(Tue) 9:05', 'date and time');
+        eq(whenText({ date: day, time: null }, new Date(2027, 0, 1)), '1/5(Tue)', 'date only');
+        eq(whenText({ date: day, time: { h: 9, m: 5 } }, new Date(2026, 11, 31, 23, 59)), '2027/1/5(Tue) 9:05', 'next year');
+        eq(whenText({ date: day, time: null }, new Date(2028, 0, 1)), '2027/1/5(Tue)', 'last year');
       },
     },
     {

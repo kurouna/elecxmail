@@ -7,8 +7,8 @@
   if (document.contentType !== 'text/html' || window.top !== window || /[?&]view=/.test(location.search)) return;
 
   // 画面の状態を使わない部品 (それぞれのファイルにある)
-  const { parseWhen, whenText, gmailDateText, gmailTimeText } = exmWhen;
-  const { h, shown, firstShown, press, pressAt, setField, fit, width, pad2, leafTexts, textOf } = exmDom;
+  const { WEEKDAYS, parseWhen, whenText, gmailDateText, gmailTimeText } = exmWhen;
+  const { h, shown, firstShown, press, pressAt, setField, fit, pad2, leafTexts, textOf } = exmDom;
   const { linkify, tidyBody, isRich, cleanHtml, htmlToText, fullUrl, rawStart, rawText, parseHeaders, decodeWords } = exmHtml;
   const { LABEL, labelOf, isLabel, labelStarts, parseHash, folderName, seenTotals, readFolders, headerDate, pagerNums, visibleRowEls, rowIds, bodyText, readRow, findRowEl, rowShown, movedRow, threadIs, receivedFiles, threadItems, messageId, permId, originalUrl, recipientEls, mailOf, readRecipients } = exmGmail;
   const { editors, findUp, composeRoot, chipAddrs, chipsOf, attachedSize, chipName, chipSize, readCompose, editorText, lostImages, setBody, near, draftMismatch } = exmCompose;
@@ -69,10 +69,8 @@
   // ---------- Gmail の画面を読む ----------
 
   function formatDate(d) {
-    // 日時のない行は、曜日の幅 (日本語は全角 1 文字、英語は 3 文字) に合わせた空白にして、桁をそろえる
-    const wd = fit(t('weekdays').split(',')[d ? d.getDay() : 0] || '', 3).trimEnd();
-    if (!d) return `  /  (${fit('', width(wd))})  :  `;
-    return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}(${wd})${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    if (!d) return '  /  (   )  :  '; // 日時のない行も、桁をそろえる
+    return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}(${WEEKDAYS[d.getDay()]})${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
   }
 
   // フォルダやページを移ると # はすぐ変わるが、Gmail が一覧を入れ替えるまで (0.3〜2 秒) は前の一覧と件数が残っている。
@@ -206,14 +204,17 @@
         });
         return [...new Set(list)].join(', ');
       };
+      // 前のメールと中身が同じメールは、開いていても Gmail が本文を隠し、「…」のボタン (.ajR) だけを出す。折りたたみではないので、隠れた本文を読む
+      const trimmed = !!body && !shown(body) && [...(body.closest('.ii')?.parentElement.querySelectorAll(':scope > .ajV .ajR') || [])].some(shown);
+      const read = trimmed ? htmlToText : bodyText; // 隠れた要素の innerText には改行が入らない
+      const open = trimmed || (!!body && shown(body));
       // Gmail が長いメールを途中で切ったときの「メッセージ全体を表示」のリンク。全体を読み込んであれば、そちらを使う
-      const open = !!body && shown(body);
       const iX = open ? li.querySelector('.iX') : null;
       const clip = fullUrl(iX?.querySelector('a[href]')?.href);
       const full = clip && state.full.get(clip);
-      let text = open ? bodyText(body).replace(/\n{3,}/g, '\n\n').trimEnd() : null;
+      let text = open ? read(body).replace(/\n{3,}/g, '\n\n').trimEnd() : null;
       // 文字の表示では、Gmail の「[メッセージの一部が表示されています] メッセージ全体を表示」(押せない) を除く。代わりに案内を出す
-      if (text && iX) text = text.replace(bodyText(iX).trim(), '').trimEnd();
+      if (text && iX) text = text.replace(read(iX).trim(), '').trimEnd();
       return {
         id,
         perm: permId(li), // 原文を読むための ID
@@ -1632,7 +1633,7 @@
     const mark = markOf(r);
     if (!['o', 'O', 'z'].includes(mark)) return null;
     const { dest, create } = state.marks.get(r.id);
-    if (mark === 'z') return span('exm-arg', whenText(dest, t));
+    if (mark === 'z') return span('exm-arg', whenText(dest));
     // ラベルの一覧の %all は、アーカイブではなくそのラベルを外す
     const off = dest === '#all' && viewLabel();
     const name = off ? `%${off}` : destName(dest);
@@ -1679,7 +1680,7 @@
     state.marks.set(r.id, { mark, dest, tid: r.tid, ...(create && { create: true }) });
     if (create) echo(t('createOnExec', destName(dest)));
     else if (mark === 'o' || mark === 'O') refileEcho(dest, mark);
-    if (mark === 'z') echo(t('snoozeMark', whenText(dest, t)));
+    if (mark === 'z') echo(t('snoozeMark', whenText(dest)));
     nextAfterMark();
   }
 
@@ -2826,7 +2827,7 @@
     prompt(t('promptSnooze'), {
       complete(v) {
         const w = parseWhen(v);
-        return { value: v, hint: w ? whenText(w, t) : t('snoozeFormats') };
+        return { value: v, hint: w ? whenText(w) : t('snoozeFormats') };
       },
       onDone(v) {
         const w = parseWhen(v);
@@ -2856,7 +2857,7 @@
       if (res === true) state.marks.delete(r.id);
       refresh();
       renderSummary();
-      if (res === true) echo(t('snoozedUntil', whenText(when, t)));
+      if (res === true) echo(t('snoozedUntil', whenText(when)));
       else if (res == null) echo(t('quit'));
       else echo(t('snoozeFailed', res), 'exm-warn');
     });

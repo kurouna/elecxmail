@@ -11,9 +11,6 @@
   "pillTitle": {
     "message": "Back to the terminal view (`)"
   },
-  "weekdays": {
-    "message": "Sun,Mon,Tue,Wed,Thu,Fri,Sat"
-  },
   "labels": {
     "message": "Labels"
   },

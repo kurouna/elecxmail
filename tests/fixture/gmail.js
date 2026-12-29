@@ -80,6 +80,7 @@
 //   oldbar=1         前の一覧のツールバーが、画面に残っている (文言の違う同じ class のボタン。押すと fx.decoy に入る)。main なら、今の一覧の中の先頭に置く
 //   foldbtn=1        2 通以上のスレッドに「すべて展開」「すべて折りたたむ」のボタンを出す (どちらか一方。折りたたんでも最後の 1 通は開いたまま)。
 //                    dead なら、ボタンを出さない
+//   trimmed=1        スレッドの最後のメールが前のメールと同じ中身で、本文が隠れて「…」のボタン (.ajR) だけが出る。rich なら画像付き
 //   uncheckmove=1    スヌーズ中の一覧で、ラベルへ「移動」すると、行のチェックが外れる
 //   menuclose=ms     スヌーズのメニューが、外を押してから ms 後に閉じる
 //   nopick=1         スヌーズのメニューの「日付と時間を選択」の文言が違う
@@ -1017,6 +1018,17 @@
     openRow = { r, chips };
     renderChips();
     const stale = el('div', { class: 'ha', style: 'display:none' }, el('h2', { class: 'hP', text: 'stale' }), el('div', { class: 'hN', role: 'button', text: 'stale-label' }));
+    if (q.get('trimmed')) {
+      const li = items.at(-1);
+      li.querySelector('.a3s, .g6')?.remove();
+      const body = el('div', { class: 'a3s' }, el('div', { text: 'trimmed one' }), el('div', { text: 'trimmed two' }));
+      if (q.get('trimmed') === 'rich') body.append(el('table', { bgcolor: '#eeeeee' }, el('tr', {}, el('td', {}, el('img', { src: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=', width: '40', height: '40' })))));
+      const dots = el('div', { class: 'ajR', role: 'button', 'aria-label': 'Show trimmed content', text: '…' });
+      const ii = el('div', { class: 'ii gt adP' }, body);
+      dots.addEventListener('click', () => ii.classList.toggle('adP'));
+      // 実際の Gmail と同じく、要素の style ではなく CSS で隠す
+      li.append(el('div', {}, el('style', { text: '.ii.adP > .a3s { display: none }' }), el('div', { class: 'ajV' }, dots), ii));
+    }
     let foldBtn = null;
     if (q.get('foldbtn') === '1' && items.length > 1) {
       const bodies = items.slice(0, -1).map((li, i) => {
