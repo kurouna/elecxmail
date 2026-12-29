@@ -378,7 +378,7 @@
     }
   },
   "refileTo": {
-    "message": "Refile to $FOLDER$ (x executes)",
+    "message": "Marked to refile to $FOLDER$",
     "placeholders": {
       "folder": {
         "content": "$1"
@@ -588,7 +588,7 @@
     }
   },
   "snoozeMark": {
-    "message": "Will snooze until $WHEN$ (x to execute)",
+    "message": "Marked to snooze until $WHEN$",
     "placeholders": {
       "when": {
         "content": "$1"
@@ -628,7 +628,7 @@
     "message": "Refiling to a label works only in %inbox and label views"
   },
   "labelNotListed": {
-    "message": "$FOLDER$ is not in the folder pane. x checks it in Gmail (x executes)",
+    "message": "Marked. $FOLDER$ is not in the folder pane; x checks it in Gmail",
     "placeholders": {
       "folder": {
         "content": "$1"
@@ -636,7 +636,7 @@
     }
   },
   "unlabelTo": {
-    "message": "Refile to %all: removes the label $FOLDER$ (x executes)",
+    "message": "Marked to refile to %all (removes the label $FOLDER$)",
     "placeholders": {
       "folder": {
         "content": "$1"
@@ -672,7 +672,7 @@
     "message": "(C-/ undoes only the last operation)"
   },
   "copyTo": {
-    "message": "Add the label $FOLDER$ (x executes)",
+    "message": "Marked to add the label $FOLDER$",
     "placeholders": {
       "folder": {
         "content": "$1"

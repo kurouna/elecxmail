@@ -378,7 +378,7 @@
     }
   },
   "refileTo": {
-    "message": "$FOLDER$ へ refile します (x で実行)",
+    "message": "$FOLDER$ へ refile の印を付けました",
     "placeholders": {
       "folder": {
         "content": "$1"
@@ -588,7 +588,7 @@
     }
   },
   "snoozeMark": {
-    "message": "$WHEN$ までスヌーズします (x で実行)",
+    "message": "$WHEN$ までスヌーズの印を付けました",
     "placeholders": {
       "when": {
         "content": "$1"
@@ -628,7 +628,7 @@
     "message": "ラベルへの refile は %inbox とラベルの一覧でだけ使えます"
   },
   "labelNotListed": {
-    "message": "$FOLDER$ はフォルダ欄にありません。x の時に Gmail で確かめます (x で実行)",
+    "message": "印を付けました。$FOLDER$ はフォルダ欄にないので、x の時に Gmail で確かめます",
     "placeholders": {
       "folder": {
         "content": "$1"
@@ -636,7 +636,7 @@
     }
   },
   "unlabelTo": {
-    "message": "%all へ refile します。$FOLDER$ のラベルを外します (x で実行)",
+    "message": "%all へ refile の印を付けました ($FOLDER$ のラベルを外します)",
     "placeholders": {
       "folder": {
         "content": "$1"
@@ -672,7 +672,7 @@
     "message": "(C-/ で戻せるのは最後の操作だけです)"
   },
   "copyTo": {
-    "message": "$FOLDER$ のラベルを付けます (x で実行)",
+    "message": "$FOLDER$ のラベルを付ける印を付けました",
     "placeholders": {
       "folder": {
         "content": "$1"
