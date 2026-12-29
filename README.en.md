@@ -355,6 +355,14 @@ Start your screen recording, then click the window to start (about 70 seconds). 
 
 ## Changelog
 
+- **1.5.0** (2026-12-29):
+  - Marked lines now show the destination of `o` and `O` or the time of `z` at the right end. The year is added when it is not this year.
+  - `e`, `o` and `z` now work in `%snoozed`. `o %inbox` and `e` unsnooze the mail.
+  - `e`, `o %inbox` and `z` now work in `%all`, `%sent`, `%starred`, `%imp` and searches.
+  - `o %inbox` and `z` now work in label views, `o` to a label in `%trash`, and `o %inbox` ("Not spam") in `%spam`. `O` and `F` also work in `%trash` and `%spam`.
+  - `d` and `o` are now refused in results opened from the search options and in searches such as `in:bin` or `in:(inbox OR trash)`, because they could delete mail forever.
+  - Fixed pressing another item of the snooze menu when "Pick date & time" was not found.
+  - The message after setting a mark no longer says "x executes".
 - **1.4.2** (2026-12-29):
   - Fixed the lines of received files sticking out to the left of the text. Long names are now folded.
 - **1.4.1** (2026-12-28):
