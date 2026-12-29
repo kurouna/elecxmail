@@ -11066,6 +11066,68 @@
         ok($('.compose').matches('[role=dialog]'), 'in a compose window');
       },
     },
+    ...['', '&lang=en', '&nosplit=1'].map((q) => ({
+      name: `expand: E unfolds all the mails of the thread, and E again folds them (${q})`,
+      query: `foldbtn=1${q}`,
+      async run() {
+        const folded = () => $('.exm-message-buf').textContent.split(t('collapsed')).length - 1;
+        keys('SPC');
+        await until(() => $('.exm-message-buf .exm-hdr') && folded(), 3000, 'folded at first');
+        const n = folded();
+        for (const [want, count] of [['expand', 0], ['collapse', null], ['expand', 0]]) {
+          keys('E');
+          await until(() => (count === 0 ? !folded() : folded() >= n), 3000, () => `${want} (${echo()})`);
+          eq(window.FX.folds.at(-1), want, 'pressed');
+          ok(!$('.exm-echo').classList.contains('exm-warn'), `no warning (${echo()})`);
+        }
+      },
+    })),
+    {
+      name: 'expand: E from the original only goes back to the mail and does not fold it',
+      query: 'foldbtn=1&om=1',
+      async run() {
+        keys('SPC');
+        await until(() => $('.exm-message-buf .exm-hdr'), 3000, 'open');
+        keys('E');
+        await until(() => !$('.exm-message-buf').textContent.includes(t('collapsed')), 3000, 'unfolded');
+        await sleep(300);
+        keys(',');
+        await until(() => $$('.exm-mode').some((e) => e.textContent.includes('Message Raw')), 4000, 'raw');
+        keys('E');
+        await until(() => !$$('.exm-mode').some((e) => e.textContent.includes('Message Raw')), 3000, 'mail');
+        await sleep(200);
+        eq(window.FX.folds.join(), 'expand', 'not folded');
+      },
+    },
+    {
+      name: 'expand: with nothing to unfold, E tells it without a warning, and says so when no mail is open',
+      async run() {
+        keys('E');
+        eq(echo(), t('noThread'), 'no mail is open');
+        const one = window.FX.data.rows.findIndex((r) => !window.FX.data.threads[r.thread]);
+        ok(one >= 0, 'a mail without a thread');
+        cursorTo(one);
+        keys('SPC');
+        await until(() => $('.exm-message-buf .exm-hdr'), 3000, 'open');
+        keys('E');
+        eq(echo(), t('oneMessage'), 'one mail');
+        ok(!$('.exm-echo').classList.contains('exm-warn'), 'no warning');
+      },
+    },
+    {
+      name: 'expand: without the buttons, E says all is unfolded, or warns when something is folded',
+      async run() {
+        keys('SPC');
+        await until(() => $('.exm-message-buf').textContent.includes(t('collapsed')), 3000, 'folded');
+        keys('E');
+        eq(echo(), t('noButton'), 'folded and no button');
+        for (const li of $$('.thread [role=listitem]')) if (!li.querySelector('.a3s')) li.append(window.FX.el('div', { class: 'a3s', text: 'body' }));
+        await until(() => !$('.exm-message-buf').textContent.includes(t('collapsed')), 3000, 'unfolded');
+        keys('E');
+        eq(echo(), t('allExpanded'), 'told');
+        ok(!$('.exm-echo').classList.contains('exm-warn'), 'no warning');
+      },
+    },
     {
       name: 'wl: E outside %drafts still expands the thread',
       query: 'drafts=1',

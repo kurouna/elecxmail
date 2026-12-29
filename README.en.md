@@ -79,7 +79,7 @@ These are the keys for the mail list and messages. For drafts, see [Drafts](#dra
 | `c` | Mark all mail on this page as read (asks y or n) |
 | `$` | Toggle star |
 | `C-/` (`C-_`) | Undo the last action (Gmail's Undo) |
-| `E` | Expand all messages in the thread (in `%drafts`, go on writing the saved draft) |
+| `E` | Expand all messages in the thread; press it again to fold all but the last one (in `%drafts`, go on writing the saved draft) |
 | `M` | Switch between HTML and plain text |
 | `.` | Show the whole of a long message that Gmail clipped |
 | `H` | Toggle all headers and the usual ones. Moving to another mail goes back to the usual ones |

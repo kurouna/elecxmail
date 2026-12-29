@@ -78,6 +78,8 @@
 //   archiveskip=t02  行が残る一覧で、ツールバーの「アーカイブ」がその行にだけ効かない
 //   movepart=1       スヌーズ中の一覧で、ラベルへの「移動」がチェックした最初の行にだけ効く
 //   oldbar=1         前の一覧のツールバーが、画面に残っている (文言の違う同じ class のボタン。押すと fx.decoy に入る)。main なら、今の一覧の中の先頭に置く
+//   foldbtn=1        2 通以上のスレッドに「すべて展開」「すべて折りたたむ」のボタンを出す (どちらか一方。折りたたんでも最後の 1 通は開いたまま)。
+//                    dead なら、ボタンを出さない
 //   uncheckmove=1    スヌーズ中の一覧で、ラベルへ「移動」すると、行のチェックが外れる
 //   menuclose=ms     スヌーズのメニューが、外を押してから ms 後に閉じる
 //   nopick=1         スヌーズのメニューの「日付と時間を選択」の文言が違う
@@ -1015,7 +1017,31 @@
     openRow = { r, chips };
     renderChips();
     const stale = el('div', { class: 'ha', style: 'display:none' }, el('h2', { class: 'hP', text: 'stale' }), el('div', { class: 'hN', role: 'button', text: 'stale-label' }));
-    threadPane.replaceChildren(buttons, el('div', { class: 'ha' }, el('h2', { class: 'hP', 'data-legacy-thread-id': r.tid || r.id, text: th.subject }), chips), el('div', { class: 'hx' }, ...items), stale);
+    let foldBtn = null;
+    if (q.get('foldbtn') === '1' && items.length > 1) {
+      const bodies = items.slice(0, -1).map((li, i) => {
+        const have = li.querySelector('.a3s');
+        if (have) return have;
+        const b = el('div', { class: 'a3s', style: 'display:none', text: `body ${i}` });
+        li.append(b);
+        return b;
+      });
+      foldBtn = el('div', { role: 'button', class: 'T-I mock-fold' });
+      const folded = () => bodies.some((b) => b.style.display === 'none');
+      const label = () => {
+        const s = folded() ? (lang === 'ja' ? 'すべて展開' : 'Expand all') : lang === 'ja' ? 'すべて折りたたむ' : 'Collapse all';
+        foldBtn.setAttribute('aria-label', s);
+        foldBtn.replaceChildren(s);
+      };
+      foldBtn.addEventListener('click', () => {
+        const on = folded();
+        (fx.folds ||= []).push(on ? 'expand' : 'collapse');
+        for (const b of bodies) b.style.display = on ? '' : 'none';
+        label();
+      });
+      label();
+    }
+    threadPane.replaceChildren(buttons, ...(foldBtn ? [foldBtn] : []), el('div', { class: 'ha' }, el('h2', { class: 'hP', 'data-legacy-thread-id': r.tid || r.id, text: th.subject }), chips), el('div', { class: 'hx' }, ...items), stale);
   }
   let openRow = null;
   function renderChips() {

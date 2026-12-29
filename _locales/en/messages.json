@@ -81,7 +81,7 @@
     "message": "Undo the last action"
   },
   "help_expand": {
-    "message": "Expand all messages in the thread"
+    "message": "Expand or fold all messages in the thread"
   },
   "help_sync": {
     "message": "Refresh"
@@ -1301,6 +1301,12 @@
   },
   "headersShort": {
     "message": "Showing the usual headers"
+  },
+  "allExpanded": {
+    "message": "All messages are expanded"
+  },
+  "oneMessage": {
+    "message": "There is only one message"
   },
   "allFolded": {
     "message": "No message is unfolded. E expands all"

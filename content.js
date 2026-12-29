@@ -4188,13 +4188,22 @@
     } else echo(t('nothingToUndo'));
   }
 
+  // E: スレッドのメールをすべて展開する。もうすべて展開してあれば、折りたたむ
+  // (Gmail のボタンは「すべて展開」と「すべて折りたたむ」が入れ替わる。折りたたんでも、最後の 1 通は開いたまま。1 通だけならどちらもない)
   function expandAll() {
-    const btn = [...document.querySelectorAll('[role="main"] [aria-label], [role="main"] [data-tooltip]')].find(
-      (e) => shown(e) && isLabel(e, 'expandAll'),
-    );
+    const button = (key) => [...document.querySelectorAll('[role="main"] [aria-label], [role="main"] [data-tooltip]')].find((e) => shown(e) && isLabel(e, key));
+    const raw = !!state.source?.raw;
     leaveRaw(); // 原文を出したままだと、展開しても見えない
-    if (btn) press(btn);
-    else echo(t('noButton'), 'exm-warn');
+    const btn = button('expandAll') || (!raw && button('collapseAll')); // 原文からは、メールに戻るだけで折りたたまない
+    if (btn) {
+      clearEcho();
+      return press(btn);
+    }
+    if (raw) return;
+    const th = readThread();
+    if (!th) return echo(t('noThread'), 'exm-warn');
+    if (th.messages.some((m) => m.body == null)) return echo(t('noButton'), 'exm-warn');
+    echo(t(th.messages.length > 1 ? 'allExpanded' : 'oneMessage'));
   }
 
   function page(delta) {

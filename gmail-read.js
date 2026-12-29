@@ -9,6 +9,7 @@ const exmGmail = (() => {
     read: ['既読にする', 'Mark as read'],
     starred: ['スター付き', 'Starred'],
     expandAll: ['すべて展開', 'Expand all'],
+    collapseAll: ['すべて折りたたむ', 'Collapse all'],
     reply: ['返信', 'Reply'],
     replyAll: ['全員に返信', 'Reply all'],
     forward: ['転送', 'Forward'],

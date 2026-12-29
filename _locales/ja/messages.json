@@ -81,7 +81,7 @@
     "message": "直前の操作を取り消す"
   },
   "help_expand": {
-    "message": "スレッドのメールをすべて展開"
+    "message": "スレッドのメールをすべて展開 / 折りたたむ"
   },
   "help_sync": {
     "message": "最新の状態に更新"
@@ -1301,6 +1301,12 @@
   },
   "headersShort": {
     "message": "いつものヘッダを表示します"
+  },
+  "allExpanded": {
+    "message": "すべて展開しています"
+  },
+  "oneMessage": {
+    "message": "メールは 1 通だけです"
   },
   "allFolded": {
     "message": "開いているメールがありません。E ですべて展開できます"
