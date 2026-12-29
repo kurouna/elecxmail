@@ -59,7 +59,7 @@ These are the keys for the mail list and messages. For drafts, see [Drafts](#dra
 | `w` | Write a new message |
 | `a` `A` `C-u a` `C-u A` `f` | Reply / reply with citation / reply to all / reply to all with citation / forward |
 | `d` | Put the dispose mark `d` (trash) |
-| `o` | Put the refile mark `o` (to `%all` = archive, `%trash` or a label; Enter on an empty answer uses the last destination. In the trash: `%inbox` = back to the inbox) |
+| `o` | Put the refile mark `o` (to `%all` = archive, `%trash`, `%inbox` = back to the inbox, or a label, depending on the list; Enter on an empty answer uses the last destination, or `%inbox` in the trash, `%snoozed` and `%spam`) |
 | `O` | Put the label mark `O` (copy; the mail stays in this list. Enter on an empty answer uses the last label) |
 | `F` | Edit the cursor line's labels, comma-separated, and apply them at once |
 | `M-o` / `M-O` | Put the mark `o` / `O` with the previous destination without asking (`M-` is Alt; Option on a Mac) |
@@ -98,13 +98,32 @@ These are the keys for the mail list and messages. For drafts, see [Drafts](#dra
 
 ### Marks
 
-As in Wanderlust, trash and archive do not run at once: you put a mark at the left of the line and execute all marks with `x`. Putting a mark moves the cursor to the next line, skipping lines marked `d` (as `n` / `p` do). If the marked mail was shown in the message pane, the next mail is shown (and becomes read, as with `n`); otherwise only the cursor moves. A line marked `d`, `o`, `O` or `z` refuses other marks until you remove it with `u`. If you leave the folder or page with marks, you are asked `Execute marks in %inbox?` (`n` discards them).
+As in Wanderlust, trash and archive do not run at once: you put a mark at the left of the line and execute all marks with `x`. Putting a mark moves the cursor to the next line, skipping lines marked `d` (as `n` / `p` do). If the marked mail was shown in the message pane, the next mail is shown (and becomes read, as with `n`); otherwise only the cursor moves. A line marked `d`, `o`, `O` or `z` refuses other marks until you remove it with `u`. The destination of `o` / `O` and the time of `z` are shown at the right end of the line (in a label view, a refile to `%all` shows the label it removes, like `-%Work`, and a label that `x` creates if it does not exist shows `(new)`). If you leave the folder or page with marks, you are asked `Execute marks in %inbox?` (`n` discards them).
 
-`o` refiles to `%all` (archive), `%trash` or a Gmail label (written as `%Work` or `%Work/Reports`; `Tab` completes the labels in the folder pane). Enter on an empty answer uses the last destination (never `%trash`). Refiling to a label works like Gmail's Move to: it removes the mail from the inbox and adds the label. It works only in `%inbox`, its category tabs and label views. In a label view (`%Work` and so on) it removes that label and adds the new one (mail that is also in the inbox stays there). You cannot refile to the label you are viewing. If you type a label that is not in the folder pane (a collapsed one, for example), you are asked whether to create it at `x` if it does not exist. With `y`, if Gmail's Move to menu does not have the label at `x`, it is created with Gmail's create-new item and the mail is moved there (`O` creates it from Label as and adds it). With `n`, nothing is created, and the mark stays when the menu does not have the label. An empty answer (the last destination) and `M-o` / `M-O` never create labels. If a label differs only in case, it is used instead. `C-/` does not remove a created label. Labels once seen in Gmail's menus are not asked about again while the page is open. Moving to a category is not supported, because Gmail also archives the mail. Names of Gmail folders and categories (Inbox, Spam, Trash, Social, Updates and so on) cannot be destinations even as label names (except `%inbox` in the trash), so they are never confused with the folders.
+`o` refiles to `%all` (archive), `%trash` or a Gmail label (written as `%Work` or `%Work/Reports`; `Tab` completes the labels in the folder pane). Enter on an empty answer uses the last destination (never `%trash`). Refiling to a label works like Gmail's Move to: it removes the mail from the inbox and adds the label. The table below shows the lists where it works. In a label view (`%Work` and so on) it removes that label and adds the new one (mail that is also in the inbox stays there). You cannot refile to the label you are viewing. If you type a label that is not in the folder pane (a collapsed one, for example), you are asked whether to create it at `x` if it does not exist. With `y`, if Gmail's Move to menu does not have the label at `x`, it is created with Gmail's create-new item and the mail is moved there (`O` creates it from Label as and adds it). With `n`, nothing is created, and the mark stays when the menu does not have the label. An empty answer (the last destination) and `M-o` / `M-O` never create labels. If a label differs only in case, it is used instead. `C-/` does not remove a created label. Labels once seen in Gmail's menus are not asked about again while the page is open. Moving to a category is not supported, because Gmail also archives the mail. Names of Gmail folders and categories (Inbox, Spam, Trash, Social, Updates and so on) cannot be destinations even as label names (except that `%inbox` means the inbox of Gmail in lists where mail can go back to it), so they are never confused with the folders.
 
 To put mail in the trash back in the inbox, press `o` in `%trash`, answer `%inbox` (or just Enter; `M-o` does not ask), and execute the marks with `x`. For several mails, mark them with `*` and press `m o`. It picks the inbox in Gmail's Move to menu, so mail that was archived before it was trashed also goes to the inbox. It does not work in `in:trash` search results.
 
-`O` adds a label without removing the mail from the list, like copy in Wanderlust. It takes labels only and works in any list except the trash, spam and drafts. It uses Gmail's More, then Label as, so the detailed toolbar (where More has no Label as) is not supported yet. Rows that already have the label are left alone (pressing it would remove the label), and after adding, the menu is opened again to confirm the label is on.
+To cancel a snooze, do the same in `%snoozed`: press `o`, answer `%inbox`, and execute the marks with `x`. The mail goes back to the inbox at once. `e` in `%snoozed` cancels the snooze and archives. Refiling to a label there only adds the label, as in Gmail, and the snooze goes on.
+
+To take mail that is not spam out of `%spam`, press `o`, answer `%inbox`, and press `x`. It presses Not spam in Gmail, so it is reported to Gmail, and later mail from that sender goes to the inbox.
+
+What works in which list follows Gmail:
+
+| List | `d` | `e` / `o %all` | `o %inbox` | `o` to a label | `O` `F` | `z` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `%inbox` and its category tabs | yes | yes | - | yes | yes | yes |
+| `%snoozed` | yes | yes | yes | yes | yes | yes (new time) |
+| `%all` `%sent` `%starred` `%imp` and searches | yes | yes | yes | - | yes | yes |
+| Labels | yes | yes (removes the label) | yes | yes | yes | yes |
+| `%trash` | - | - | yes | yes | yes | - |
+| `%spam` | - | - | yes | - | yes | - |
+| Searches with `in:trash` and the like | - | - | - | - | yes | - |
+| `%drafts` | - | - | - | - | - | - |
+
+In results opened from the search options of Gmail and in `%scheduled`, `e`, `o %inbox`, `z` and `o` to a label are refused, because they have not been checked there.
+
+`O` adds a label without removing the mail from the list, like copy in Wanderlust. It takes labels only and works in any list except drafts. It uses Gmail's More, then Label as, so the detailed toolbar (where More has no Label as) is not supported yet. Rows that already have the label are left alone (pressing it would remove the label), and after adding, the menu is opened again to confirm the label is on.
 
 `F` shows the cursor line's labels in the minibuffer, comma-separated (like `Work, Travel`). Edit them and press Enter: each difference is added or removed one at a time and confirmed (no mark is used; the change is applied at once). `Tab` completes the name after the last comma from all labels, collapsed ones included. As with `o`, a name may start with `%` (`%Travel`). For a name that is not a label, you are asked whether to create it (undo does not remove a created label). If creating fails, `F` stops there and removes nothing. Only removing every label asks first. Categories (Social, Updates and so on) are neither shown nor changed. Labels whose names contain a comma cannot be edited and are kept. Removing the label you are viewing takes the line out of the list (Gmail stays on the list even if the thread was open). When a change fails or `C-g` stops it, the echo area lists what was done and what was not.
 
@@ -114,9 +133,9 @@ The thread's labels are shown as `X-Gmail-Labels: Work, Travel` (the inbox and c
 
 `x` deletes (`d` and `o %trash`) and archives two or more mails with one operation each, so `C-/` brings them back together. The summary is updated once, when everything is done.
 
-Deleting and archiving several mails, refiling to a label, `o %inbox` in the trash, `e` in a label view, `O`, `F` and `m f` check the rows in Gmail and use the toolbar. Rows you had checked in Gmail before `x` are unchecked.
+Deleting and archiving several mails, refiling to a label, `o %inbox`, `e` outside `%inbox` and `%snoozed`, `O`, `F` and `m f` check the rows in Gmail and use the toolbar. Rows you had checked in Gmail before `x` are unchecked.
 
-Archiving (`e` and `o %all`) works in `%inbox` and its category tabs. In a label view (`%Work` and so on) it removes that label, like refiling from `%Work` to `%all` in Wanderlust. It does not work in other lists, because archived rows stay there and success cannot be checked. In `%trash`, `%spam`, `%drafts` and searches with `in:trash`, `in:anywhere` and the like, the row's delete button may delete forever, so `d` and `o` marks are refused there (except `o %inbox` in `%trash`, which restores to the inbox). `x` also checks that the button it presses says Delete or Archive. `C-g` stops the rest of `x`.
+In `%all`, `%sent` and searches, the row stays in the list after archiving, moving to the inbox or snoozing; the Inbox label or the snooze time on the row changing shows that it worked. In a label view (`%Work` and so on) `e` removes that label, like refiling from `%Work` to `%all` in Wanderlust. Refiling to a label is refused in `%all`, `%sent` and searches because Gmail has no Move to button there; `O` and then `e` does the same. In `%trash`, `%spam`, `%drafts` and searches with `in:trash`, `in:anywhere` and the like (but not `-in:trash`), the row's delete button may delete forever, so `d` and `o` marks are refused there (except `o` from `%trash` to the inbox or a label, and from `%spam` to the inbox). `x` also checks that the button it presses says Delete or Archive. `C-g` stops the rest of `x`.
 
 ### Snooze
 
@@ -129,7 +148,7 @@ Archiving (`e` and `o %all`) works in `%inbox` and its category tabs. In a label
 | `2027/1/5 9:00` | With a year |
 | `12/24` | December 24 (at Gmail's default time, 8:00 AM) |
 
-Full-width digits work too. `Tab` shows how the input is read (like `12/24(Thu) 9:00`). The date and time are typed into Gmail's own "Pick date & time" dialog and saved, so when Gmail refuses them (a time in the past, for example) its error (like "Invalid time") is shown in the echo area and nothing is snoozed. Snooze works only in `%inbox` and its category tabs (as with archiving, elsewhere the line stays in the list, so success cannot be checked). Snoozed mail is in `%snoozed`.
+Full-width digits work too. `Tab` shows how the input is read (like `12/24(Thu) 9:00`, or `2027/12/24(Fri) 9:00` when it is not this year). The date and time are typed into Gmail's own "Pick date & time" dialog and saved, so when Gmail refuses them (a time in the past, for example) its error (like "Invalid time") is shown in the echo area and nothing is snoozed. Snooze works in most lists, but not in `%trash`, `%spam` or `%drafts` (see the table under Marks). Snoozed mail is in `%snoozed`; refiling it to `%inbox` with `o` cancels the snooze.
 
 ### Display
 

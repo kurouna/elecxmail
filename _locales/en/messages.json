@@ -386,21 +386,21 @@
     }
   },
   "promptRefile": {
-    "message": "Refile to (%all, %trash or a label, empty for $FOLDER$): ",
+    "message": "Refile to ($DESTS$; empty for $FOLDER$): ",
     "placeholders": {
-      "folder": {
+      "dests": {
         "content": "$1"
+      },
+      "folder": {
+        "content": "$2"
       }
     }
   },
-  "promptRestore": {
-    "message": "Refile to (%inbox puts it back in the inbox, empty for %inbox): "
-  },
   "trashMarks": {
-    "message": "In %trash you can only put the mark that restores to the inbox (o, then %inbox) and *"
+    "message": "In %trash only o to %inbox or a label, O, F and * work"
   },
-  "inboxFromTrashOnly": {
-    "message": "o %inbox (back to the inbox) works only in %trash"
+  "inboxNotHere": {
+    "message": "Mail in this list cannot be refiled to %inbox"
   },
   "inboxMissing": {
     "message": "Cannot find exactly one inbox in Gmail's Move to menu"
@@ -448,7 +448,7 @@
     }
   },
   "help_mark": {
-    "message": "Mark: trash / refile (labels too) / archive (refile to %all; removes the label in a label view) / target. In the trash, o %inbox restores to the inbox"
+    "message": "Mark: trash / refile (labels too) / archive (refile to %all; removes the label in a label view) / target. o %inbox puts it back in the inbox (and unsnoozes it)"
   },
   "help_exec": {
     "message": "Execute the marks"
@@ -463,15 +463,15 @@
     "message": "Turn * lines into d / o / O / e / z / mark all lines with *"
   },
   "cannotMarkHere": {
-    "message": "Cannot put d, o or O marks in $FOLDER$ (it may delete forever)",
+    "message": "Cannot put d or o marks in $FOLDER$ (it may delete forever)",
     "placeholders": {
       "folder": {
         "content": "$1"
       }
     }
   },
-  "archiveInboxOnly": {
-    "message": "Archiving (refile to %all) works only in %inbox and label views"
+  "archiveNotHere": {
+    "message": "Mail in this list cannot be archived (refiled to %all)"
   },
   "marksBusy": {
     "message": "Executing marks. Please wait"
@@ -603,8 +603,8 @@
       }
     }
   },
-  "snoozeInboxOnly": {
-    "message": "Snooze works only in the inbox (and its tabs)"
+  "snoozeNotHere": {
+    "message": "Mail in this list cannot be snoozed"
   },
   "snoozeNoMenu": {
     "message": "The Gmail snooze menu did not open"
@@ -616,7 +616,7 @@
     "message": "Gmail did not accept the date and time"
   },
   "snoozeNotGone": {
-    "message": "Could not confirm the snooze (the line is still in the list)"
+    "message": "Could not confirm the snooze (the line did not change)"
   },
   "helpFilter": {
     "message": "Filter (part of a key or description; Escape clears)"
@@ -624,8 +624,8 @@
   "helpNoMatch": {
     "message": "No matching keys"
   },
-  "labelRefileInboxOnly": {
-    "message": "Refiling to a label works only in %inbox and label views"
+  "labelRefileNotHere": {
+    "message": "Mail in this list cannot be refiled to a label (Gmail has no Move to here). O adds a label"
   },
   "labelNotListed": {
     "message": "Marked. $FOLDER$ is not in the folder pane; x checks it in Gmail",
@@ -661,6 +661,27 @@
   },
   "checkMismatch": {
     "message": "Could not check the rows in Gmail"
+  },
+  "copyNotHere": {
+    "message": "Labels cannot be added in %drafts"
+  },
+  "notArchived": {
+    "message": "Could not confirm the archiving (the line did not change)"
+  },
+  "notInInbox": {
+    "message": "Could not confirm the move to the inbox (the line does not show Inbox)"
+  },
+  "aLabel": {
+    "message": "a label"
+  },
+  "listSep": {
+    "message": ", "
+  },
+  "notSpamTo": {
+    "message": "Marked to refile to %inbox; x reports it to Gmail as not spam"
+  },
+  "labelRefileRefused": {
+    "message": "Mail in this list cannot be refiled to a label"
   },
   "notGone": {
     "message": "The rows did not leave the list"
@@ -826,6 +847,9 @@
         "content": "$1"
       }
     }
+  },
+  "markNew": {
+    "message": "(new)"
   },
   "createOnExec": {
     "message": "Marked for $FOLDER$; x creates it if it does not exist",

@@ -72,6 +72,10 @@
 //   createdelay=ms   「作成」を押してから、ラベルができてダイアログが閉じるまでの時間
 //   createfail=1     「作成」を押すと、ダイアログは閉じずにエラーのダイアログが出る
 //   hiddenlabel=1    フォルダ欄に出ていないラベル (隠れ / Hidden) を、メニューにだけ足す
+//   archived=t02     その行は、はじめから受信トレイにない (アーカイブ済み)
+//   nochip=1         一覧の行に、ラベルを出さない (受信トレイは出す)
+//   nozmark=1        スヌーズしても、行に「スヌーズ期間」を出さない
+//   nopick=1         スヌーズのメニューの「日付と時間を選択」の文言が違う
 //   createname=x     ダイアログの名前の欄に、絞り込みの文字ではなく x を入れる
 (async () => {
   const q = new URLSearchParams(location.search);
@@ -129,6 +133,32 @@
   // ---- 一覧 ----
   let main = el('div', { role: 'main' }); // フォルダやページを移ると、別の要素に替わる (下の swapMain)
   const tbody = el('tbody');
+  // メールが受信トレイにあるか、スヌーズ中か。操作するまでは、開いている一覧から決める。
+  // すべてのメール、送信済み、スター付き、検索では、アーカイブやスヌーズをしても行が残り、行のラベルだけが変わる (実際の Gmail で調べた形)
+  const boxes = new Map();
+  if (q.get('archived')) boxes.set(q.get('archived'), { inbox: false, z: false });
+  const boxOf = (id) => boxes.get(id) || (/^#(snoozed|trash|spam)/.test(location.hash) ? { inbox: false, z: location.hash.startsWith('#snoozed') } : { inbox: true, z: false });
+  const rowsStay = () => /^#(all|sent|starred|imp|search)\b/.test(location.hash);
+  const setBox = (ids, inbox, z) => {
+    for (const id of ids) boxes.set(id, { inbox, z });
+    drawRows();
+  };
+  fx.boxOf = boxOf;
+  // 行のラベル (受信トレイも。今見ている一覧のものは出ない) と、スヌーズ中の目印
+  function drawRows() {
+    const here = viewLabel();
+    const inInbox = !location.hash || /^#(inbox|category)/.test(location.hash);
+    for (const tr of tbody.querySelectorAll('tr.zA')) {
+      const { id } = tr.dataset;
+      const { inbox, z } = boxOf(id);
+      const names = [...(inbox && !inInbox ? [M.inbox] : []), ...(q.get('nochip') ? [] : [...(fx.labels.get(id) || [])].filter((n) => n !== here))];
+      for (const e of tr.querySelectorAll('.ar, .by1')) e.remove();
+      tr.querySelector('.xY').prepend(
+        ...names.map((n) => el('div', { class: 'ar as' }, el('div', { class: 'at', title: n }, el('div', { class: 'au' }, el('div', { class: 'av', text: n }))))),
+        ...(z && !q.get('nozmark') ? [el('div', { class: 'by1 cL' }, el('span', { class: 'bzB', text: lang === 'ja' ? 'スヌーズ期間' : 'Snoozed until' }), String(z))] : []),
+      );
+    }
+  }
   const slow = Number(q.get('slow') || 0);
   let opening = false; // opendelay でスレッドが開くのを待っている
   const rows = q.get('evil') ? [...D.rows, { id: 'tevil', from: 'Evil Sender', subject: 'Evil HTML', snippet: 'evil', at: [12, 14, 9, 0], thread: 'evil' }] : D.rows;
@@ -314,19 +344,49 @@
       if (!rows.length) return threadPane.childElementCount && fx.bulk.push(`${kind}:thread`);
       fx.bulk.push(`${kind}:${rows.map((tr) => tr.dataset.id).join(',')}`);
       for (const tr of rows) fx.acted.push(`${kind === 'trash' ? 'bru' : 'brq'}:${tr.dataset.id}`);
+      if (kind === 'archive') {
+        setBox(rows.map((tr) => tr.dataset.id), false, false);
+        if (rowsStay()) return;
+      }
       removeRows(rows, slow);
       if (!slow) syncBar();
     });
     return b;
   };
   const barBtns = q.get('nobar') ? [] : [barBtn('lR', 'archive'), barBtn('nX', 'trash')];
-  const barBox = el('div', { class: 'G-Ni' }, ...barBtns);
+  // 「受信トレイに移動」。行の残る一覧では、「移動」の代わりにこれが出る
+  fx.inboxed = [];
+  const toInbox = lang === 'ja' ? '受信トレイに移動' : 'Move to Inbox';
+  const inboxBtn = el('div', { role: 'button', class: 'T-I aFj', 'aria-label': toInbox, 'data-tooltip': toInbox });
+  inboxBtn.addEventListener('click', () => {
+    const ids = checkedRows().map((tr) => tr.dataset.id);
+    if (!ids.length || q.get('bardead')) return;
+    fx.inboxed.push(ids.join(','));
+    setBox(ids, true, false);
+    toast(M.movedInbox);
+  });
+  // 迷惑メールの一覧の「迷惑メールではない」。受信トレイに移る (「移動」のメニューには受信トレイがない)
+  fx.notSpam = [];
+  const notSpam = q.get('nospambtn') ? '?' : lang === 'ja' ? '迷惑メールではない' : 'Not spam';
+  const notSpamBtn = el('div', { role: 'button', class: 'T-I aFk', 'aria-label': notSpam, 'data-tooltip': notSpam });
+  notSpamBtn.addEventListener('click', () => {
+    const rows = checkedRows();
+    if (!rows.length || q.get('bardead')) return;
+    fx.notSpam.push(rows.map((tr) => tr.dataset.id).join(','));
+    setBox(rows.map((tr) => tr.dataset.id), true, false);
+    removeRows(rows, slow);
+  });
+  const barBox = el('div', { class: 'G-Ni' }, ...barBtns, inboxBtn, notSpamBtn);
   let barTimer = 0;
   const syncBar = () => {
     barBox.style.display = checkedRows().length && !q.get('barhidden') ? '' : 'none';
     clearTimeout(barTimer);
     for (const b of barBtns) b.setAttribute('aria-disabled', 'true');
-    barTimer = setTimeout(() => barBtns.forEach((b) => b.setAttribute('aria-disabled', 'false')), Number(q.get('bardelay') || 40));
+    inboxBtn.style.display = rowsStay() ? '' : 'none';
+    notSpamBtn.style.display = location.hash.startsWith('#spam') ? '' : 'none';
+    // もう受信トレイになくスヌーズ中でもない行だけなら、「アーカイブ」は押せないまま
+    const idle = (b) => b.classList.contains('lR') && rowsStay() && checkedRows().every((tr) => !boxOf(tr.dataset.id).inbox && !boxOf(tr.dataset.id).z);
+    barTimer = setTimeout(() => barBtns.forEach((b) => b.setAttribute('aria-disabled', String(idle(b)))), Number(q.get('bardelay') || 40));
   };
   syncBar();
   new MutationObserver(syncBar).observe(tbody, { subtree: true, attributeFilter: ['class'] }); // チェックで x7 の class が変わる
@@ -375,6 +435,8 @@
   //  押すとすぐ反映されて (すべてに付いていれば外し、そうでなければ付ける)、メニューが閉じる
   fx.labels = new Map(rows.map((r) => [r.id, new Set()]));
   fx.labels.get('t03')?.add(labelNames[0]);
+  setTimeout(drawRows);
+  addEventListener('hashchange', () => drawRows());
   if (q.get('category')) for (const s of fx.labels.values()) s.add(M.fixed[1]);
   // フォルダ欄に出ていない (畳まれた) ラベル
   if (q.get('hiddenlabel')) labelNames.push(lang === 'ja' ? '隠れ' : 'Hidden');
@@ -495,6 +557,7 @@
   });
   const syncNv = () => {
     nvBtn.style.display = viewLabel() ? '' : 'none';
+    moveBtn.style.display = rowsStay() ? 'none' : '';
     nvBtn.setAttribute('aria-label', M.remove(viewLabel()));
   };
   syncNv();
@@ -533,7 +596,7 @@
   let inboxReady = false;
   const render = (filter = moveInput.value) => {
     const names = q.get('menuorder') === 'reverse' ? [...labelNames].reverse() : labelNames;
-    const inbox = inboxReady && !q.get('noinbox') ? [M.inbox] : []; // 受信トレイは、ゴミ箱の一覧で出る
+    const inbox = inboxReady && !q.get('noinbox') ? [M.inbox] : []; // 受信トレイは、ゴミ箱とスヌーズ中とラベルの一覧で出る
     const all = [...M.fixed.slice(0, 4), ...names, ...inbox, ...M.fixed.slice(4)];
     const v = filter.toLowerCase();
     const items = all.filter((n) => n.toLowerCase().includes(v)).map((n) => el('div', { role: 'menuitem', class: 'J-N', title: n, text: n }));
@@ -562,12 +625,23 @@
         return newLabelDialog(sel.dataset.create, (n) => {
           fx.moved.push(`${n}:${rows.map((tr) => tr.dataset.id).join(',')}`);
           toast(M.moved(n));
-          removeRows(rows, slow);
+          for (const tr of rows) fx.labels.get(tr.dataset.id)?.add(n);
+          drawRows();
+          if (!location.hash.startsWith('#snoozed')) removeRows(rows, slow);
         });
       }
       const rows = checkedRows();
       fx.moved.push(`${sel.title}:${rows.map((tr) => tr.dataset.id).join(',')}`);
       toast(sel.title === M.inbox ? M.movedInbox : M.moved(sel.title));
+      const ids = rows.map((tr) => tr.dataset.id);
+      if (sel.title === M.inbox) {
+        setBox(ids, true, false);
+        if (viewLabel()) return; // ラベルの一覧では、受信トレイが付くだけで行は残る
+      } else {
+        for (const id of ids) fx.labels.get(id)?.add(sel.title);
+        drawRows();
+        if (location.hash.startsWith('#snoozed')) return; // スヌーズ中の一覧では、ラベルが付くだけで、スヌーズは続く
+      }
       removeRows(rows, slow);
     }
   });
@@ -577,7 +651,7 @@
     const show = () => {
       setMoveOpen(true);
       moveInput.value = '';
-      inboxReady = false;
+      inboxReady = /^#(snoozed|label)/.test(location.hash); // スヌーズ中とラベルの一覧では、開いたときからある (実際の Gmail)
       render();
       if (location.hash.startsWith('#trash'))
         setTimeout(() => {
@@ -686,17 +760,28 @@
   };
   function openSnooze(r, tr) {
     const menu = el('div', { class: 'J-M brx', role: 'menu', 'aria-label': S.menu });
-    for (const [a, b] of S.items) {
+    // スヌーズ中のメールでは、最後に「スヌーズを解除」が出る
+    const items = S.items.map(([a, b]) => [!b && q.get('nopick') ? '?' : a, b]);
+    if (boxOf(r.id).z) items.push([lang === 'ja' ? 'スヌーズを解除' : 'Unsnooze', '']);
+    for (const [a, b] of items) {
       const it = el('div', { class: 'J-N', role: 'menuitem' }, el('div', { class: 'J-N-Jz' }, el('div', { class: 'bry' }, el('div', { class: 'bsK', text: a }), el('div', { class: 'brz', text: b }))));
       it.addEventListener('click', () => {
         menu.remove();
         if (b) fx.acted.push(`preset:${r.id}`);
+        else if (/解除|Unsnooze/.test(a)) fx.acted.push(`unsnooze:${r.id}`);
         else if (q.get('snoozelate')) setTimeout(() => pickDate(r, tr), Number(q.get('snoozelate')));
         else pickDate(r, tr);
       });
       menu.append(it);
     }
     document.body.append(menu);
+    // Escape では閉じず、外を押すと閉じる (実際の Gmail と同じ)
+    const outside = (e) => {
+      if (menu.contains(e.target)) return;
+      menu.remove();
+      document.removeEventListener('mousedown', outside, true);
+    };
+    setTimeout(() => document.addEventListener('mousedown', outside, true));
   }
   function pickDate(r, tr) {
     const date = el('input', { type: 'text', 'aria-label': S.date });
@@ -755,7 +840,8 @@
         const ms = Number(q.get('savedelay') || 0);
         const done = () => {
           dlg.remove();
-          tr.remove();
+          setBox([r.id], false, date.value);
+          if (!rowsStay() && !viewLabel() && !location.hash.startsWith('#snoozed')) tr.remove();
         };
         if (ms) setTimeout(done, ms);
         else done();
@@ -924,6 +1010,7 @@
   }
   let openRow = null;
   function renderChips() {
+    drawRows();
     if (!openRow) return;
     const names = [lang === 'ja' ? '受信トレイ' : 'Inbox', ...(fx.labels.get(openRow.r.id) || [])];
     openRow.chips.replaceChildren(...names.flatMap((n) => [el('div', { class: 'hN', role: 'button', text: n }), el('div', { class: 'hO', role: 'button' })]));

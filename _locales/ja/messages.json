@@ -386,21 +386,21 @@
     }
   },
   "promptRefile": {
-    "message": "Refile 先 (%all、%trash、ラベル。空なら $FOLDER$): ",
+    "message": "Refile 先 ($DESTS$。空なら $FOLDER$): ",
     "placeholders": {
-      "folder": {
+      "dests": {
         "content": "$1"
+      },
+      "folder": {
+        "content": "$2"
       }
     }
   },
-  "promptRestore": {
-    "message": "Refile 先 (%inbox で受信トレイに戻す。空なら %inbox): "
-  },
   "trashMarks": {
-    "message": "%trash で付けられるのは、受信トレイに戻す印 (o で %inbox) と * だけです"
+    "message": "%trash で使えるのは、%inbox かラベルへの o と、O、F、* だけです"
   },
-  "inboxFromTrashOnly": {
-    "message": "受信トレイに戻す o %inbox は、%trash の一覧でだけ使えます"
+  "inboxNotHere": {
+    "message": "この一覧では、%inbox へ refile できません"
   },
   "inboxMissing": {
     "message": "Gmail の「移動」のメニューで、受信トレイを 1 つに決められません"
@@ -448,7 +448,7 @@
     }
   },
   "help_mark": {
-    "message": "印を付ける: ゴミ箱 / refile (ラベルへも) / アーカイブ (refile 先 %all。ラベルの一覧ではラベルを外す) / target。ゴミ箱では o %inbox で受信トレイに戻す"
+    "message": "印を付ける: ゴミ箱 / refile (ラベルへも) / アーカイブ (refile 先 %all。ラベルの一覧ではラベルを外す) / target。o %inbox で受信トレイに戻す (スヌーズも解除する)"
   },
   "help_exec": {
     "message": "印をまとめて実行"
@@ -463,15 +463,15 @@
     "message": "* の行に d / o / O / e / z の印を付ける / すべての行に *"
   },
   "cannotMarkHere": {
-    "message": "$FOLDER$ では d、o、O の印を付けられません (完全に削除になることがあるため)",
+    "message": "$FOLDER$ では d と o の印を付けられません (完全に削除になることがあるため)",
     "placeholders": {
       "folder": {
         "content": "$1"
       }
     }
   },
-  "archiveInboxOnly": {
-    "message": "アーカイブ (%all への refile) は %inbox とラベルの一覧でだけ使えます"
+  "archiveNotHere": {
+    "message": "この一覧では、アーカイブ (%all への refile) はできません"
   },
   "marksBusy": {
     "message": "印を実行しています。少し待ってください"
@@ -603,8 +603,8 @@
       }
     }
   },
-  "snoozeInboxOnly": {
-    "message": "スヌーズは受信トレイ (とそのタブ) でだけ使えます"
+  "snoozeNotHere": {
+    "message": "この一覧では、スヌーズできません"
   },
   "snoozeNoMenu": {
     "message": "Gmail のスヌーズのメニューが開きませんでした"
@@ -616,7 +616,7 @@
     "message": "Gmail が日時を受け付けませんでした"
   },
   "snoozeNotGone": {
-    "message": "スヌーズできたか確かめられませんでした (行が一覧に残っています)"
+    "message": "スヌーズできたか確かめられませんでした (一覧の行が変わりません)"
   },
   "helpFilter": {
     "message": "キーや説明の一部で絞り込み (Escape で消す)"
@@ -624,8 +624,8 @@
   "helpNoMatch": {
     "message": "合うキーはありません"
   },
-  "labelRefileInboxOnly": {
-    "message": "ラベルへの refile は %inbox とラベルの一覧でだけ使えます"
+  "labelRefileNotHere": {
+    "message": "この一覧では、ラベルへ refile できません (Gmail に「移動」がないため)。O でラベルを付けられます"
   },
   "labelNotListed": {
     "message": "印を付けました。$FOLDER$ はフォルダ欄にないので、x の時に Gmail で確かめます",
@@ -661,6 +661,27 @@
   },
   "checkMismatch": {
     "message": "Gmail で行にチェックを入れられませんでした"
+  },
+  "copyNotHere": {
+    "message": "%drafts では、ラベルを付けられません"
+  },
+  "notArchived": {
+    "message": "アーカイブできたか確かめられませんでした (一覧の行が変わりません)"
+  },
+  "notInInbox": {
+    "message": "受信トレイに戻せたか確かめられませんでした (行に「受信トレイ」が出ません)"
+  },
+  "aLabel": {
+    "message": "ラベル"
+  },
+  "listSep": {
+    "message": "、"
+  },
+  "notSpamTo": {
+    "message": "%inbox へ refile の印を付けました。x で、Gmail に「迷惑メールではない」と報告して戻します"
+  },
+  "labelRefileRefused": {
+    "message": "この一覧では、ラベルへ refile できません"
   },
   "notGone": {
     "message": "一覧から消えませんでした"
@@ -826,6 +847,9 @@
         "content": "$1"
       }
     }
+  },
+  "markNew": {
+    "message": "(新規)"
   },
   "createOnExec": {
     "message": "$FOLDER$ に印を付けました。x の時になければ作ります",

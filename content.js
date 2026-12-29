@@ -707,10 +707,8 @@
       buf.replaceChildren(
         ...state.rows.map((r, i) => {
           const mk = markOf(r);
-          return lineEl(
-            i,
-            i === state.rowCur,
-            `${r.unread ? 'exm-unread' : ''}${r.id && r.id === state.shownId && state.view === 'message' ? ' exm-shown' : ''}${mk ? ` exm-m-${mk === '*' ? 't' : mk}` : ''}`,
+          const arg = markArg(r);
+          const parts = [
             // Wanderlust の既定の書式 "%n%T%P%M/%D(%W)%h:%m %t%[%17(%c %f%) %] %s" に合わせる。
             // %T は一時的な印 (d o *)、%P は持続する印 ($ が U より優先)、%c はスレッドの残りの数 (+2:)
             span('exm-num', String(i + 1).padStart(5)),
@@ -722,6 +720,12 @@
             '] ',
             r.attach ? span('exm-attach', '@') : '',
             span('exm-subj', r.subject || t('noSubject')),
+          ];
+          return lineEl(
+            i,
+            i === state.rowCur,
+            `${r.unread ? 'exm-unread' : ''}${r.id && r.id === state.shownId && state.view === 'message' ? ' exm-shown' : ''}${mk ? ` exm-m-${mk === '*' ? 't' : mk}` : ''}`,
+            ...(arg ? [h('span', { class: 'exm-main' }, ...parts), arg] : parts),
           );
         }),
       );
@@ -1498,13 +1502,13 @@
 
   const RESERVED = ['d', 'o', 'O', 'z'];
 
-  // o の行き先 (dest): '#all'、'#trash'、'#inbox' (ゴミ箱から戻す)、ラベルは 'label:名前' (名前はそのまま持ち、Gmail のメニューの項目の title と比べる)
+  // o の行き先 (dest): '#all'、'#trash'、'#inbox' (受信トレイに戻す)、ラベルは 'label:名前' (名前はそのまま持ち、Gmail のメニューの項目の title と比べる)
   const isLabelDest = (dest) => !!dest?.startsWith('label:');
   const destLabel = (dest) => dest.slice(6);
   const destName = (dest) => (isLabelDest(dest) ? `%${destLabel(dest)}` : folderName(dest));
   // 今見ているラベルの名前 (ラベルの一覧でなければ '')
   const viewLabel = () => (state.listFolder.startsWith('#label/') ? folderName(state.listFolder).slice(1) : '');
-  // 行き先にできない Gmail のフォルダ (迷惑メールへの移動は迷惑メールの報告になる。カテゴリへの移動はまだ作っていない。受信トレイへは、ゴミ箱の一覧からだけ)。
+  // 行き先にできない Gmail のフォルダ (迷惑メールへの移動は迷惑メールの報告になる。カテゴリへの移動はまだ作っていない。受信トレイは parseDest で別に扱う)。
   // # の ID のほか、「移動」や「ラベルを付ける」のメニューに出る日本語と英語の名前も断る (o 迷惑メール で迷惑メールの報告にならないように)
   // カテゴリ (o で断るときに理由を出す。Gmail ではカテゴリへの移動がアーカイブにもなる)
   const CATEGORY_NAMES = ['social', 'updates', 'forums', 'promotions', 'primary', 'ソーシャル', '新着', 'フォーラム', 'プロモーション', 'メイン'];
@@ -1540,19 +1544,49 @@
     for (const n of c) while (!n.toLowerCase().startsWith(p.toLowerCase())) p = p.slice(0, -1);
     return p;
   }
-  // ゴミ箱の一覧。付けられるのは、受信トレイに戻す印 (o %inbox) と * だけ
   const inTrash = () => state.listFolder === '#trash';
+  // 削除ボタンが「完全に削除」や「下書きを破棄」になることがある一覧。検索は # を文字に戻して (?from:bob in:trash の形) 見る。
+  // in: の前が英数字なら別の語 (login: など)、- なら除く条件 (-in:trash) なので当たらない
+  const mayDeleteForever = () =>
+    ['#spam', '#drafts'].includes(state.listFolder) || /^\?(?:.*[^\w-])?(?:in|is|label):"?(trash|spam|drafts?|anywhere)\b/i.test(folderName(state.listFolder));
+  // 一覧の種類。Gmail でできる操作と、操作した後に行が消えるかどうかが違う (docs/label-design.md)。
+  // stay: アーカイブしても受信トレイに戻しても行が残り、「移動」がない一覧。'' は、確かめていないか、操作できない一覧
+  function listKind() {
+    const f = state.listFolder;
+    if (f === '#inbox' || f.startsWith('#category/')) return 'inbox';
+    if (viewLabel()) return 'label';
+    if (['#snoozed', '#trash', '#spam'].includes(f)) return f.slice(1);
+    return ['#all', '#sent', '#starred', '#imp'].includes(f) || (f.startsWith('#search/') && !mayDeleteForever()) ? 'stay' : '';
+  }
+  // 一覧の種類ごとの、o の行き先 (label はラベル)。並びは、行き先を聞く文と補完に出す順
+  const REFILE = {
+    inbox: ['#all', '#trash', 'label'],
+    label: ['#all', '#trash', '#inbox', 'label'],
+    snoozed: ['#inbox', '#all', '#trash', 'label'],
+    trash: ['#inbox', 'label'],
+    spam: ['#inbox'], // 「迷惑メールではない」
+    stay: ['#all', '#trash', '#inbox'],
+    '': ['#trash'],
+  };
+  const canRefile = (dest) => REFILE[listKind()].includes(isLabelDest(dest) ? 'label' : dest);
+  // 操作しても行が消えない行き先か (行のラベルが変わったことで、できたか確かめる)
+  const rowsStay = (dest, kind = listKind()) =>
+    dest === '#all' ? kind === 'stay' : dest === '#inbox' ? kind === 'stay' || kind === 'label' : isLabelDest(dest) && kind === 'snoozed';
+  // 空の答えと M-o の行き先が %inbox になる一覧 (受信トレイに戻すことが多い)
+  const inboxFirst = () => ['snoozed', 'trash', 'spam'].includes(listKind());
   const isInbox = (name) => LABEL.inbox.some((n) => n.toLowerCase() === name.toLowerCase());
-  // refile 先の候補 (Tab の補完): %all、%trash と、フォルダ欄のラベル。ゴミ箱では %inbox だけ
-  const refileNames = () => inTrash() ? ['%inbox'] : ['%all', '%trash', ...state.folders.filter((f) => f.group === 'labels').map((f) => f.name)];
+  // o の行き先の候補 (Tab の補完): この一覧で使える %all、%trash、%inbox と、フォルダ欄のラベル
+  const labelNames = () => state.folders.filter((f) => f.group === 'labels').map((f) => f.name);
+  const fixedNames = () => REFILE[listKind()].filter((d) => d !== 'label').map(destName);
+  const refileNames = () => [...fixedNames(), ...(canRefile('label:') ? labelNames() : [])];
   // 答えを行き先にする。% は付けなくてもよい (%%foo は % で始まるラベル %foo)。行き先にできなければ ''
   // 大文字・小文字は区別しない (%ALL は %all、フォルダ欄の Work を work と打ってもよい)。Gmail のラベルの名前は大文字・小文字だけでは分けられない
   function parseDest(v) {
     const name = (v.startsWith('%') ? v : `%${v}`).slice(1).trim();
     const lc = name.toLowerCase();
     if (lc === 'all' || lc === 'trash') return `#${lc}`;
-    // 受信トレイは、ゴミ箱の一覧でだけ行き先にできる (Gmail の画面の名前で打ってもよい)
-    if (inTrash() && isInbox(lc)) return '#inbox';
+    // 受信トレイは、戻せる一覧でだけ行き先にできる (Gmail の画面の名前で打ってもよい)
+    if (canRefile('#inbox') && isInbox(lc)) return '#inbox';
     if (!name || systemName(name) || lc.startsWith('category/')) return '';
     if (state.folders.some((f) => f.group === 'gmail' && f.name.toLowerCase() === `%${lc}`)) return '';
     const labels = state.folders.filter((f) => f.group === 'labels');
@@ -1562,14 +1596,15 @@
   // o / O の印を付けたときのエコー欄
   function refileEcho(dest, mark = 'o') {
     if (dest === '#all' && viewLabel()) return echo(t('unlabelTo', `%${viewLabel()}`));
+    if (dest === '#inbox' && listKind() === 'spam') return echo(t('notSpamTo'));
     // フォルダ欄は畳まれたラベルなどを読めないので、ないラベルでも印は付け、x の時に Gmail のメニューで確かめる
     if (isLabelDest(dest) && !knownLabel(destLabel(dest))) return echo(t('labelNotListed', destName(dest)), 'exm-warn');
     echo(t(mark === 'O' ? 'copyTo' : 'refileTo', destName(dest)));
   }
   // 空で答えたときの行き先: o は前回の行き先 (この一覧で使えなければ %all)、O は前回のラベル (なければ '' で、空の答えは断る)
-  // ゴミ箱での o は %inbox
+  // ゴミ箱、スヌーズ中、迷惑メールでの o は %inbox
   const destDefault = (mark) =>
-    mark === 'o' && inTrash() ? '#inbox' : mark === 'O'
+    mark === 'o' && inboxFirst() ? '#inbox' : mark === 'O'
       ? state.lastLabel && !markRefused('O', state.lastLabel) ? state.lastLabel : ''
       : state.lastRefile && !markRefused('o', state.lastRefile) ? state.lastRefile : '#all';
 
@@ -1586,29 +1621,41 @@
   const markable = () => state.focus === 'summary' && !!state.rows[state.rowCur]?.id;
   const markOf = (r) => (marksHere() && state.marks.get(r.id)?.mark) || '';
 
-  // d / o の印を付けられる一覧か。ゴミ箱・迷惑メール・下書きでは、行の削除ボタンが「完全に削除」や「下書きを破棄」になることがあるので付けない。
-  // アーカイブ (%all への refile)、ラベルへの refile、スヌーズ (z) は受信トレイだけ (ほかの一覧では行が消えず、実行できたか分からない)。
-  // ただしラベルの一覧の %all への refile は、そのラベルを外す (行が消える)
+  // 印の行の右端に出す、行き先や日時 (Wanderlust と同じく、x の前に一覧で見渡せるように)。出すものがなければ null。
+  // 今の一覧の印だけを見る (markOf)。別の一覧へ移った直後は、前の一覧の印がまだ残っている
+  function markArg(r) {
+    const mark = markOf(r);
+    if (!['o', 'O', 'z'].includes(mark)) return null;
+    const { dest, create } = state.marks.get(r.id);
+    if (mark === 'z') return span('exm-arg', whenText(dest, t));
+    // ラベルの一覧の %all は、アーカイブではなくそのラベルを外す
+    const off = dest === '#all' && viewLabel();
+    const name = off ? `%${off}` : destName(dest);
+    // 長い名前は先頭を省く (exm-arg-name)。- と (新規) は省かれないように外に置く
+    return h('span', { class: 'exm-arg', title: name }, off && '-', h('span', { class: 'exm-arg-name' }, h('bdi', { dir: 'ltr' }, name)), create && ` ${t('markNew')}`);
+  }
+
+  // この一覧で印を付けられない理由 (付けられれば '')。Gmail でできることは、できるだけ同じようにできるようにする。
+  // 断るのは、取り返しのつかないことになりうるもの (ゴミ箱・迷惑メール・下書きでは、削除ボタンが「完全に削除」や「下書きを破棄」になる)、
+  // Gmail にボタンがないもの (stay の一覧の「移動」)、意味のないもの (今見ているラベルへの移動)、実際の動きを確かめていないもの。
+  // ラベルの一覧の %all への refile は、アーカイブではなく、そのラベルを外す
   function markRefused(mark, dest) {
     if (mark === '*') return '';
-    // 受信トレイに戻すのは、ゴミ箱の一覧だけ (「移動」で行が消える。ほかの一覧では消えず、できたか分からない)
-    if (dest === '#inbox') return mark === 'o' && inTrash() ? '' : t('inboxFromTrashOnly');
-    if (inTrash() && mark !== 'z') return t('trashMarks');
-    // 受信トレイでだけ使えるもの (アーカイブとスヌーズ) は、そう伝える (ゴミ箱などでも「d や o は付けられない」より分かりやすい)
-    const inbox = state.listFolder === '#inbox' || state.listFolder.startsWith('#category/');
-    if (mark === 'o' && dest === '#all' && !inbox && !viewLabel()) return t('archiveInboxOnly');
-    // ラベルへの refile は、受信トレイとラベルの一覧で (Gmail の「移動」で行が消える)。今見ているラベルへは移さない
+    const kind = listKind();
+    if (mark === 'z') return ['inbox', 'label', 'snoozed', 'stay'].includes(kind) ? '' : t('snoozeNotHere');
     const sameAsView = typeof dest === 'string' && isLabelDest(dest) && !!viewLabel() && destLabel(dest).toLowerCase() === viewLabel().toLowerCase();
-    if (mark === 'o' && isLabelDest(dest) && !inbox && !viewLabel()) return t('labelRefileInboxOnly');
-    if (mark === 'o' && sameAsView) return t('refileSameLabel', `%${viewLabel()}`);
-    // O (ラベルを付ける) は行が消えないので、どの一覧でも使える。行き先はラベルだけで、今見ているラベルには付けない (もう付いている)
-    if (mark === 'O' && dest != null && !isLabelDest(dest)) return t('cannotCopy', destName(dest));
-    if (mark === 'O' && sameAsView) return t('copySameLabel', `%${viewLabel()}`);
-    if (mark === 'z' && !inbox) return t('snoozeInboxOnly');
-    // 検索は # を文字に戻して (?from:bob in:trash の形) 見る。in: の前が英数字なら別の語 (login: など)
-    if (['#spam', '#drafts'].includes(state.listFolder) || /^\?(?:.*[^\w])?in:(trash|spam|drafts?|anywhere)\b/i.test(folderName(state.listFolder)))
-      return t('cannotMarkHere', folderName(state.listFolder));
-    return '';
+    // O (ラベルを付ける) は「ラベルを付ける」のメニューを使い、削除ボタンは押さない。行き先はラベルだけ
+    if (mark === 'O') {
+      if (state.listFolder === '#drafts') return t('copyNotHere');
+      if (dest != null && !isLabelDest(dest)) return t('cannotCopy', destName(dest));
+      return sameAsView ? t('copySameLabel', `%${viewLabel()}`) : '';
+    }
+    const ok = mark === 'o' && canRefile(dest);
+    if (kind === 'trash') return ok ? '' : t('trashMarks');
+    if (mark === 'o' && !ok && dest !== '#trash') return t(dest === '#inbox' ? 'inboxNotHere' : dest === '#all' ? 'archiveNotHere' : kind === 'stay' ? 'labelRefileNotHere' : 'labelRefileRefused');
+    if (sameAsView) return t('refileSameLabel', `%${viewLabel()}`);
+    if (kind === 'spam' && ok) return ''; // 削除ボタンは押さない
+    return mayDeleteForever() ? t('cannotMarkHere', folderName(state.listFolder)) : '';
   }
 
   function setMark(mark, dest = '', { create = false } = {}) {
@@ -1665,11 +1712,13 @@
     // O は行き先を聞く前に、この一覧で付けられるかを見る (ゴミ箱など)
     const refusedHere = mark === 'O' && markRefused('O');
     if (refusedHere) return echo(refusedHere, 'exm-warn');
+    // 行き先がどれも断られる一覧 (下書きなど) では、聞かない
+    if (mark === 'o' && !listKind() && mayDeleteForever()) return echo(t('cannotMarkHere', folderName(state.listFolder)), 'exm-warn');
     const copy = mark === 'O';
-    const names = copy ? refileNames().slice(2) : refileNames();
+    const names = copy ? labelNames() : refileNames();
     const withPct = (v) => (v.startsWith('%') ? v : `%${v}`);
     const def = destDefault(mark);
-    prompt(inTrash() ? t('promptRestore') : copy ? (def ? t('promptCopy', destName(def)) : t('promptCopyNoDefault')) : t('promptRefile', destName(def)), {
+    prompt(copy ? (def ? t('promptCopy', destName(def)) : t('promptCopyNoDefault')) : t('promptRefile', [...fixedNames(), ...(canRefile('label:') ? [t('aLabel')] : [])].join(t('listSep')), destName(def)), {
       complete(v) {
         // g と同じく、大文字・小文字は区別しない (綴りは候補のものにする)
         const c = names.filter((n) => n.toLowerCase().startsWith(withPct(v).toLowerCase()));
@@ -1683,13 +1732,13 @@
         // ラベルは打ったとおりに使う (フォルダ欄に出ていないラベルを、出ている別のラベルと取り違えないように。補完は Tab で)
         const s = withPct(v);
         const ls = s.toLowerCase();
-        const hits = copy || names.some((n) => n.toLowerCase() === ls) || s.length < 3 ? [] : (inTrash() ? ['%inbox'] : ['%all', '%trash']).filter((n) => n.startsWith(ls));
+        const hits = copy || names.some((n) => n.toLowerCase() === ls) || s.length < 3 ? [] : fixedNames().filter((n) => n.startsWith(ls));
         if (copy && !v && !def) return echo(t('copyNoLabel'), 'exm-warn');
         const dest = !v ? def : parseDest(hits.length === 1 ? hits[0] : s);
         if (copy && !isLabelDest(dest)) return echo(t('cannotCopy', s), 'exm-warn');
         if (!dest && inTrash()) return echo(t('trashMarks'), 'exm-warn');
         const typed = s.slice(1).trim();
-        if (!dest && isInbox(typed)) return echo(t('inboxFromTrashOnly'), 'exm-warn');
+        if (!dest && isInbox(typed)) return echo(t('inboxNotHere'), 'exm-warn');
         if (!dest) return echo(t(categoryName(typed) ? 'cannotRefileCategory' : 'cannotRefile', s), 'exm-warn');
         const finish = (create) => {
           if (!markRefused(mark, dest)) {
@@ -1710,7 +1759,7 @@
   // M-o / M-O: 聞かずに、前回の行き先 (o) か前回のラベル (O) で印を付ける (Wanderlust の wl-summary-refile-prev-destination)。
   // ラベルは作らない
   function markPrev(mark) {
-    const dest = mark === 'O' ? state.lastLabel : inTrash() ? '#inbox' : state.lastRefile;
+    const dest = mark === 'O' ? state.lastLabel : inboxFirst() ? '#inbox' : state.lastRefile;
     if (!dest) return echo(t('noPrevDest'), 'exm-warn');
     setMark(mark, dest);
   }
@@ -1994,9 +2043,81 @@
     return true;
   }
 
+  // 行のラベル (受信トレイも) と、スヌーズ中の目印 (「スヌーズ期間 …」。言語によらず class で見る)
+  const chipNames = (el) => [...el.querySelectorAll('.ar .at')].map(itemName);
+  const inInbox = (el) => chipNames(el).some((n) => LABEL.inbox.includes(n));
+  const snoozeText = (el) => [...el.querySelectorAll('.by1.cL')].map((e) => e.textContent).join();
+  // Gmail で決めた後に、行 ids がすべて test(行の要素, ID) を満たすか、一覧から消えるのを待つ
+  const waitRows = (ids, test) =>
+    holdingCancel(() =>
+      waitFor(
+        () =>
+          ids.every((id) => {
+            const el = findRowEl(id);
+            return !el || !shown(el) || test(el, id);
+          }),
+        3000,
+      ),
+    );
+
+  // 行が残る一覧でのアーカイブ。行の「受信トレイ」が消えた (受信トレイになかったものは、スヌーズの目印が変わった) ことで確かめる。
+  // もう受信トレイになくスヌーズ中でもない行だけなら、Gmail の「アーカイブ」は押せないままなので、できたことにする
+  async function archiveStaying(ids) {
+    const els = ids.map(findRowEl);
+    if (els.some((el) => !el)) return t('noTarget'); // 待つ間に片付けられた
+    const before = new Map(els.map((el, i) => [ids[i], { inbox: inInbox(el), snooze: snoozeText(el) }]));
+    const idle = [...before.values()].every((b) => !b.inbox && !b.snooze);
+    const res = await pressBar(ids, 'archive');
+    if (res === BY_ROW) {
+      const btn = firstShown('.G-atb [role="button"].lR');
+      const off = btn && isLabel(btn, 'archive') && btn.getAttribute('aria-disabled') === 'true' && checkedIds().sort().join('\n') === [...ids].sort().join('\n');
+      return idle && off ? true : t('noButton');
+    }
+    if (res !== true) return res;
+    const done = (el, id) => !inInbox(el) && (before.get(id).inbox || !before.get(id).snooze || snoozeText(el) !== before.get(id).snooze);
+    return (await waitRows(ids, done)) ? true : t('notArchived');
+  }
+
+  // ツールバーのボタン (class が cls で、文言が key) を、チェックした行 ids に押す
+  async function pressBarButton(ids, cls, key) {
+    const btn = await waitFor(() => {
+      const b = firstShown(`.G-atb [role="button"].${cls}`);
+      return b && isLabel(b, key) && b.getAttribute('aria-disabled') !== 'true' ? b : null;
+    }, 2000);
+    if (state.cancel) return null;
+    if (!btn) return t('noButton');
+    if (checkedIds().sort().join('\n') !== [...ids].sort().join('\n')) return t('checkMismatch');
+    press(btn);
+    gmailOps++;
+    return true;
+  }
+
+  // 行が残る一覧から受信トレイに戻す。ラベルの一覧では「移動」、ほかでは「受信トレイに移動」のボタン。行に「受信トレイ」が出たことで確かめる
+  async function inboxStaying(ids) {
+    const res = await (viewLabel() ? moveTo('', false, { inbox: true }) : pressBarButton(ids, 'aFj', 'toInbox'));
+    if (res !== true) return res;
+    return (await waitRows(ids, inInbox)) ? true : t('notInInbox');
+  }
+
+  // スヌーズ中の一覧からラベルへ移す (ラベルが付くだけで、スヌーズは続く)。行にラベルが出たことで確かめる。
+  // 一覧に出さない設定のラベルもあるので、出なければ「ラベルを付ける」のメニューで確かめる
+  async function labelStaying(ids, name, create) {
+    const res = await moveTo(name, create);
+    if (res !== true) return res;
+    const lc = name.toLowerCase();
+    if (await waitRows(ids, (el) => chipNames(el).some((n) => n.toLowerCase() === lc))) return true;
+    return holdingCancel(async () => {
+      await closeMenu();
+      const item = await labelItem(name);
+      // 2 行以上では、一部の行にだけ付いていても true になるので、1 行ずつやり直す
+      if (item && typeof item === 'object') return item.getAttribute('aria-checked') !== 'true' ? t('copyNotApplied', `%${name}`) : ids.length > 1 ? MIXED : true;
+      return item || t('copyNotApplied', `%${name}`);
+    });
+  }
+
   // 「移動」のメニューで、ラベル name へ移す。絞り込み欄に名前を入れ、title がちょうど同じ項目が選ばれているときだけ Enter を送る
   // (項目のクリックは効かないことがある。合う項目がないと「"…" (新規作成)」が選ばれるので、そのときは送らない)
-  // inbox: ゴミ箱から受信トレイに戻す (name は使わず、Gmail の言語での受信トレイの名前を選ぶ。作らない)
+  // inbox: 受信トレイに戻す (name は使わず、Gmail の言語での受信トレイの名前を選ぶ。作らない)
   async function moveTo(name, create = false, { inbox = false } = {}) {
     if (!inbox && systemName(name)) return t('cannotRefile', `%${name}`);
     await closeMenu(); // 前に開いたまま残ったメニューは、先に閉じておく
@@ -2283,10 +2404,11 @@
     state.holdList = true; // 一覧は 1 通ずつ減らさず、終わってから一度に描き直す
     // Gmail の「削除」にする印 (d と o %trash)。まとめて 1 回で済むように、o のものも d と一緒に行う
     const trashed = (m) => m.mark === 'd' || (m.mark === 'o' && m.dest === '#trash');
-    // ツールバーでまとめて行う印: ラベルへの refile、ゴミ箱から受信トレイに戻す refile、ラベルの一覧の %all への refile (ラベルを外す)、O (ラベルを付ける)
-    const viaToolbar = (mark, m) => mark === 'O' || (mark === 'o' && (isLabelDest(m.dest) || m.dest === '#inbox' || (m.dest === '#all' && viewLabel())));
-    const toolbarAct = (mark, dest, rows, create) => () =>
-      mark === 'O' ? copyTo(destLabel(dest), rows, create) : dest === '#inbox' ? moveTo('', false, { inbox: true }) : isLabelDest(dest) ? moveTo(destLabel(dest), create) : removeViewLabel(view);
+    // ツールバーでまとめて行う印: ラベルへの refile、受信トレイに戻す refile、ラベルの一覧の %all への refile (ラベルを外す)、行が残る一覧のアーカイブ、O (ラベルを付ける)
+    const kind0 = listKind();
+    const viaToolbar = (mark, m) => mark === 'O' || (mark === 'o' && (isLabelDest(m.dest) || m.dest === '#inbox' || (m.dest === '#all' && ['label', 'stay'].includes(kind0))));
+    const toolbarAct = (mark, dest, ids, create) => () =>
+      mark === 'O' ? copyTo(destLabel(dest), ids.length, create) : rowsStay(dest, kind0) ? (dest === '#all' ? archiveStaying(ids) : dest === '#inbox' ? inboxStaying(ids) : labelStaying(ids, destLabel(dest), create)) : dest === '#inbox' ? (kind0 === 'spam' ? pressBarButton(ids, 'aFk', 'notSpam') : moveTo('', false, { inbox: true })) : isLabelDest(dest) ? moveTo(destLabel(dest), create) : removeViewLabel(view);
     // Gmail の画面が別の一覧に変わっていたり、ここでは付けられない印だったりしたら実行しない。その理由 (実行してよければ空)。
     // 途中で移ると state.listFolder も変わるので、始めの一覧と比べる (移った先にも同じメールがあると、e でラベルが外れたりする)
     const from = state.listFolder;
@@ -2322,8 +2444,8 @@
             reason = t('noTarget');
           }
           if (!ids.length) continue;
-          const stay = mark === 'O';
-          let res = await onChecked(ids, toolbarAct(mark, dest, ids.length, creates.has(dest)), { stay });
+          const stay = mark === 'O' || rowsStay(dest, kind0);
+          let res = await onChecked(ids, toolbarAct(mark, dest, ids, creates.has(dest)), { stay });
           batched = true;
           // ラベルの付いた行と付いていない行が混ざっていたら、1 行ずつやり直す
           if (res.reason === MIXED) {
@@ -2331,7 +2453,7 @@
             let why = '';
             for (const id of ids) {
               if ((cancelled = state.cancel)) break;
-              const one = await onChecked([id], toolbarAct(mark, dest, 1, creates.has(dest)), { stay });
+              const one = await onChecked([id], toolbarAct(mark, dest, [id], creates.has(dest)), { stay });
               for (const x of one.done) done.add(x);
               if ((cancelled = one.cancelled)) break;
               if (one.reason) why = one.reason === MIXED ? t('copyNotApplied', destName(dest)) : one.reason;
@@ -2583,6 +2705,7 @@
     if (!el || !shown(el)) return t('noTarget');
     const cand = el.querySelector('td.bq4 li.brv') || [...el.querySelectorAll('td.bq4 li')].find((li) => isLabel(li, 'snooze'));
     if (!cand || !isLabel(cand, 'snooze')) return t('noButton');
+    const leaves = listKind() === 'inbox'; // スヌーズした行が一覧から消えるか
     // メニューも画面も、押す前から開いていたもの (閉じずに残った「移動」のメニューなど) と取り違えない。
     // 押した後は、C-g でも出るのを待って閉じる (後から出て残ると、次の行のものと取り違える)
     const menus = () => [...document.querySelectorAll('[role="menu"]')].filter((m) => !ui.root.contains(m) && shown(m) && m.querySelector('[role="menuitem"]'));
@@ -2590,14 +2713,19 @@
     press(cand);
     const menu = await holdingCancel(() => waitFor(() => menus().find((m) => !oldMenus.has(m)), 2000));
     if (!menu) return state.cancel ? null : t('snoozeNoMenu');
-    if (state.cancel) {
+    // スヌーズのメニューは Escape では閉じず、外 (一覧) を押すと閉じる (実際の Gmail で確かめた)
+    const leaveMenu = async (why) => {
       await closeMenu();
-      return null;
-    }
-    // 「日付と時間を選択」(文言で探し、見つからなければメニューの最後の項目)
-    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+      if (menu.isConnected && shown(menu)) press(el.closest('[role="main"]') || document.body);
+      ui.root.focus({ preventScroll: true });
+      return why;
+    };
+    if (state.cancel) return leaveMenu(null);
+    // 「日付と時間を選択」は、文言で探す。スヌーズ中のメールでは最後の項目が「スヌーズを解除」なので、見つからなければ何も押さない
+    const pick = [...menu.querySelectorAll('[role="menuitem"]')].find((i) => isLabel(i, 'pickDate'));
+    if (!pick) return leaveMenu(t('snoozeNoDialog'));
     const oldDialogs = new Set(snoozeDialogs());
-    press(items.find((i) => isLabel(i, 'pickDate')) || items.at(-1));
+    press(pick);
     const dlg = await holdingCancel(() => waitFor(() => snoozeDialogs().find((d) => !oldDialogs.has(d)), 5000));
     if (!dlg) return state.cancel ? null : t('snoozeNoDialog');
     const button = (key) => [...dlg.querySelectorAll('button, [role="button"]')].find((b) => isLabel(b, key));
@@ -2633,8 +2761,11 @@
     // 保存を押した後は、C-g でも閉じるのを待つ (保存が済んだ後に「キャンセル」を押したり、スヌーズした行の印を残したりしないように)
     return holdingCancel(async () => {
       if (!(await waitFor(() => !dlg.isConnected || !shown(dlg), 3000))) return giveUp(errors() || t('snoozeRejected'));
-      if (state.shownId === id) state.shownId = '';
-      return (await waitFor(() => !el.isConnected || !shown(el), 3000)) ? true : t('snoozeNotGone');
+      if (leaves && state.shownId === id) state.shownId = '';
+      // 受信トレイの外では行が残るので、行にスヌーズの目印が出たことで確かめる
+      // (もうスヌーズ中の行では、画面がエラーなしで閉じたことだけで見る。目印は日付だけのことがあり、同じ日の別の時刻では変わらない)
+      const done = leaves ? await waitFor(() => !el.isConnected || !shown(el), 3000) : await waitRows([id], snoozeText);
+      return done ? true : t('snoozeNotGone');
     });
   }
 

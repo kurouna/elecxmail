@@ -32,11 +32,13 @@ const exmWhen = (() => {
     return date ? { date, time } : null;
   }
 
-  // 日時を見せる形 (12/24(木) 9:00)。t は文言を引く関数 (曜日の名前に使う)
-  function whenText({ date, time }, t) {
+  // 日時を見せる形 (12/24(木) 9:00)。今年でなければ年も付ける (2027/12/24(金) 9:00)。t は文言を引く関数 (曜日の名前に使う)。
+  // 年を省くのは見せるときだけ。Gmail には、date の年まで書く (gmailDateText)
+  function whenText({ date, time }, t, now = new Date()) {
     const wd = t('weekdays').split(',')[date.getDay()];
     const hm = time ? ` ${time.h}:${String(time.m).padStart(2, '0')}` : '';
-    return `${date.getMonth() + 1}/${date.getDate()}(${wd})${hm}`;
+    const y = date.getFullYear() === now.getFullYear() ? '' : `${date.getFullYear()}/`;
+    return `${y}${date.getMonth() + 1}/${date.getDate()}(${wd})${hm}`;
   }
 
   // Gmail の日付・時刻の欄と同じ書き方で書く。欄に最初から入っている値 (sample) と同じになる書き方を、

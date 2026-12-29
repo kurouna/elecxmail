@@ -17,6 +17,8 @@ const exmGmail = (() => {
     snooze: ['スヌーズ', 'Snooze'],
     moveTo: ['移動', 'Move to'],
     inbox: ['受信トレイ', 'Inbox'],
+    notSpam: ['迷惑メールではない', 'Not spam', 'Report not spam'],
+    toInbox: ['受信トレイに移動', 'Move to inbox', 'Move to Inbox'],
     more: ['その他', 'More'],
     labelAs: ['ラベルを付ける', 'Label as'],
     pickDate: ['日付と時間を選択', 'Pick date & time'],

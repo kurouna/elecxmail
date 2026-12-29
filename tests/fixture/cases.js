@@ -97,6 +97,22 @@
   }
   const draftMode = () => $$('.exm-mode').map((e) => e.textContent).find((x) => x.includes('*draft*'));
   const tmarks = () => $$('.exm-summary-buf .exm-tmark').map((e) => e.textContent);
+  // 印の行の右端に出る、行き先や日時 (なければ '')
+  const margs = () => lines().map((e) => $('.exm-arg', e)?.textContent || '');
+  // このページの今の日時を at にする (時計は進む)
+  const RealDate = Date;
+  function setNow(at) {
+    const off = at - RealDate.now();
+    window.Date = class extends RealDate {
+      constructor(...a) {
+        if (a.length) super(...a);
+        else super(RealDate.now() + off);
+      }
+      static now() {
+        return RealDate.now() + off;
+      }
+    };
+  }
 
   // ---- 下書きの専用ウィンドウ (dw=1。ページの中の iframe) ----
   const W = () => window.FX.win;
@@ -261,10 +277,24 @@
       3000,
       () => `line ${i} shown (cursor ${curAt()}, pane ${hdr('Subject')})`,
     );
+  // o の行き先を聞く文。names はその一覧で使える行き先、label はラベルへも移せるか
+  const refilePrompt = (def, names = ['%all', '%trash'], label = true) => t('promptRefile', [...names, ...(label ? [t('aLabel')] : [])].join(t('listSep')), def);
+  const openList = async (hash) => {
+    location.hash = hash;
+    const name = hash.startsWith('#search/') ? `?${decodeURIComponent(hash.slice(8))}` : `%${hash.slice(1)}`;
+    await until(() => $('.exm-summary .exm-mode').textContent.includes(name) && lines().length, 2000, name);
+  };
+  // 一覧の行に出ているラベル (受信トレイも) と、スヌーズ中の目印
+  const chips = (id) => $$(`[role=main] tr.zA[data-id="${id}"] .at`).map((e) => e.title).join();
+  const zmark = (id) => !!$(`[role=main] tr.zA[data-id="${id}"] .by1`);
   const inboxName = () => (window.FX.lang === 'ja' ? '受信トレイ' : 'Inbox');
   const openTrash = async () => {
     location.hash = '#trash';
     await until(() => $('.exm-summary .exm-mode').textContent.includes('%trash'), 2000, 'trash');
+  };
+  const openSnoozed = async () => {
+    location.hash = '#snoozed';
+    await until(() => $('.exm-summary .exm-mode').textContent.includes('%snoozed') && lines().length, 2000, 'snoozed');
   };
   const labelView = async (name) => {
     location.hash = `#label/${encodeURIComponent(name)}`;
@@ -1462,12 +1492,13 @@
       },
     })),
     {
-      name: 'marks: archive is refused outside the inbox',
+      name: 'marks: archive is refused in %spam and %drafts',
       async run() {
-        location.hash = '#all';
-        await until(() => $('.exm-summary .exm-mode').textContent.includes('%all'), 2000, 'list');
-        keys('e');
-        eq(echo(), t('archiveInboxOnly'), 'echo');
+        for (const hash of ['#spam', '#drafts']) {
+          await openList(hash);
+          keys('e');
+          eq(echo(), t('archiveNotHere'), hash);
+        }
       },
     },
     {
@@ -1786,6 +1817,167 @@
         eq(window.FX.opened, 1, 'opened');
       },
     },
+    // ---------- 印の行き先と日時を、行の右端に出す ----------
+    ...['', 'lang=en'].map((query) => ({
+      name: `arg: marks show their destination or time at the right end${query ? ' (en)' : ''}`,
+      query,
+      async run() {
+        setNow(new Date(2026, 11, 29, 10, 0));
+        const wd = t('weekdays').split(',');
+        await refile(`%${LB().work}`);
+        await refile(`%${LB().travel}`, 'O');
+        keys('e Z');
+        await snoozeAnswer('12/31 9:00');
+        keys('Z');
+        await snoozeAnswer('2027/12/24');
+        await refile('%trash');
+        keys('d *');
+        const want = [`%${LB().work}`, `%${LB().travel}`, '%all', `12/31(${wd[4]}) 9:00`, `2027/12/24(${wd[5]})`, '%trash', '', ''];
+        eq(tmarks().slice(0, 8).join(''), 'oOozzod*', 'marks');
+        eq(margs().slice(0, 8).join('|'), want.join('|'), 'right ends');
+        await refile(`%${LB().travel}`);
+        key('o', { altKey: true, code: 'KeyO' });
+        key('O', { altKey: true, shiftKey: true, code: 'KeyO' });
+        eq(margs().slice(9, 11).join('|'), `%${LB().travel}|%${LB().travel}`, 'M-o and M-O');
+        cursorTo(0);
+        keys('u');
+        eq(margs()[0], '', 'u');
+        keys('m u');
+        eq(margs().join(''), '', 'm u');
+      },
+    })),
+    {
+      name: 'arg: m o and m z show it on every target line, and x clears it',
+      async run() {
+        keys('* * m o');
+        await snoozeAnswer(`%${LB().work}`);
+        eq(margs().slice(0, 3).join('|'), `%${LB().work}|%${LB().work}|`, 'm o');
+        keys('x');
+        await until(() => echo().includes(t('done')), 6000, 'done');
+        eq(margs().join(''), '', 'gone after x');
+        cursorTo(0);
+        keys('* * m z');
+        await snoozeAnswer('9:00');
+        ok(margs()[0].endsWith(' 9:00') && margs()[0] === margs()[1] && !margs()[2], 'm z');
+      },
+    },
+    {
+      name: 'arg: in a label view %all shows the label it removes, and the trash shows %inbox',
+      async run() {
+        await labelView(LB().work);
+        keys('e');
+        eq(margs()[0], `-%${LB().work}`, 'the label');
+        keys('m u');
+        cursorTo(0);
+        await openTrash();
+        await refile('%inbox');
+        eq(margs()[0], '%inbox', 'the trash');
+      },
+    },
+    {
+      name: 'arg: a label that x creates is told apart, and a mark that failed keeps it',
+      async run() {
+        await refile('%新規');
+        key('y', {}, await until(() => $('.exm-echo input'), 1000, 'ask'));
+        eq(margs()[0], `%新規 ${t('markNew')}`, 'new');
+        await refileNo('%nolabel');
+        eq(margs()[1], '%nolabel', 'not created');
+        cursorTo(0);
+        keys('u x');
+        await until(() => echo().includes(t('execFailed', '1')), 8000, () => `failed (${echo()})`);
+        eq(margs().join(''), '%nolabel', 'kept');
+      },
+    },
+    {
+      name: 'arg: nothing is left in another list, and it follows a thread that gets new mail',
+      async run() {
+        await refile('%all');
+        for (const a of ['data-legacy-last-message-id', 'data-legacy-last-non-draft-message-id']) window.FX.rowEl('t01').querySelector(`[${a}]`).setAttribute(a, 't01m2');
+        window.FX.rowEl('t01').querySelector('.bog').textContent = 'new mail';
+        await until(() => lines()[0].textContent.includes('new mail'), 2000, 'read again');
+        eq(margs()[0], '%all', 'the same thread');
+        location.hash = '#all';
+        await until(() => $('.exm-summary .exm-mode').textContent.includes('%all') && lines().length, 3000, 'all');
+        eq(margs().join(''), '', 'another list');
+      },
+    },
+    {
+      name: 'arg: long subjects and labels keep the columns, the end of the label and the pane width',
+      async run() {
+        const long = `%${'とても長い親ラベル/'.repeat(12)}報告`;
+        window.FX.rowEl('t02').querySelector('.bog').textContent = '長い件名'.repeat(60);
+        await until(() => lines()[1].textContent.includes('長い件名長い'), 2000, 'subject');
+        await refileNo(long);
+        await refileNo(long);
+        cursorTo(3);
+        setNow(new Date(2026, 11, 29, 10, 0));
+        keys('Z');
+        await snoozeAnswer('2027/12/24 19:00');
+        const left = (e, sel) => Math.round($(sel, e).getBoundingClientRect().left);
+        const buf = $('.exm-summary-buf');
+        for (const w of ['', '420px']) {
+          $('.exm-summary').style.width = w;
+          const row = lines();
+          for (const i of [0, 1, 3]) {
+            const [r, a] = [row[i].getBoundingClientRect(), $('.exm-arg', row[i]).getBoundingClientRect()];
+            ok(a.right <= r.right + 0.5 && a.left > r.left && a.width > 20, `inside ${i} ${w}`);
+            eq(Math.round(r.height), Math.round(row[2].getBoundingClientRect().height), 'height');
+            for (const c of ['.exm-date', '.exm-from']) eq(left(row[i], c), left(row[4], c), `${c} ${i}`);
+          }
+          const name = $('.exm-arg-name', row[0]);
+          ok(name.scrollWidth > name.clientWidth, 'the label is cut');
+          // 末尾は見えていて、先頭は切れている
+          const text = $('bdi', name).firstChild;
+          const box = name.getBoundingClientRect();
+          const pos = (from, to) => {
+            const range = document.createRange();
+            range.setStart(text, from);
+            range.setEnd(text, to);
+            return range.getBoundingClientRect();
+          };
+          const tail = pos(long.length - 2, long.length);
+          ok(tail.right <= box.right + 1 && tail.left >= box.left, 'the end is shown');
+          ok(pos(0, 1).left < box.left, 'the head is cut');
+          const z = $('.exm-arg', row[3]);
+          ok(z.scrollWidth <= z.clientWidth + 1, 'the time is not cut');
+          ok(buf.scrollWidth <= buf.clientWidth, 'no sideways scroll');
+        }
+      },
+    },
+    {
+      name: 'arg: not bold on an unread line, and not in the color of the subject',
+      async run() {
+        await refile('%all');
+        const row = lines()[0];
+        ok(row.classList.contains('exm-unread'), 'unread');
+        const a = getComputedStyle($('.exm-arg', row));
+        eq(a.fontWeight, '400', 'weight');
+        ok(a.color !== getComputedStyle($('.exm-subj', row)).color, 'color');
+        eq(a.color, getComputedStyle($('.exm-tmark', row)).color, 'the color of the mark');
+      },
+    },
+    ...['', 'lang=en'].map((query) => ({
+      name: `arg: a snooze marked before the new year keeps its year when x runs after it${query ? ' (en)' : ''}`,
+      query,
+      async run() {
+        const wd = t('weekdays').split(',');
+        const typed = [];
+        document.addEventListener('change', (e) => e.target.closest('[role=dialog]') && typed.push(e.target.value), true);
+        setNow(new Date(2026, 11, 29, 10, 0));
+        keys('Z');
+        await snoozeAnswer('12/31 9:00');
+        keys('Z');
+        await snoozeAnswer('1/5 9:00');
+        eq(margs().slice(0, 2).join('|'), `12/31(${wd[4]}) 9:00|2027/1/5(${wd[2]}) 9:00`, 'this year');
+        setNow(new Date(2027, 0, 2, 10, 0));
+        keys('x');
+        await until(() => echo().includes(t('execFailed', '1')), 9000, () => `done (${echo()})`);
+        eq(typed[0], gmailDate(new Date(2026, 11, 31)), 'the year that was marked');
+        ok(echo().includes(window.FX.lang === 'ja' ? '日付が無効です' : 'Invalid date'), `the error of Gmail (${echo()})`);
+        eq(window.FX.snoozed.map((x) => `${x.id} ${x.date}`).join(), `t02 ${gmailDate(new Date(2027, 0, 5))}`, 'only the date to come');
+        eq(margs()[0], `2026/12/31(${wd[4]}) 9:00`, 'the past year is shown on the mark that is left');
+      },
+    })),
     // ---------- ゴミ箱から受信トレイに戻す (o %inbox。1.1.0) ----------
     ...['', 'lang=en', 'menustay=1', 'inboxlabel=1', 'inboxlabel=1&lang=en'].map((query) => ({
       name: `restore: o %inbox in the trash and x move the mails to the inbox${query ? ` (${query})` : ''}`,
@@ -1815,7 +2007,7 @@
         await openTrash();
         keys('o');
         let input = await until(() => $('.exm-echo input'), 2000, 'prompt');
-        eq($('.exm-echo .exm-prompt').textContent, t('promptRestore'), 'prompt');
+        eq($('.exm-echo .exm-prompt').textContent, refilePrompt('%inbox', ['%inbox']), 'prompt');
         input.value = 'i';
         key('Tab', {}, input);
         eq(input.value, '%inbox', 'completed');
@@ -1828,7 +2020,7 @@
         await until(() => $('.exm-summary .exm-mode').textContent.includes('%inbox'), 2000, 'inbox');
         keys('o');
         input = await until(() => $('.exm-echo input'), 2000, 'prompt');
-        eq($('.exm-echo .exm-prompt').textContent, t('promptRefile', `%${LB().work}`), 'last destination');
+        eq($('.exm-echo .exm-prompt').textContent, refilePrompt(`%${LB().work}`), 'last destination');
       },
     },
     {
@@ -1847,12 +2039,9 @@
       name: 'restore: other marks and destinations are still refused in the trash',
       async run() {
         await openTrash();
-        for (const k of ['d', 'O', 'F']) {
-          keys(k);
-          eq(echo(), t('trashMarks'), k);
-          ok(!$('.exm-echo input'), `${k}: no prompt`);
-        }
-        for (const v of ['%trash', '%all', `%${LB().work}`, '%nolabel', '%spam', '%category/social']) {
+        keys('d');
+        eq(echo(), t('trashMarks'), 'd');
+        for (const v of ['%trash', '%all', '%spam', '%category/social']) {
           await refile(v);
           eq(echo(), t('trashMarks'), v);
           ok(!$('.exm-echo input'), `${v}: no question`);
@@ -1860,16 +2049,380 @@
         ok(tmarks().every((m) => !m.trim()), 'no marks');
       },
     },
-    ...['#inbox', '#spam', '#search/in%3Atrash', '#label/x'].map((hash) => ({
-      name: `restore: o %inbox is refused outside the trash (${hash})`,
+    // %snoozed でも、受信トレイへ移すとスヌーズが解除されて行が消える (2026-12-29 に実際の Gmail で確かめた)
+    ...['', 'lang=en', 'menustay=1'].map((query) => ({
+      name: `unsnooze: o %inbox in %snoozed and x move the mails to the inbox${query ? ` (${query})` : ''}`,
+      query,
       async run() {
-        location.hash = hash === '#label/x' ? `#label/${encodeURIComponent(LB().work)}` : hash;
+        await openSnoozed();
+        await refile('%inbox');
+        eq(echo(), t('refileTo', '%inbox'), 'echo');
+        eq(margs()[0], '%inbox', 'right end');
+        await refile('');
+        key('o', { altKey: true, code: 'KeyO' });
+        ok(!$('.exm-echo input'), 'M-o does not ask');
+        keys('* * m o');
+        const input = await until(() => $('.exm-echo input'), 1000, 'prompt');
+        eq($('.exm-echo .exm-prompt').textContent, refilePrompt('%inbox', ['%inbox', '%all', '%trash']), 'prompt');
+        input.value = 'i';
+        key('Tab', {}, input);
+        eq(input.value, '%inbox', 'completed');
+        key('Enter', {}, input);
+        eq(margs().join('|').replace(/\|+$/, ''), Array(5).fill('%inbox').join('|'), 'five marks');
+        eq(window.FX.moved.length, 0, 'nothing before x');
+        keys('x');
+        await until(() => echo().includes(t('done')), 6000, () => `exec (${echo()})`);
+        eq(window.FX.moved.join(' '), `${inboxName()}:t01,t02,t03,t04,t05`, 'moved at once');
+        eq(window.FX.acted.length + window.FX.created.length, 0, 'nothing else');
+        ok(rowGone('t01') && rowGone('t05') && !margs().join(''), 'rows and marks gone');
+        eq(checks(), 0, 'no checks left');
+      },
+    })),
+    {
+      name: 'unsnooze: in %snoozed the other marks work too, and the last destination is kept',
+      async run() {
+        await refile(`%${LB().work}`);
+        keys('m u');
+        await openSnoozed();
+        cursorTo(0);
+        await refile('%tr');
+        await refile(LB().work, 'O');
+        keys('d');
+        await refile('受信トレイ');
+        eq(tmarks().slice(0, 4).join(''), 'oOdo', 'marks');
+        eq(margs().slice(0, 4).join('|'), `%trash|%${LB().work}||%inbox`, 'right ends');
+        keys('m u O');
+        const input = await until(() => $('.exm-echo input'), 1000, 'prompt');
+        input.value = LB().work.slice(0, 1);
+        key('Tab', {}, input);
+        eq(input.value, `%${LB().work}`, 'O completes labels');
+        key('g', { ctrlKey: true }, input);
+        location.hash = '#inbox';
+        await until(() => $('.exm-summary .exm-mode').textContent.includes('%inbox'), 2000, 'inbox');
+        keys('o');
+        await until(() => $('.exm-echo input'), 1000, 'prompt');
+        eq($('.exm-echo .exm-prompt').textContent, refilePrompt(`%${LB().work}`), 'last destination');
+      },
+    },
+    ...['#inbox', '#scheduled'].map((hash) => ({
+      name: `restore: o %inbox is refused where it means nothing or is not known to work (${hash})`,
+      async run() {
+        location.hash = hash;
         await sleep(400);
         for (const v of ['%inbox', '受信トレイ', 'Inbox']) {
           await refile(v);
-          eq(echo(), t('inboxFromTrashOnly'), v);
+          eq(echo(), t('inboxNotHere'), v);
         }
         ok(tmarks().every((m) => !m.trim()), 'no marks');
+      },
+    })),
+    // ---------- 一覧ごとの操作 (2026-12-29 に実際の Gmail で確かめた動きに合わせる) ----------
+    // すべてのメール、送信済み、検索などでは、アーカイブやスヌーズをしても行が残る。行の「受信トレイ」とスヌーズの目印で、できたか確かめる
+    ...['#all', '#sent', '#starred', '#imp', '#search/foo', '#search/foo -in%3Atrash', '#all&lang=en', '#all&checkdelay=200&bardelay=300'].map((v) => {
+      const [hash, ...rest] = v.split('&');
+      return {
+        name: `folder: e, o %inbox, Z and d work in ${v}, where the rows stay`,
+        query: ['archived=t02', ...rest].join('&'),
+        async run() {
+          await openList(hash);
+          cursorTo(0);
+          await until(() => chips('t01') === inboxName() && chips('t02') === '', 1000, 'labels on the rows');
+          keys('e');
+          eq(echo(), t('refileTo', '%all'), 'e');
+          await refile('%inbox');
+          eq(echo(), t('refileTo', '%inbox'), 'o %inbox');
+          keys('Z');
+          await snoozeAnswer('0900');
+          keys('d');
+          eq(tmarks().slice(0, 4).join(''), 'oozd', 'marks');
+          eq(margs().slice(0, 2).join('|'), '%all|%inbox', 'right ends');
+          keys('x');
+          await until(() => echo().includes(t('done')), 9000, () => `exec (${echo()})`);
+          eq(window.FX.bulk.join(' '), 'archive:t01', 'archived with the toolbar');
+          eq(window.FX.inboxed.join(' '), 't02', 'back in the inbox');
+          eq(window.FX.snoozed.map((s) => s.id).join(), 't03', 'snoozed');
+          ok(window.FX.acted.includes('bru:t04') && rowGone('t04'), 'trashed');
+          ok(!rowGone('t01') && !rowGone('t02') && !rowGone('t03'), 'the rows stay');
+          eq([chips('t01'), chips('t02'), zmark('t03')].join('|'), `|${inboxName()}|true`, 'the state');
+          ok(tmarks().every((m) => !m.trim()) && !margs().join(''), 'no marks left');
+          eq(checks(), 0, 'no checks left');
+        },
+      };
+    }),
+    {
+      name: 'folder: in %all several lines go at once, and an archived line is done without pressing',
+      query: 'archived=t02',
+      async run() {
+        await openList('#all');
+        cursorTo(0);
+        keys('e e e x');
+        await until(() => echo().includes(t('done')), 9000, () => `exec (${echo()})`);
+        eq(window.FX.bulk.join(' '), 'archive:t01,t02,t03', 'at once');
+        cursorTo(1);
+        keys('e x');
+        await until(() => !tmarks().includes('o') && echo().includes(t('done')), 9000, () => `again (${echo()})`);
+        eq(window.FX.bulk.length, 1, 'nothing to press');
+        cursorTo(0);
+        keys('* *');
+        await refile('%inbox', 'm o');
+        keys('x');
+        await until(() => window.FX.inboxed.length, 5000, 'inbox');
+        await until(() => echo().includes(t('done')), 9000, () => `exec (${echo()})`);
+        eq(window.FX.inboxed.join(' '), 't01,t02', 'both at once');
+      },
+    },
+    {
+      name: 'folder: in %all a snoozed line is unsnoozed by e and by o %inbox',
+      async run() {
+        await openList('#all');
+        cursorTo(0);
+        for (const k of ['e', 'o']) {
+          cursorTo(0);
+          keys('z');
+          await snoozeAnswer('0900');
+          await until(() => zmark('t01') && echo().includes(t('snoozedUntil', '').trim().slice(-6)), 5000, () => `snoozed (${echo()})`);
+          if (k === 'e') keys('e');
+          else await refile('%inbox');
+          keys('x');
+          await until(() => echo().includes(t('done')), 9000, () => `exec ${k} (${echo()})`);
+          eq(zmark('t01'), false, k);
+          eq(chips('t01'), k === 'e' ? '' : inboxName(), `${k}: the inbox`);
+        }
+      },
+    },
+    {
+      name: 'folder: where the rows stay, what did not happen is a failure and keeps the marks',
+      query: 'bardead=1&nozmark=1&archived=t02',
+      async run() {
+        await openList('#all');
+        cursorTo(0);
+        keys('e');
+        await refile('%inbox');
+        keys('Z');
+        await snoozeAnswer('0900');
+        keys('x');
+        await until(() => echo().includes(t('execFailed', '3')), 20000, () => `failed (${echo()})`);
+        eq(tmarks().slice(0, 3).join(''), 'ooz', 'marks stay');
+        eq(checks(), 0, 'no checks left');
+      },
+    },
+    {
+      name: 'folder: in %all, e without the Archive button is a failure even if the line is not in the inbox',
+      query: 'nobar=1&archived=t01',
+      async run() {
+        await openList('#all');
+        cursorTo(0);
+        keys('e x');
+        await until(() => echo().includes(t('execFailed', '1')), 9000, () => `failed (${echo()})`);
+        eq(tmarks()[0], 'o', 'the mark stays');
+      },
+    },
+    {
+      name: 'folder: in %all z keeps the shown mail',
+      async run() {
+        await openList('#all');
+        cursorTo(0);
+        key(' ');
+        await until(() => lines()[0].classList.contains('exm-shown'), 4000, 'shown');
+        keys('z');
+        await snoozeAnswer('0900');
+        await until(() => zmark('t01') && !$('.exm-echo input') && window.FX.snoozed.length, 5000, 'snoozed');
+        await sleep(500);
+        ok(lines()[0].classList.contains('exm-shown'), 'still shown');
+      },
+    },
+    {
+      name: 'folder: in %snoozed, several lines to a label that is not shown on the lines are checked one by one',
+      query: 'nochip=1&mixedtrue=1',
+      async run() {
+        await openSnoozed();
+        cursorTo(1);
+        await refile(`%${LB().work}`);
+        await refile(`%${LB().work}`);
+        keys('x');
+        await until(() => echo().includes(t('done')), 25000, () => `exec (${echo()})`);
+        eq(window.FX.moved.map((m) => m.split(':')[1]).join(' '), 't02,t03 t02 t03', 'one by one');
+        ok(tmarks().every((m) => !m.trim()), 'no marks left');
+      },
+    },
+    {
+      name: 'folder: o in %all offers %all, %trash and %inbox, and a label is refused with a hint',
+      async run() {
+        await refile(`%${LB().work}`);
+        keys('m u');
+        await openList('#all');
+        keys('o');
+        const input = await until(() => $('.exm-echo input'), 1000, 'prompt');
+        eq($('.exm-echo .exm-prompt').textContent, refilePrompt('%all', ['%all', '%trash', '%inbox'], false), 'prompt');
+        input.value = '%i';
+        key('Tab', {}, input);
+        eq(input.value, '%inbox', 'completed');
+        key('g', { ctrlKey: true }, input);
+        await refile(`%${LB().work}`);
+        eq(echo(), t('labelRefileNotHere'), 'a label');
+        await refile(`%${LB().work}`, 'O');
+        eq(tmarks().join('').trim(), 'O', 'O works');
+      },
+    },
+    ...['', 'lang=en', 'nochip=1'].map((query) => ({
+      name: `folder: in %snoozed e archives, o to a label keeps the snooze, and Z changes the time${query ? ` (${query})` : ''}`,
+      query,
+      async run() {
+        await openSnoozed();
+        cursorTo(0);
+        keys('e');
+        await refile(`%${LB().travel}`);
+        eq(echo(), t('refileTo', `%${LB().travel}`), 'a label');
+        keys('Z');
+        await snoozeAnswer('0900');
+        keys('x');
+        await until(() => echo().includes(t('done')), 15000, () => `exec (${echo()})`);
+        eq(window.FX.acted.join(), 'bqX brq:t01'.replace('bqX ', ''), 'archived, and never unsnoozed by the menu');
+        ok(rowGone('t01'), 'the archived line is gone');
+        eq(window.FX.moved.join(' '), `${LB().travel}:t02`, 'moved');
+        ok(!rowGone('t02') && zmark('t02') && window.FX.labels.get('t02').has(LB().travel), 'the label is on and the snooze stays');
+        eq(window.FX.snoozed.map((s) => s.id).join(), 't03', 'a new time');
+        ok(!rowGone('t03') && zmark('t03'), 'still snoozed');
+        ok(tmarks().every((m) => !m.trim()), 'no marks left');
+        keys('m a m e x');
+        await until(() => window.FX.bulk.length, 5000, 'archive all');
+        ok(window.FX.bulk[0].startsWith('archive:t02,t03,'), 'several at once');
+      },
+    })),
+    {
+      name: 'folder: in %snoozed x creates a label and the snooze stays',
+      async run() {
+        await openSnoozed();
+        cursorTo(0);
+        await refile('%新しい');
+        const input = await until(() => $('.exm-echo input'), 1000, 'ask create');
+        key('y', {}, input);
+        keys('x');
+        await until(() => window.FX.created.length, 6000, () => `created (${echo()})`);
+        await until(() => echo().includes(t('done')), 9000, () => `exec (${echo()})`);
+        ok(!rowGone('t01') && zmark('t01') && window.FX.labels.get('t01').has('新しい'), 'labelled');
+      },
+    },
+    ...['#snoozed', '#inbox'].map((hash) => ({
+      name: `folder: when the menu has no Pick date & time, nothing is pressed (${hash})`,
+      query: 'nopick=1',
+      async run() {
+        await openList(hash);
+        cursorTo(0);
+        keys('z');
+        await snoozeAnswer('0900');
+        await until(() => echo().includes(t('snoozeNoDialog')), 8000, () => `told (${echo()})`);
+        eq(window.FX.acted.length + window.FX.snoozed.length, 0, 'nothing pressed');
+        ok(!$('[role=menu]') || !$$('[role=menu]').some((m) => !m.closest('#exm') && m.offsetHeight), 'the menu is closed');
+      },
+    })),
+    {
+      name: 'folder: in a label view o %inbox and Z work and the rows stay, and e still removes the label',
+      async run() {
+        await labelView(LB().work);
+        cursorTo(0);
+        keys('Z');
+        await snoozeAnswer('0900');
+        keys('x');
+        await until(() => zmark('t01') && echo().includes(t('done')), 9000, () => `snoozed (${echo()})`);
+        cursorTo(0);
+        await refile('%inbox');
+        eq(echo(), t('refileTo', '%inbox'), 'echo');
+        keys('x');
+        await until(() => window.FX.moved.length && echo().includes(t('done')), 9000, () => `inbox (${echo()})`);
+        eq(window.FX.moved.join(), `${inboxName()}:t01`, 'moved');
+        ok(!rowGone('t01') && !zmark('t01') && chips('t01') === inboxName(), 'in the inbox, not snoozed');
+        cursorTo(0);
+        keys('e x');
+        await until(() => window.FX.unlabeled.length, 5000, 'label removed');
+      },
+    },
+    ...['', 'lang=en'].map((query) => ({
+      name: `folder: in %spam o %inbox and x press Not spam${query ? ' (en)' : ''}`,
+      query,
+      async run() {
+        await openList('#spam');
+        cursorTo(0);
+        keys('o');
+        const input = await until(() => $('.exm-echo input'), 1000, 'prompt');
+        eq($('.exm-echo .exm-prompt').textContent, refilePrompt('%inbox', ['%inbox'], false), 'prompt');
+        key('Enter', {}, input);
+        eq(echo(), t('notSpamTo'), 'told that it is reported');
+        key('o', { altKey: true, code: 'KeyO' });
+        eq(margs().slice(0, 3).join('|'), '%inbox|%inbox|', 'marks');
+        eq(window.FX.notSpam.length, 0, 'nothing before x');
+        keys('x');
+        await until(() => echo().includes(t('done')), 6000, () => `exec (${echo()})`);
+        eq(window.FX.notSpam.join(' '), 't01,t02', 'pressed once');
+        eq(window.FX.moved.length + window.FX.acted.length + window.FX.inboxed.length, 0, 'nothing else');
+        ok(rowGone('t01') && rowGone('t02') && !rowGone('t03'), 'the rows are gone');
+        eq(checks(), 0, 'no checks left');
+      },
+    })),
+    {
+      name: 'folder: in %spam, without the Not spam button nothing is pressed and the mark stays',
+      query: 'nospambtn=1',
+      async run() {
+        await openList('#spam');
+        cursorTo(0);
+        await refile('%inbox');
+        keys('x');
+        await until(() => echo().includes(t('execFailed', '1')), 9000, () => `failed (${echo()})`);
+        eq(window.FX.notSpam.length + window.FX.acted.length, 0, 'nothing pressed');
+        eq(tmarks()[0], 'o', 'the mark stays');
+      },
+    },
+    {
+      name: 'folder: in %trash o to a label takes the mail out, and O and F work',
+      async run() {
+        await openTrash();
+        cursorTo(0);
+        await refile(`%${LB().travel}`);
+        eq(echo(), t('refileTo', `%${LB().travel}`), 'o');
+        await refile(`%${LB().work}`, 'O');
+        eq(tmarks().slice(0, 2).join(''), 'oO', 'marks');
+        keys('x');
+        await until(() => echo().includes(t('done')), 9000, () => `exec (${echo()})`);
+        eq(window.FX.moved.join(), `${LB().travel}:t01`, 'moved');
+        ok(rowGone('t01') && !rowGone('t02'), 'only the moved one is gone');
+        eq(window.FX.labelOps.join(), `${LB().work}:+:t02`, 'labelled');
+        keys('F');
+        await until(() => $('.exm-echo input'), 5000, () => `F (${echo()})`);
+      },
+    },
+    ...['#drafts', '#search/in%3Aanywhere foo', '#search/label%3Atrash', '#search/is%3Adraft'].map((hash) => ({
+      name: `folder: o is refused before asking in ${hash}, where nothing can be refiled`,
+      async run() {
+        await openList(hash);
+        const why = t('cannotMarkHere', hash.startsWith('#search') ? `?${decodeURIComponent(hash.slice(8))}` : `%${hash.slice(1)}`);
+        for (const k of ['o', 'd', 'm a m o']) {
+          keys(k);
+          eq(echo(), why, k);
+          ok(!$('.exm-echo input'), `${k}: no prompt`);
+        }
+        keys('m u e');
+        eq(echo(), t('archiveNotHere'), 'e');
+        ok(tmarks().every((m) => !m.trim()), 'no marks');
+      },
+    })),
+    ...['#spam', '#scheduled'].map((hash) => ({
+      name: `folder: what may delete forever or is not known stays refused in ${hash}`,
+      async run() {
+        await openList(hash);
+        for (const [v, k] of [['%all', 'archiveNotHere'], ['%inbox', 'inboxNotHere'], [`%${LB().work}`, 'labelRefileRefused']]) {
+          if (hash === '#spam' && v === '%inbox') continue; // 「迷惑メールではない」で戻せる
+          await refile(v);
+          eq(echo(), t(k), v);
+        }
+        if (hash !== '#scheduled') {
+          keys('d');
+          eq(echo(), t('cannotMarkHere', '%spam'), 'd');
+          await refile('%trash');
+          eq(echo(), t('cannotMarkHere', '%spam'), 'o %trash');
+        }
+        ok(tmarks().every((m) => !m.trim()), 'no marks');
+        keys('O');
+        await until(() => $('.exm-echo input'), 1000, 'O asks a label');
       },
     })),
     {
@@ -2281,13 +2834,14 @@
       },
     },
     {
-      name: 'snooze: refused outside the inbox',
+      name: 'snooze: refused in %trash, %spam, %drafts and %scheduled',
       async run() {
-        location.hash = '#all';
-        await until(() => $('.exm-summary .exm-mode').textContent.includes('%all'), 2000, 'list');
-        keys('z');
-        eq(echo(), t('snoozeInboxOnly'), 'echo');
-        ok(!$('.exm-echo input'), 'no prompt');
+        for (const hash of ['#trash', '#spam', '#drafts', '#scheduled']) {
+          await openList(hash);
+          keys('z');
+          eq(echo(), t('snoozeNotHere'), hash);
+          ok(!$('.exm-echo input'), 'no prompt');
+        }
       },
     },
     {
@@ -2651,12 +3205,12 @@
       },
     },
     {
-      name: 'marks: z in the trash says it works only in the inbox, e and d tell what works there',
+      name: 'marks: z in the trash is refused, e and d tell what works there',
       async run() {
         location.hash = '#trash';
         await until(() => $('.exm-summary .exm-mode').textContent.includes('%trash'), 2000, 'list');
         keys('z');
-        eq(echo(), t('snoozeInboxOnly'), 'z');
+        eq(echo(), t('snoozeNotHere'), 'z');
         keys('e');
         eq(echo(), t('trashMarks'), 'e');
         keys('d');
@@ -5568,7 +6122,7 @@
       async run() {
         keys('o');
         await until(() => $('.exm-echo input'), 2000, 'prompt');
-        eq($('.exm-echo .exm-prompt').textContent, t('promptRefile', '%all'), 'prompt shows the default');
+        eq($('.exm-echo .exm-prompt').textContent, refilePrompt('%all'), 'prompt shows the default');
         $('.exm-echo input').value = `%${LB().work}`;
         key('Enter', {}, $('.exm-echo input'));
         eq(tmarks()[0], 'o', 'mark');
@@ -5697,13 +6251,13 @@
         await refile(`%${LB().work}`);
         keys('o');
         await until(() => $('.exm-echo input'), 2000, 'prompt');
-        eq($('.exm-echo .exm-prompt').textContent, t('promptRefile', `%${LB().work}`), 'last destination');
+        eq($('.exm-echo .exm-prompt').textContent, refilePrompt(`%${LB().work}`), 'last destination');
         key('Enter', {}, $('.exm-echo input'));
         eq(echo(), t('refileTo', `%${LB().work}`), 'empty uses it');
         await refile('%trash');
         keys('o');
         await until(() => $('.exm-echo input'), 2000, 'prompt');
-        eq($('.exm-echo .exm-prompt').textContent, t('promptRefile', `%${LB().work}`), 'not %trash');
+        eq($('.exm-echo .exm-prompt').textContent, refilePrompt(`%${LB().work}`), 'not %trash');
       },
     },
     {
@@ -5720,12 +6274,12 @@
       },
     },
     {
-      name: 'label: o to a label works in the inbox and label views, not in searches',
+      name: 'label: o to a label works in the inbox and label views, not in searches (Gmail has no Move to there)',
       async run() {
         location.hash = '#search/foo';
         await until(() => $('.exm-summary .exm-mode').textContent.includes('?foo'), 2000, 'search view');
         await refile(`%${LB().travel}`);
-        eq(echo(), t('labelRefileInboxOnly'), 'refused in a search');
+        eq(echo(), t('labelRefileNotHere'), 'refused in a search');
         ok(!tmarks().includes('o'), 'no mark');
         await labelView(LB().work);
         await refile(`%${LB().work}`);
@@ -5756,7 +6310,7 @@
         await labelView(LB().work);
         keys('o');
         await until(() => $('.exm-echo input'), 2000, 'prompt');
-        eq($('.exm-echo .exm-prompt').textContent, t('promptRefile', `%${LB().travel}`), 'default is the last label');
+        eq($('.exm-echo .exm-prompt').textContent, refilePrompt(`%${LB().travel}`, ['%all', '%trash', '%inbox']), 'default is the last label');
         key('g', { ctrlKey: true }, $('.exm-echo input'));
       },
     },
@@ -5768,7 +6322,7 @@
           await refile(v);
           const cat = /category\/|ソーシャル|プロモーション|Social|Promotions/i.test(v);
           const inbox = /^% ?(inbox|受信トレイ)$/i.test(v); // Gmail の画面の名前で打っても、使える所を案内する
-          eq(echo(), inbox ? t('inboxFromTrashOnly') : t(cat ? 'cannotRefileCategory' : 'cannotRefile', v), v);
+          eq(echo(), inbox ? t('inboxNotHere') : t(cat ? 'cannotRefileCategory' : 'cannotRefile', v), v);
         }
         for (const v of local) {
           await refile(v, 'O');
@@ -5898,10 +6452,10 @@
       },
     },
     {
-      name: 'label: O is refused in the trash',
+      name: 'label: O is refused in %drafts',
       async run() {
-        location.hash = '#trash';
-        await until(() => $('.exm-summary .exm-mode').textContent.includes('%trash'), 2000, 'trash');
+        location.hash = '#drafts';
+        await until(() => $('.exm-summary .exm-mode').textContent.includes('%drafts'), 2000, 'drafts');
         keys('O');
         ok($('.exm-echo').classList.contains('exm-warn'), `warn: ${echo()}`);
         ok(!$('.exm-echo input'), 'no prompt');
@@ -10919,8 +11473,10 @@
         eq(gmailTimeText('8:00', { h: 13, m: 5 }), '13:05', '24-hour time');
         eq(gmailTimeText('???', { h: 9, m: 5 }), '9:05', 'unknown time format');
         const wd = () => 'Sun,Mon,Tue,Wed,Thu,Fri,Sat';
-        eq(whenText({ date: day, time: { h: 9, m: 5 } }, wd), '1/5(Tue) 9:05', 'date and time');
-        eq(whenText({ date: day, time: null }, wd), '1/5(Tue)', 'date only');
+        eq(whenText({ date: day, time: { h: 9, m: 5 } }, wd, new Date(2027, 11, 31)), '1/5(Tue) 9:05', 'date and time');
+        eq(whenText({ date: day, time: null }, wd, new Date(2027, 0, 1)), '1/5(Tue)', 'date only');
+        eq(whenText({ date: day, time: { h: 9, m: 5 } }, wd, new Date(2026, 11, 31, 23, 59)), '2027/1/5(Tue) 9:05', 'next year');
+        eq(whenText({ date: day, time: null }, wd, new Date(2028, 0, 1)), '2027/1/5(Tue)', 'last year');
       },
     },
     {

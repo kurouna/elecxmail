@@ -502,6 +502,38 @@ html.exm-dragging.exm-drag-h #exm {
   font-weight: bold;
 }
 
+/* 印の行き先や日時は、行の右端に出す。件名はその手前で省略する */
+.exm-line:has(> .exm-arg) {
+  display: flex;
+}
+
+.exm-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.exm-arg {
+  display: flex;
+  flex: none;
+  margin-left: 1ch;
+  color: var(--exm-warn);
+  font-weight: normal;
+}
+
+.exm-arg:has(.exm-arg-name) {
+  max-width: 40%;
+}
+
+/* 長いラベルは、先頭を省略して末尾 (入れ子のいちばん下の名前) を見せる */
+.exm-arg-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+}
+
 .exm-line.exm-m-d,
 .exm-line.exm-m-d :is(.exm-subj, .exm-from, .exm-date) {
   color: var(--exm-dim);
