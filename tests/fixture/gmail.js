@@ -77,7 +77,8 @@
 //   nozmark=1        スヌーズしても、行に「スヌーズ期間」を出さない
 //   archiveskip=t02  行が残る一覧で、ツールバーの「アーカイブ」がその行にだけ効かない
 //   movepart=1       スヌーズ中の一覧で、ラベルへの「移動」がチェックした最初の行にだけ効く
-//   oldbar=1         前の一覧のツールバーが、画面に残っている (文言の違う同じ class のボタン。押すと fx.decoy に入る)
+//   oldbar=1         前の一覧のツールバーが、画面に残っている (文言の違う同じ class のボタン。押すと fx.decoy に入る)。main なら、今の一覧の中の先頭に置く
+//   uncheckmove=1    スヌーズ中の一覧で、ラベルへ「移動」すると、行のチェックが外れる
 //   menuclose=ms     スヌーズのメニューが、外を押してから ms 後に閉じる
 //   nopick=1         スヌーズのメニューの「日付と時間を選択」の文言が違う
 //   createname=x     ダイアログの名前の欄に、絞り込みの文字ではなく x を入れる
@@ -644,6 +645,10 @@
       } else {
         for (const id of q.get('movepart') ? ids.slice(0, 1) : ids) fx.labels.get(id)?.add(sel.title);
         drawRows();
+        if (q.get('uncheckmove')) {
+          for (const tr of checkedRows()) tr.querySelector('td.oZ-x3 [role="checkbox"]').click();
+          syncBar();
+        }
         if (location.hash.startsWith('#snoozed')) return; // スヌーズ中の一覧では、ラベルが付くだけで、スヌーズは続く
       }
       removeRows(rows, slow);
@@ -1230,7 +1235,8 @@
     fx.decoy = [];
     const bar = el('div', { class: 'G-atb' }, ...['lR', 'nX', 'aFj', 'aFk', 'ns', 'nf', 'nv'].map((c) => el('div', { role: 'button', class: `T-I ${c}`, 'aria-label': '?', text: '?' })));
     bar.addEventListener('click', (e) => fx.decoy.push(e.target.className));
-    document.body.append(bar);
+    if (q.get('oldbar') === 'main') main.prepend(bar);
+    else document.body.append(bar);
   }
   document.body.append(composeBtn, nav, main);
   // 実際の Gmail のページにある、原文の URL に要る値 (ik)。noik=1: ない

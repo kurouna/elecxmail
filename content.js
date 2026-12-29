@@ -2050,7 +2050,8 @@
     const main = visibleRowEls()[0]?.closest('[role="main"]');
     return [...(main || document).querySelectorAll(`.G-atb [role="button"].${cls}`)];
   };
-  const barButton = (cls) => barButtons(cls).find(shown) || null;
+  // 見えているもののうち、文言が key で始まるもの
+  const barButton = (cls, key) => barButtons(cls).find((b) => shown(b) && labelStarts(b, key)) || null;
 
   // チェックした行 ids を、ツールバーのボタンでまとめて操作する。押せなければ BY_ROW (何もしていない)。
   // ボタンは、行にチェックを入れるまで隠れている。隠れたままでも押せば効くが、チェックがないと開いているスレッドに効くので、
@@ -2126,8 +2127,9 @@
     const seen = await waitRows(ids, (el) => chipNames(el).some((n) => n.toLowerCase() === lc), fail);
     if (seen === true) return true;
     // メニューは、2 行以上では一部の行にだけ付いていても true になるので、1 行ずつチェックを入れ直して見る (もう移したので、移し直さない)。
-    // 行が多いと長くなるので、C-g ならそこでやめる (見ていない行の印は残る)
+    // 行が多いと長くなるので、C-g ならそこでやめる (見ていない行の印は残る)。1 行だけなら、C-g でも確かめ終える (済んだ行の印を残さないように)
     for (const id of ids.filter((x) => !seen.done.has(x))) {
+      if (state.cancel && ids.length > 1) return { done: seen.done, reason: null };
       // 待つ間に一覧から消えた行は、waitRows と同じく、できたことにする
       if (!rowShown(id)) {
         seen.done.add(id);
@@ -2135,7 +2137,8 @@
       }
       const item = await holdingCancel(async () => {
         await closeMenu();
-        return ids.length === 1 || (await checkOnly([id])) ? labelItem(name) : fail;
+        // 移した後にチェックが外れていても、入れ直して見る
+        return sameChecked([id]) || (await checkOnly([id])) ? labelItem(name) : fail;
       });
       if (typeof item === 'string') return { done: seen.done, reason: item || fail };
       if (item?.getAttribute?.('aria-checked') === 'true') seen.done.add(id);
@@ -2150,8 +2153,8 @@
   async function moveTo(name, create = false, { inbox = false } = {}) {
     if (!inbox && systemName(name)) return t('cannotRefile', `%${name}`);
     await closeMenu(); // 前に開いたまま残ったメニューは、先に閉じておく
-    const btn = barButton('ns');
-    if (!btn || !labelStarts(btn, 'moveTo')) return t('noButton');
+    const btn = barButton('ns', 'moveTo');
+    if (!btn) return t('noButton');
     if (inbox) name = LABEL.inbox[LABEL.moveTo.findIndex((s) => labelOf(btn).startsWith(s))];
     const before = new Set(openMenus());
     press(btn);
@@ -2199,8 +2202,8 @@
   // 前に開いたまま残ったメニューは、先に閉じておく。「その他」のメニュー (has が真のもの) が Escape で閉じずに残っていれば、それを使う (old)。
   // もう一度「その他」を押すと、開いている「その他」のメニューは閉じてしまう
   async function openMoreMenu(has) {
-    const more = barButton('nf');
-    if (!more || !labelStarts(more, 'more')) return t('noButton');
+    const more = barButton('nf', 'more');
+    if (!more) return t('noButton');
     await closeMenu();
     const old = openMenus().find(has);
     if (old) return { menu: old, old: true };

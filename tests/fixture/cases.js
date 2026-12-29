@@ -2395,9 +2395,9 @@
         eq(window.FX.moved.length, 1, 'moved once');
       },
     },
-    ...['#all', '#spam', '#inbox', '#label'].map((hash) => ({
-      name: `folder: buttons of an old toolbar are not taken for those of the list (${hash})`,
-      query: 'oldbar=1',
+    ...[['#all', '1'], ['#spam', '1'], ['#inbox', '1'], ['#label', '1'], ['#all', 'main'], ['#spam', 'main'], ['#inbox', 'main'], ['#label', 'main']].map(([hash, at]) => ({
+      name: `folder: buttons of an old toolbar are not taken for those of the list (${hash}, ${at})`,
+      query: `oldbar=${at}`,
       async run() {
         if (hash === '#label') {
           await labelView(LB().work);
@@ -2446,6 +2446,35 @@
         eq(checks(), 0, 'no checks left');
       },
     },
+    ...[[2, 'o|o'], [1, '|']].map(([n, marks]) => ({
+      name: `folder: in %snoozed, C-g right after ${n} line(s) moved to a label ${n > 1 ? 'does not start checking them' : 'still checks it'}`,
+      query: 'nochip=1&mixedtrue=1',
+      async run() {
+        await openSnoozed();
+        cursorTo(1);
+        for (let i = 0; i < n; i++) await refile(`%${LB().work}`);
+        keys('x');
+        await until(() => window.FX.moved.length === 1, 5000, 'moved');
+        key('g', { ctrlKey: true });
+        await until(() => echo().includes(t('quit')), 15000, () => `quit (${echo()})`);
+        eq(tmarks().slice(1, 3).map((m) => m.trim()).join('|'), marks, 'marks');
+        eq(checks(), 0, 'no checks left');
+      },
+    })),
+    ...[1, 2].map((n) => ({
+      name: `folder: in %snoozed, ${n} line(s) to a label are checked even if Gmail clears the checkboxes`,
+      query: 'nochip=1&mixedtrue=1&uncheckmove=1',
+      async run() {
+        await openSnoozed();
+        cursorTo(1);
+        for (let i = 0; i < n; i++) await refile(`%${LB().work}`);
+        keys('x');
+        await until(() => echo().includes(t('done')), 15000, () => `exec (${echo()})`);
+        ok(tmarks().every((m) => !m.trim()), 'no marks left');
+        eq(checks(), 0, 'no checks left');
+        eq(window.FX.moved.length, 1, 'moved once');
+      },
+    })),
     {
       name: 'folder: M-o in %spam refiles to %inbox',
       async run() {
