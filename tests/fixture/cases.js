@@ -1497,7 +1497,7 @@
         for (const hash of ['#spam', '#drafts']) {
           await openList(hash);
           keys('e');
-          eq(echo(), t('archiveNotHere'), hash);
+          eq(echo(), hash === '#spam' ? t('spamMarks') : t('archiveNotHere'), hash);
         }
       },
     },
@@ -2232,7 +2232,7 @@
       },
     },
     {
-      name: 'folder: in %snoozed, several lines to a label that is not shown on the lines are checked one by one',
+      name: 'folder: in %snoozed, several lines to a label that is not shown on the lines are checked one by one, without moving them again',
       query: 'nochip=1&mixedtrue=1',
       async run() {
         await openSnoozed();
@@ -2241,7 +2241,8 @@
         await refile(`%${LB().work}`);
         keys('x');
         await until(() => echo().includes(t('done')), 25000, () => `exec (${echo()})`);
-        eq(window.FX.moved.map((m) => m.split(':')[1]).join(' '), 't02,t03 t02 t03', 'one by one');
+        eq(window.FX.moved.map((m) => m.split(':')[1]).join(' '), 't02,t03', 'moved once');
+        ok(!echo().includes(t('undoLastOnly')), `one operation (${echo()})`);
         ok(tmarks().every((m) => !m.trim()), 'no marks left');
       },
     },
@@ -2317,6 +2318,177 @@
       },
     })),
     {
+      name: 'folder: x waits until the snooze menu is closed before it goes on',
+      query: 'nopick=1&menuclose=400',
+      async run() {
+        keys('Z');
+        await snoozeAnswer('0900');
+        keys('x');
+        await until(() => echo().includes(t('execFailed', '1')), 8000, () => `failed (${echo()})`);
+        ok(!$('.brx'), 'the menu is closed');
+      },
+    },
+    ...['', 'm '].map((m) => ({
+      name: `folder: ${m}o in %scheduled does not offer a default that is refused`,
+      async run() {
+        await refile(`%${LB().work}`);
+        keys('m u');
+        await openList('#scheduled');
+        cursorTo(0);
+        if (m) keys('* k');
+        for (const v of ['', '%trash']) {
+          keys(`${m}o`);
+          const input = await until(() => $('.exm-echo input'), 1000, 'prompt');
+          eq($('.exm-echo .exm-prompt').textContent, t('promptRefileNoDefault', '%trash'), 'prompt');
+          input.value = v;
+          key('Enter', {}, input);
+          eq(tmarks()[0].trim(), v ? 'o' : m ? '*' : '', `mark for "${v}"`);
+          if (!v) eq(echo(), t('refileNoDest'), 'told');
+        }
+      },
+    })),
+    ...['#inbox', '#category/social', '#label', '#snoozed', '#trash', '#spam', '#all', '#sent', '#search/foo'].map((hash) => ({
+      name: `folder: the default of o is always accepted in ${hash}`,
+      async run() {
+        for (const last of [null, LB().work]) {
+          if (last) {
+            await openList('#inbox');
+            await refile(`%${last}`);
+            keys('m u');
+          }
+          if (hash === '#label') {
+            await labelView(LB().work);
+            await until(() => lines().length, 2000, 'rows');
+          } else await openList(hash);
+          cursorTo(0);
+          keys('o');
+          const input = await until(() => $('.exm-echo input'), 1000, 'prompt');
+          key('Enter', {}, input);
+          eq(tmarks()[0], 'o', `last ${last} (${echo()})`);
+          keys('m u');
+        }
+      },
+    })),
+    {
+      name: 'folder: in %all, only the lines that did not change keep their marks',
+      query: 'archiveskip=t02',
+      async run() {
+        await openList('#all');
+        cursorTo(0);
+        keys('e e e x');
+        await until(() => echo().includes(t('execFailed', '1')), 9000, () => `failed (${echo()})`);
+        eq(tmarks().slice(0, 3).map((m) => m.trim()).join('|'), '|o|', 'marks');
+        eq(checks(), 0, 'no checks left');
+      },
+    },
+    {
+      name: 'folder: in %snoozed, a line that did not get the label keeps its mark even when the menu says true',
+      query: 'nochip=1&mixedtrue=1&movepart=1',
+      async run() {
+        await openSnoozed();
+        cursorTo(0);
+        await refile(`%${LB().travel}`);
+        await refile(`%${LB().travel}`);
+        keys('x');
+        await until(() => echo().includes(t('execFailed', '1')), 25000, () => `failed (${echo()})`);
+        eq(tmarks().slice(0, 2).map((m) => m.trim()).join('|'), '|o', 'marks');
+        eq(window.FX.moved.length, 1, 'moved once');
+      },
+    },
+    ...['#all', '#spam', '#inbox', '#label'].map((hash) => ({
+      name: `folder: buttons of an old toolbar are not taken for those of the list (${hash})`,
+      query: 'oldbar=1',
+      async run() {
+        if (hash === '#label') {
+          await labelView(LB().work);
+          await until(() => lines().length, 2000, 'rows');
+        } else await openList(hash);
+        cursorTo(0);
+        if (hash !== '#spam') keys('e');
+        if (hash === '#label' || hash === '#inbox') await refile(`%${LB().travel}`);
+        else await refile('%inbox');
+        await refile(`%${LB().travel}`, 'O');
+        keys('x');
+        await until(() => echo().includes(t('done')), 9000, () => `exec (${echo()})`);
+        eq(window.FX.decoy.length, 0, 'the old ones are not pressed');
+      },
+    })),
+    {
+      name: 'folder: in %snoozed, a line that disappears while the labels are checked does not stop x',
+      query: 'nochip=1&mixedtrue=1',
+      async run() {
+        await openSnoozed();
+        cursorTo(1);
+        await refile(`%${LB().work}`);
+        await refile(`%${LB().work}`);
+        keys('x');
+        await until(() => window.FX.moved.length === 1, 5000, 'moved');
+        await until(() => checks() === 1, 9000, 'checked one by one');
+        $('[role=main] tr.zA[data-id="t03"]').style.display = 'none';
+        await until(() => echo().includes(t('done')), 15000, () => `exec (${echo()})`);
+        ok(tmarks().every((m) => !m.trim()), 'no marks left');
+      },
+    },
+    {
+      name: 'folder: in %snoozed, C-g while the labels are checked stops and keeps the marks not checked yet',
+      query: 'nochip=1&mixedtrue=1',
+      async run() {
+        await openSnoozed();
+        cursorTo(1);
+        await refile(`%${LB().work}`);
+        await refile(`%${LB().work}`);
+        keys('x');
+        await until(() => window.FX.moved.length === 1, 5000, 'moved');
+        await until(() => checks() === 1, 9000, 'checked one by one');
+        key('g', { ctrlKey: true });
+        await until(() => echo().includes(t('quit')), 15000, () => `quit (${echo()})`);
+        eq(tmarks().slice(1, 3).map((m) => m.trim()).join('|'), '|o', 'marks');
+        eq(checks(), 0, 'no checks left');
+      },
+    },
+    {
+      name: 'folder: M-o in %spam refiles to %inbox',
+      async run() {
+        await openList('#spam');
+        cursorTo(0);
+        key('o', { altKey: true });
+        eq(margs()[0], '%inbox', 'dest');
+        keys('x');
+        await until(() => rowGone('t01') && echo().includes(t('done')), 9000, () => `exec (${echo()})`);
+      },
+    },
+    {
+      name: 'folder: in %spam O and F add labels',
+      async run() {
+        await openList('#spam');
+        cursorTo(0);
+        await refile(`%${LB().work}`, 'O');
+        keys('x');
+        await until(() => echo().includes(t('done')), 9000, () => `exec (${echo()})`);
+        eq(window.FX.labelOps.join(), `${LB().work}:+:t01`, 'O');
+        cursorTo(1);
+        keys('F');
+        const input = await labelsPrompt();
+        input.value = `%${LB().travel}`;
+        key('Enter', {}, input);
+        await until(() => window.FX.labelOps.length === 2, 9000, () => `F (${echo()})`);
+        eq(window.FX.labelOps[1], `${LB().travel}:+:t02`, 'F');
+      },
+    },
+    {
+      name: 'arg: the title is the whole text, with - and (new)',
+      async run() {
+        await refile('%新しい');
+        key('y', {}, await until(() => $('.exm-echo input'), 1000, 'ask create'));
+        eq($('.exm-arg').title, `%新しい ${t('markNew')}`, 'new');
+        keys('m u');
+        await labelView(LB().work);
+        cursorTo(0);
+        keys('e');
+        eq($('.exm-arg').title, `-%${LB().work}`, 'removed label');
+      },
+    },
+    {
       name: 'folder: in a label view o %inbox and Z work and the rows stay, and e still removes the label',
       async run() {
         await labelView(LB().work);
@@ -2390,11 +2562,11 @@
         await until(() => $('.exm-echo input'), 5000, () => `F (${echo()})`);
       },
     },
-    ...['#drafts', '#search/in%3Aanywhere foo', '#search/label%3Atrash', '#search/is%3Adraft'].map((hash) => ({
+    ...['#drafts', ...['in:anywhere foo', 'label:trash', 'is:draft', 'in:bin', 'in:(inbox OR trash)', 'in:ゴミ箱', '-in:spam in:"trash"'].map((s) => `#search/${encodeURIComponent(s)}`), '#advanced-search/subset=trash'].map((hash) => ({
       name: `folder: o is refused before asking in ${hash}, where nothing can be refiled`,
       async run() {
         await openList(hash);
-        const why = t('cannotMarkHere', hash.startsWith('#search') ? `?${decodeURIComponent(hash.slice(8))}` : `%${hash.slice(1)}`);
+        const why = t('cannotMarkHere', hash.startsWith('#adv') ? '%advanced-search' : hash.startsWith('#search') ? `?${decodeURIComponent(hash.slice(8))}` : `%${hash.slice(1)}`);
         for (const k of ['o', 'd', 'm a m o']) {
           keys(k);
           eq(echo(), why, k);
@@ -2412,13 +2584,15 @@
         for (const [v, k] of [['%all', 'archiveNotHere'], ['%inbox', 'inboxNotHere'], [`%${LB().work}`, 'labelRefileRefused']]) {
           if (hash === '#spam' && v === '%inbox') continue; // 「迷惑メールではない」で戻せる
           await refile(v);
-          eq(echo(), t(k), v);
+          eq(echo(), t(hash === '#spam' ? 'spamMarks' : k), v);
         }
-        if (hash !== '#scheduled') {
+        if (hash === '#spam') {
           keys('d');
-          eq(echo(), t('cannotMarkHere', '%spam'), 'd');
-          await refile('%trash');
-          eq(echo(), t('cannotMarkHere', '%spam'), 'o %trash');
+          eq(echo(), t('spamMarks'), 'd');
+          for (const v of ['%trash', '%sent', '%category/social']) {
+            await refile(v);
+            eq(echo(), t('spamMarks'), `o ${v}`);
+          }
         }
         ok(tmarks().every((m) => !m.trim()), 'no marks');
         keys('O');

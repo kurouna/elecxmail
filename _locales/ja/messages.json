@@ -396,6 +396,20 @@
       }
     }
   },
+  "promptRefileNoDefault": {
+    "message": "Refile 先 ($DESTS$): ",
+    "placeholders": {
+      "dests": {
+        "content": "$1"
+      }
+    }
+  },
+  "refileNoDest": {
+    "message": "Refile 先を入力してください"
+  },
+  "spamMarks": {
+    "message": "%spam で使えるのは、%inbox への o と、O、F、* だけです"
+  },
   "trashMarks": {
     "message": "%trash で使えるのは、%inbox かラベルへの o と、O、F、* だけです"
   },

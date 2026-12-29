@@ -121,7 +121,7 @@ What works in which list follows Gmail:
 | Searches with `in:trash` and the like | - | - | - | - | yes | - |
 | `%drafts` | - | - | - | - | - | - |
 
-In results opened from the search options of Gmail and in `%scheduled`, `e`, `o %inbox`, `z` and `o` to a label are refused, because they have not been checked there.
+In results opened from the search options of Gmail and in `%scheduled`, `e`, `o %inbox`, `z` and `o` to a label are refused, because they have not been checked there. `d` and `o %trash` are also refused in results opened from the search options: they may include mail in the trash, which could be deleted forever (`d` works in searches made with `?`).
 
 `O` adds a label without removing the mail from the list, like copy in Wanderlust. It takes labels only and works in any list except drafts. It uses Gmail's More, then Label as, so the detailed toolbar (where More has no Label as) is not supported yet. Rows that already have the label are left alone (pressing it would remove the label), and after adding, the menu is opened again to confirm the label is on.
 

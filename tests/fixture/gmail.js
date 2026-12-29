@@ -75,6 +75,10 @@
 //   archived=t02     その行は、はじめから受信トレイにない (アーカイブ済み)
 //   nochip=1         一覧の行に、ラベルを出さない (受信トレイは出す)
 //   nozmark=1        スヌーズしても、行に「スヌーズ期間」を出さない
+//   archiveskip=t02  行が残る一覧で、ツールバーの「アーカイブ」がその行にだけ効かない
+//   movepart=1       スヌーズ中の一覧で、ラベルへの「移動」がチェックした最初の行にだけ効く
+//   oldbar=1         前の一覧のツールバーが、画面に残っている (文言の違う同じ class のボタン。押すと fx.decoy に入る)
+//   menuclose=ms     スヌーズのメニューが、外を押してから ms 後に閉じる
 //   nopick=1         スヌーズのメニューの「日付と時間を選択」の文言が違う
 //   createname=x     ダイアログの名前の欄に、絞り込みの文字ではなく x を入れる
 (async () => {
@@ -345,7 +349,7 @@
       fx.bulk.push(`${kind}:${rows.map((tr) => tr.dataset.id).join(',')}`);
       for (const tr of rows) fx.acted.push(`${kind === 'trash' ? 'bru' : 'brq'}:${tr.dataset.id}`);
       if (kind === 'archive') {
-        setBox(rows.map((tr) => tr.dataset.id), false, false);
+        setBox(rows.map((tr) => tr.dataset.id).filter((id) => id !== q.get('archiveskip')), false, false);
         if (rowsStay()) return;
       }
       removeRows(rows, slow);
@@ -638,7 +642,7 @@
         setBox(ids, true, false);
         if (viewLabel()) return; // ラベルの一覧では、受信トレイが付くだけで行は残る
       } else {
-        for (const id of ids) fx.labels.get(id)?.add(sel.title);
+        for (const id of q.get('movepart') ? ids.slice(0, 1) : ids) fx.labels.get(id)?.add(sel.title);
         drawRows();
         if (location.hash.startsWith('#snoozed')) return; // スヌーズ中の一覧では、ラベルが付くだけで、スヌーズは続く
       }
@@ -778,7 +782,7 @@
     // Escape では閉じず、外を押すと閉じる (実際の Gmail と同じ)
     const outside = (e) => {
       if (menu.contains(e.target)) return;
-      menu.remove();
+      setTimeout(() => menu.remove(), Number(q.get('menuclose') || 0));
       document.removeEventListener('mousedown', outside, true);
     };
     setTimeout(() => document.addEventListener('mousedown', outside, true));
@@ -1222,6 +1226,12 @@
     return ed;
   }
 
+  if (q.get('oldbar')) {
+    fx.decoy = [];
+    const bar = el('div', { class: 'G-atb' }, ...['lR', 'nX', 'aFj', 'aFk', 'ns', 'nf', 'nv'].map((c) => el('div', { role: 'button', class: `T-I ${c}`, 'aria-label': '?', text: '?' })));
+    bar.addEventListener('click', (e) => fx.decoy.push(e.target.className));
+    document.body.append(bar);
+  }
   document.body.append(composeBtn, nav, main);
   // 実際の Gmail のページにある、原文の URL に要る値 (ik)。noik=1: ない
   // ikref=1: 値を入れる script より前に、名前だけを使う script がある

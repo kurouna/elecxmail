@@ -1545,10 +1545,14 @@
     return p;
   }
   const inTrash = () => state.listFolder === '#trash';
-  // 削除ボタンが「完全に削除」や「下書きを破棄」になることがある一覧。検索は # を文字に戻して (?from:bob in:trash の形) 見る。
-  // in: の前が英数字なら別の語 (login: など)、- なら除く条件 (-in:trash) なので当たらない
-  const mayDeleteForever = () =>
-    ['#spam', '#drafts'].includes(state.listFolder) || /^\?(?:.*[^\w-])?(?:in|is|label):"?(trash|spam|drafts?|anywhere)\b/i.test(folderName(state.listFolder));
+  // 削除が「完全に削除」や「下書きを破棄」になることがある一覧。行の削除ボタンの文言は、ゴミ箱や迷惑メールの一覧でも「削除」のことがあり
+  // (実際の Gmail で確かめた)、押す前の文言の確かめでは止まらないので、一覧で見分ける。
+  // 検索は # を文字に戻して (?from:bob in:trash の形) 見る。in: の前が英数字なら別の語 (login: など)、- なら除く条件 (-in:trash) なので当たらない。
+  // 「検索オプション」から開いた検索 (#advanced-search) は、ゴミ箱を含むか見分け方を確かめていないので、含むとみなす
+  const DELETED = /^\?(?:.*[^\w-])?(?:in|is|label):(?:[({][^)}]*?(?<!\w))?"?(?:trash|bin|spam|drafts?|anywhere|ゴミ箱|迷惑メール|下書き)(?!\w)/i;
+  const advanced = () => state.listFolder.startsWith('#advanced-search');
+  const mayDeleteForever = () => ['#spam', '#drafts'].includes(state.listFolder) || advanced() || DELETED.test(folderName(state.listFolder));
+  const cannotMarkHere = () => t('cannotMarkHere', advanced() ? '%advanced-search' : folderName(state.listFolder));
   // 一覧の種類。Gmail でできる操作と、操作した後に行が消えるかどうかが違う (docs/label-design.md)。
   // stay: アーカイブしても受信トレイに戻しても行が残り、「移動」がない一覧。'' は、確かめていないか、操作できない一覧
   function listKind() {
@@ -1601,12 +1605,13 @@
     if (isLabelDest(dest) && !knownLabel(destLabel(dest))) return echo(t('labelNotListed', destName(dest)), 'exm-warn');
     echo(t(mark === 'O' ? 'copyTo' : 'refileTo', destName(dest)));
   }
-  // 空で答えたときの行き先: o は前回の行き先 (この一覧で使えなければ %all)、O は前回のラベル (なければ '' で、空の答えは断る)
+  // 空で答えたときの行き先: o は前回の行き先 (この一覧で使えなければ %all。それも使えなければ '')、O は前回のラベル (なければ '')。'' なら空の答えは断る
   // ゴミ箱、スヌーズ中、迷惑メールでの o は %inbox
-  const destDefault = (mark) =>
-    mark === 'o' && inboxFirst() ? '#inbox' : mark === 'O'
-      ? state.lastLabel && !markRefused('O', state.lastLabel) ? state.lastLabel : ''
-      : state.lastRefile && !markRefused('o', state.lastRefile) ? state.lastRefile : '#all';
+  function destDefault(mark) {
+    if (mark === 'O') return state.lastLabel && !markRefused('O', state.lastLabel) ? state.lastLabel : '';
+    if (inboxFirst()) return '#inbox';
+    return [state.lastRefile, '#all'].find((d) => d && !markRefused('o', d)) || '';
+  }
 
   // 印は、いま見ている一覧 (フォルダとページ) の行に付ける。ほかのページに移ったら効かない
   const markScope = () => `${state.listFolder}/p${state.listPage || 1}`;
@@ -1631,12 +1636,14 @@
     // ラベルの一覧の %all は、アーカイブではなくそのラベルを外す
     const off = dest === '#all' && viewLabel();
     const name = off ? `%${off}` : destName(dest);
+    const before = off ? '-' : '';
+    const after = create ? ` ${t('markNew')}` : '';
     // 長い名前は先頭を省く (exm-arg-name)。- と (新規) は省かれないように外に置く
-    return h('span', { class: 'exm-arg', title: name }, off && '-', h('span', { class: 'exm-arg-name' }, h('bdi', { dir: 'ltr' }, name)), create && ` ${t('markNew')}`);
+    return h('span', { class: 'exm-arg', title: before + name + after }, before, h('span', { class: 'exm-arg-name' }, h('bdi', { dir: 'ltr' }, name)), after);
   }
 
   // この一覧で印を付けられない理由 (付けられれば '')。Gmail でできることは、できるだけ同じようにできるようにする。
-  // 断るのは、取り返しのつかないことになりうるもの (ゴミ箱・迷惑メール・下書きでは、削除ボタンが「完全に削除」や「下書きを破棄」になる)、
+  // 断るのは、取り返しのつかないことになりうるもの (mayDeleteForever)、
   // Gmail にボタンがないもの (stay の一覧の「移動」)、意味のないもの (今見ているラベルへの移動)、実際の動きを確かめていないもの。
   // ラベルの一覧の %all への refile は、アーカイブではなく、そのラベルを外す
   function markRefused(mark, dest) {
@@ -1650,12 +1657,15 @@
       if (dest != null && !isLabelDest(dest)) return t('cannotCopy', destName(dest));
       return sameAsView ? t('copySameLabel', `%${viewLabel()}`) : '';
     }
-    const ok = mark === 'o' && canRefile(dest);
-    if (kind === 'trash') return ok ? '' : t('trashMarks');
-    if (mark === 'o' && !ok && dest !== '#trash') return t(dest === '#inbox' ? 'inboxNotHere' : dest === '#all' ? 'archiveNotHere' : kind === 'stay' ? 'labelRefileNotHere' : 'labelRefileRefused');
+    // ここから d と o。ゴミ箱と迷惑メールでは、決まった行き先への o だけ
+    if (kind === 'trash' || kind === 'spam') return mark === 'o' && canRefile(dest) ? '' : t(kind === 'trash' ? 'trashMarks' : 'spamMarks');
+    // Gmail の「削除」にするもの
+    if (mark === 'd' || dest === '#trash') return mayDeleteForever() ? cannotMarkHere() : '';
     if (sameAsView) return t('refileSameLabel', `%${viewLabel()}`);
-    if (kind === 'spam' && ok) return ''; // 削除ボタンは押さない
-    return mayDeleteForever() ? t('cannotMarkHere', folderName(state.listFolder)) : '';
+    if (canRefile(dest)) return '';
+    if (dest === '#inbox') return t('inboxNotHere');
+    if (dest === '#all') return t('archiveNotHere');
+    return t(kind === 'stay' ? 'labelRefileNotHere' : 'labelRefileRefused');
   }
 
   function setMark(mark, dest = '', { create = false } = {}) {
@@ -1713,12 +1723,14 @@
     const refusedHere = mark === 'O' && markRefused('O');
     if (refusedHere) return echo(refusedHere, 'exm-warn');
     // 行き先がどれも断られる一覧 (下書きなど) では、聞かない
-    if (mark === 'o' && !listKind() && mayDeleteForever()) return echo(t('cannotMarkHere', folderName(state.listFolder)), 'exm-warn');
+    if (mark === 'o' && !listKind() && mayDeleteForever()) return echo(cannotMarkHere(), 'exm-warn');
     const copy = mark === 'O';
     const names = copy ? labelNames() : refileNames();
     const withPct = (v) => (v.startsWith('%') ? v : `%${v}`);
     const def = destDefault(mark);
-    prompt(copy ? (def ? t('promptCopy', destName(def)) : t('promptCopyNoDefault')) : t('promptRefile', [...fixedNames(), ...(canRefile('label:') ? [t('aLabel')] : [])].join(t('listSep')), destName(def)), {
+    const dests = [...fixedNames(), ...(canRefile('label:') ? [t('aLabel')] : [])].join(t('listSep'));
+    const text = copy ? (def ? t('promptCopy', destName(def)) : t('promptCopyNoDefault')) : def ? t('promptRefile', dests, destName(def)) : t('promptRefileNoDefault', dests);
+    prompt(text, {
       complete(v) {
         // g と同じく、大文字・小文字は区別しない (綴りは候補のものにする)
         const c = names.filter((n) => n.toLowerCase().startsWith(withPct(v).toLowerCase()));
@@ -1733,10 +1745,11 @@
         const s = withPct(v);
         const ls = s.toLowerCase();
         const hits = copy || names.some((n) => n.toLowerCase() === ls) || s.length < 3 ? [] : fixedNames().filter((n) => n.startsWith(ls));
-        if (copy && !v && !def) return echo(t('copyNoLabel'), 'exm-warn');
+        if (!v && !def) return echo(t(copy ? 'copyNoLabel' : 'refileNoDest'), 'exm-warn');
         const dest = !v ? def : parseDest(hits.length === 1 ? hits[0] : s);
         if (copy && !isLabelDest(dest)) return echo(t('cannotCopy', s), 'exm-warn');
         if (!dest && inTrash()) return echo(t('trashMarks'), 'exm-warn');
+        if (!dest && listKind() === 'spam') return echo(t('spamMarks'), 'exm-warn');
         const typed = s.slice(1).trim();
         if (!dest && isInbox(typed)) return echo(t('inboxNotHere'), 'exm-warn');
         if (!dest) return echo(t(categoryName(typed) ? 'cannotRefileCategory' : 'cannotRefile', s), 'exm-warn');
@@ -1868,7 +1881,7 @@
     const el = findRowEl(id);
     if (!el || !shown(el)) return t('noTarget');
     // ボタンは class で探し、「削除」「アーカイブ」であることを文言でも確かめる。
-    // ゴミ箱などでは同じ場所が「完全に削除」になるので、文言が違えば押さない
+    // 文言が違えば押さない (ゴミ箱などでは「完全に削除」のことがある。「削除」のままのこともあるので、一覧でも断る。mayDeleteForever)
     const cand =
       (kind === 'trash'
         ? el.querySelector('td.bq4 li.bru') || [...el.querySelectorAll('td.bq4 li')].find((li) => isLabel(li, 'trash'))
@@ -1966,6 +1979,16 @@
     }
   }
 
+  // 行 ids だけにチェックを入れて、そうなるのを待つ。ならなければ null
+  const sameChecked = (ids) => checkedIds().sort().join('\n') === [...ids].sort().join('\n');
+  async function checkOnly(ids) {
+    for (const el of visibleRowEls()) if (isChecked(el)) press(rowBox(el));
+    const boxes = ids.map(findRowEl).map((el) => el && rowBox(el));
+    if (boxes.some((b) => !b)) return null; // 待つ間に片付けられた
+    for (const b of boxes) press(b);
+    return waitFor(() => sameChecked(ids), 2000);
+  }
+
   // 「1 行ずつやり直す」の印 (ラベルの付いた行と付いていない行が混ざっていた)
   const MIXED = Symbol('mixed');
   // labelItem で「新規作成」から作って付けた (setLabel で、付いたことを確かめる)
@@ -1975,7 +1998,8 @@
   //  1. Gmail でチェックの入っている行は、利用者が入れたものも外す (ツールバーはチェックの入った行すべてに効くため。戻さない)
   //  2. 対象の行にチェックを入れ、チェックの入った行が対象とちょうど同じか確かめる (違えば何も押さない)
   //  act() が BY_ROW を返したときや、押す前にやめたときは acted が偽 (1 行ずつやり直してよい)。
-  //  stay: 行が消えない操作 (ラベルを付ける)。act() が true なら、行が消えるのを待たずにできたことにする。
+  //  stay: 行が消えない操作 (ラベルを付けるなど)。act() が true なら、行が消えるのを待たずにできたことにする。
+  //  一部の行だけできたときは、act() が { done: できた行の ID, reason } を返す。
   //  終わったらメニューを閉じ、自分で入れたチェックを外す (行が消える操作でできたときは、行と一緒に消える)。
   //  返すのは { done: できた行の ID, reason, cancelled, acted: Gmail で操作したか }
   //  行は要素ではなく ID でそのつど探す (Gmail が一覧を描き直すと、行の要素が入れ替わるため)。
@@ -1987,7 +2011,7 @@
     let acted = false;
     // reason: '' はできた、null は C-g、MIXED は 1 行ずつやり直す、文字はできなかった理由。
     // できたときもメニューが残っていれば閉じる (一覧が空になると、Gmail の「移動」のメニューが開いたまま残る)
-    const end = async (reason) => {
+    const end = async (reason, part) => {
       const inDialog = () => (gmailDialog(document.activeElement) && shown(document.activeElement) ? document.activeElement : null); // Gmail が断ったときのダイアログ
       const dialog = inDialog();
       await closeMenu();
@@ -1998,18 +2022,19 @@
       }
       // ダイアログが出ていれば、Enter などで閉じられるように、フォーカスはそこに置く (待っている間にフォーカスを取ることもある)
       if (!inDialog()) (dialog?.isConnected && shown(dialog) ? dialog : ui.root).focus({ preventScroll: true });
-      const done = !acted ? new Set() : stay ? new Set(reason === '' ? ids : []) : gone();
+      const done = part ? part : !acted ? new Set() : stay ? new Set(reason === '' ? ids : []) : gone();
       // 一覧から消えた行は、メッセージ欄に出しているものでなくなる (actOnRow と同じ)
       if (!stay && done.has(state.shownId)) state.shownId = '';
       return { done, reason: reason || '', cancelled: reason === null, acted };
     };
     const els = ids.map(findRowEl);
     if (els.some((el) => !el || !shown(el) || !rowBox(el))) return end(t('noTarget'));
-    for (const el of visibleRowEls()) if (isChecked(el)) press(rowBox(el));
-    for (const el of els) press(rowBox(el));
-    const want = [...ids].sort().join('\n');
-    if (!(await waitFor(() => checkedIds().sort().join('\n') === want, 2000))) return end(state.cancel ? null : t('checkMismatch'));
+    if (!(await checkOnly(ids))) return end(state.cancel ? null : t('checkMismatch'));
     const res = await act();
+    if (res?.done) {
+      acted = true;
+      return end(res.reason, res.done);
+    }
     if (res !== true) return end(res);
     acted = true;
     if (stay) return end('');
@@ -2020,45 +2045,55 @@
     return end(gone().size === ids.length ? '' : state.cancel ? null : t('notGone'));
   }
 
-  // チェックした行 ids を、ツールバーの「削除」(kind が trash) か「アーカイブ」で、まとめて操作する。押せなければ BY_ROW (何もしていない)。
+  // 一覧のツールバーのボタン (class が cls) をすべて返す。分割表示のメールの欄や、Gmail が残した前の一覧のものと取り違えないように、行のある一覧の中から探す
+  const barButtons = (cls) => {
+    const main = visibleRowEls()[0]?.closest('[role="main"]');
+    return [...(main || document).querySelectorAll(`.G-atb [role="button"].${cls}`)];
+  };
+  const barButton = (cls) => barButtons(cls).find(shown) || null;
+
+  // チェックした行 ids を、ツールバーのボタンでまとめて操作する。押せなければ BY_ROW (何もしていない)。
   // ボタンは、行にチェックを入れるまで隠れている。隠れたままでも押せば効くが、チェックがないと開いているスレッドに効くので、
   // 押す直前にもチェックを確かめる。文言も、「完全に削除」などでないことを確かめる。
   // 「アーカイブ」は、チェックを入れてから数十 ms の間は aria-disabled で、押しても何も起きない (実際の Gmail で確かめた)
   const BY_ROW = Symbol('by row');
+  const BAR = { trash: 'nX', archive: 'lR', toInbox: 'aFj', notSpam: 'aFk' };
+  const pressable = (kind) => {
+    const all = barButtons(BAR[kind]).filter((b) => isLabel(b, kind));
+    return all.find(shown) || (all.length === 1 ? all[0] : null);
+  };
   async function pressBar(ids, kind) {
-    const button = () => {
-      const bar = findRowEl(ids[0])?.closest('[role="main"]');
-      const all = bar ? [...bar.querySelectorAll(`.G-atb [role="button"].${kind === 'trash' ? 'nX' : 'lR'}`)].filter((b) => isLabel(b, kind)) : [];
-      return all.find(shown) || (all.length === 1 ? all[0] : null);
-    };
-    if (!button()) return BY_ROW;
+    if (!pressable(kind)) return BY_ROW;
     const btn = await waitFor(() => {
-      const b = button();
+      const b = pressable(kind);
       return b && b.getAttribute('aria-disabled') !== 'true' ? b : null;
     }, 2000);
     if (state.cancel) return null;
-    if (!btn || checkedIds().sort().join('\n') !== [...ids].sort().join('\n')) return BY_ROW;
+    if (!btn || !sameChecked(ids)) return BY_ROW;
     press(btn);
     gmailOps++;
     return true;
   }
+  // 1 行ずつのボタンでは代わりができない操作。押せなければ理由の文言
+  const pressBarOnly = async (ids, kind) => {
+    const res = await pressBar(ids, kind);
+    return res === BY_ROW ? t('noButton') : res;
+  };
 
   // 行のラベル (受信トレイも) と、スヌーズ中の目印 (「スヌーズ期間 …」。言語によらず class で見る)
   const chipNames = (el) => [...el.querySelectorAll('.ar .at')].map(itemName);
   const inInbox = (el) => chipNames(el).some((n) => LABEL.inbox.includes(n));
   const snoozeText = (el) => [...el.querySelectorAll('.by1.cL')].map((e) => e.textContent).join();
-  // Gmail で決めた後に、行 ids がすべて test(行の要素, ID) を満たすか、一覧から消えるのを待つ
-  const waitRows = (ids, test) =>
-    holdingCancel(() =>
-      waitFor(
-        () =>
-          ids.every((id) => {
-            const el = findRowEl(id);
-            return !el || !shown(el) || test(el, id);
-          }),
-        3000,
-      ),
-    );
+  // Gmail で決めた後に、行 ids がすべて test(行の要素, ID) を満たすか、一覧から消えるのを待つ。
+  // すべてなら true。時間切れなら、満たした行だけをできたことにして、why を理由にする
+  async function waitRows(ids, test, why) {
+    const ok = (id) => {
+      const el = findRowEl(id);
+      return !el || !shown(el) || test(el, id);
+    };
+    if (await holdingCancel(() => waitFor(() => ids.every(ok), 3000))) return true;
+    return { done: new Set(ids.filter(ok)), reason: why };
+  }
 
   // 行が残る一覧でのアーカイブ。行の「受信トレイ」が消えた (受信トレイになかったものは、スヌーズの目印が変わった) ことで確かめる。
   // もう受信トレイになくスヌーズ中でもない行だけなら、Gmail の「アーカイブ」は押せないままなので、できたことにする
@@ -2068,35 +2103,17 @@
     const before = new Map(els.map((el, i) => [ids[i], { inbox: inInbox(el), snooze: snoozeText(el) }]));
     const idle = [...before.values()].every((b) => !b.inbox && !b.snooze);
     const res = await pressBar(ids, 'archive');
-    if (res === BY_ROW) {
-      const btn = firstShown('.G-atb [role="button"].lR');
-      const off = btn && isLabel(btn, 'archive') && btn.getAttribute('aria-disabled') === 'true' && checkedIds().sort().join('\n') === [...ids].sort().join('\n');
-      return idle && off ? true : t('noButton');
-    }
+    if (res === BY_ROW) return idle && pressable('archive')?.getAttribute('aria-disabled') === 'true' && sameChecked(ids) ? true : t('noButton');
     if (res !== true) return res;
     const done = (el, id) => !inInbox(el) && (before.get(id).inbox || !before.get(id).snooze || snoozeText(el) !== before.get(id).snooze);
-    return (await waitRows(ids, done)) ? true : t('notArchived');
-  }
-
-  // ツールバーのボタン (class が cls で、文言が key) を、チェックした行 ids に押す
-  async function pressBarButton(ids, cls, key) {
-    const btn = await waitFor(() => {
-      const b = firstShown(`.G-atb [role="button"].${cls}`);
-      return b && isLabel(b, key) && b.getAttribute('aria-disabled') !== 'true' ? b : null;
-    }, 2000);
-    if (state.cancel) return null;
-    if (!btn) return t('noButton');
-    if (checkedIds().sort().join('\n') !== [...ids].sort().join('\n')) return t('checkMismatch');
-    press(btn);
-    gmailOps++;
-    return true;
+    return waitRows(ids, done, t('notArchived'));
   }
 
   // 行が残る一覧から受信トレイに戻す。ラベルの一覧では「移動」、ほかでは「受信トレイに移動」のボタン。行に「受信トレイ」が出たことで確かめる
   async function inboxStaying(ids) {
-    const res = await (viewLabel() ? moveTo('', false, { inbox: true }) : pressBarButton(ids, 'aFj', 'toInbox'));
+    const res = await (viewLabel() ? moveTo('', false, { inbox: true }) : pressBarOnly(ids, 'toInbox'));
     if (res !== true) return res;
-    return (await waitRows(ids, inInbox)) ? true : t('notInInbox');
+    return waitRows(ids, inInbox, t('notInInbox'));
   }
 
   // スヌーズ中の一覧からラベルへ移す (ラベルが付くだけで、スヌーズは続く)。行にラベルが出たことで確かめる。
@@ -2105,14 +2122,26 @@
     const res = await moveTo(name, create);
     if (res !== true) return res;
     const lc = name.toLowerCase();
-    if (await waitRows(ids, (el) => chipNames(el).some((n) => n.toLowerCase() === lc))) return true;
-    return holdingCancel(async () => {
-      await closeMenu();
-      const item = await labelItem(name);
-      // 2 行以上では、一部の行にだけ付いていても true になるので、1 行ずつやり直す
-      if (item && typeof item === 'object') return item.getAttribute('aria-checked') !== 'true' ? t('copyNotApplied', `%${name}`) : ids.length > 1 ? MIXED : true;
-      return item || t('copyNotApplied', `%${name}`);
-    });
+    const fail = t('copyNotApplied', `%${name}`);
+    const seen = await waitRows(ids, (el) => chipNames(el).some((n) => n.toLowerCase() === lc), fail);
+    if (seen === true) return true;
+    // メニューは、2 行以上では一部の行にだけ付いていても true になるので、1 行ずつチェックを入れ直して見る (もう移したので、移し直さない)。
+    // 行が多いと長くなるので、C-g ならそこでやめる (見ていない行の印は残る)
+    for (const id of ids.filter((x) => !seen.done.has(x))) {
+      // 待つ間に一覧から消えた行は、waitRows と同じく、できたことにする
+      if (!rowShown(id)) {
+        seen.done.add(id);
+        continue;
+      }
+      const item = await holdingCancel(async () => {
+        await closeMenu();
+        return ids.length === 1 || (await checkOnly([id])) ? labelItem(name) : fail;
+      });
+      if (typeof item === 'string') return { done: seen.done, reason: item || fail };
+      if (item?.getAttribute?.('aria-checked') === 'true') seen.done.add(id);
+      if (state.cancel) return { done: seen.done, reason: null };
+    }
+    return seen.done.size === ids.length ? true : seen;
   }
 
   // 「移動」のメニューで、ラベル name へ移す。絞り込み欄に名前を入れ、title がちょうど同じ項目が選ばれているときだけ Enter を送る
@@ -2121,7 +2150,7 @@
   async function moveTo(name, create = false, { inbox = false } = {}) {
     if (!inbox && systemName(name)) return t('cannotRefile', `%${name}`);
     await closeMenu(); // 前に開いたまま残ったメニューは、先に閉じておく
-    const btn = firstShown('.G-atb [role="button"].ns');
+    const btn = barButton('ns');
     if (!btn || !labelStarts(btn, 'moveTo')) return t('noButton');
     if (inbox) name = LABEL.inbox[LABEL.moveTo.findIndex((s) => labelOf(btn).startsWith(s))];
     const before = new Set(openMenus());
@@ -2170,7 +2199,7 @@
   // 前に開いたまま残ったメニューは、先に閉じておく。「その他」のメニュー (has が真のもの) が Escape で閉じずに残っていれば、それを使う (old)。
   // もう一度「その他」を押すと、開いている「その他」のメニューは閉じてしまう
   async function openMoreMenu(has) {
-    const more = firstShown('.G-atb [role="button"].nf');
+    const more = barButton('nf');
     if (!more || !labelStarts(more, 'more')) return t('noButton');
     await closeMenu();
     const old = openMenus().find(has);
@@ -2363,7 +2392,7 @@
   function removeViewLabel(name) {
     if (viewLabel() !== name) return t('noTarget');
     const quoted = quotedNames(name);
-    const btn = [...document.querySelectorAll('.G-atb [role="button"].nv')].find((b) => shown(b) && quoted.some((q) => (b.getAttribute('aria-label') || '').includes(q)));
+    const btn = barButtons('nv').find((b) => shown(b) && quoted.some((q) => (b.getAttribute('aria-label') || '').includes(q)));
     if (!btn) return t('noButton');
     press(btn);
     gmailOps++;
@@ -2407,8 +2436,17 @@
     // ツールバーでまとめて行う印: ラベルへの refile、受信トレイに戻す refile、ラベルの一覧の %all への refile (ラベルを外す)、行が残る一覧のアーカイブ、O (ラベルを付ける)
     const kind0 = listKind();
     const viaToolbar = (mark, m) => mark === 'O' || (mark === 'o' && (isLabelDest(m.dest) || m.dest === '#inbox' || (m.dest === '#all' && ['label', 'stay'].includes(kind0))));
-    const toolbarAct = (mark, dest, ids, create) => () =>
-      mark === 'O' ? copyTo(destLabel(dest), ids.length, create) : rowsStay(dest, kind0) ? (dest === '#all' ? archiveStaying(ids) : dest === '#inbox' ? inboxStaying(ids) : labelStaying(ids, destLabel(dest), create)) : dest === '#inbox' ? (kind0 === 'spam' ? pressBarButton(ids, 'aFk', 'notSpam') : moveTo('', false, { inbox: true })) : isLabelDest(dest) ? moveTo(destLabel(dest), create) : removeViewLabel(view);
+    const toolbarAct = (mark, dest, ids, create) => () => {
+      const name = isLabelDest(dest) ? destLabel(dest) : '';
+      const stays = rowsStay(dest, kind0);
+      if (mark === 'O') return copyTo(name, ids.length, create);
+      if (dest === '#all') return stays ? archiveStaying(ids) : removeViewLabel(view);
+      if (dest === '#inbox') {
+        if (stays) return inboxStaying(ids);
+        return kind0 === 'spam' ? pressBarOnly(ids, 'notSpam') : moveTo('', false, { inbox: true });
+      }
+      return stays ? labelStaying(ids, name, create) : moveTo(name, create);
+    };
     // Gmail の画面が別の一覧に変わっていたり、ここでは付けられない印だったりしたら実行しない。その理由 (実行してよければ空)。
     // 途中で移ると state.listFolder も変わるので、始めの一覧と比べる (移った先にも同じメールがあると、e でラベルが外れたりする)
     const from = state.listFolder;
@@ -2717,6 +2755,8 @@
     const leaveMenu = async (why) => {
       await closeMenu();
       if (menu.isConnected && shown(menu)) press(el.closest('[role="main"]') || document.body);
+      // 閉じるまで待つ (x で次の行に進んだときに、閉じかけのメニューと重ならないように)
+      for (let i = 0; i < 20 && menu.isConnected && shown(menu); i++) await sleep(50);
       ui.root.focus({ preventScroll: true });
       return why;
     };
@@ -2764,7 +2804,7 @@
       if (leaves && state.shownId === id) state.shownId = '';
       // 受信トレイの外では行が残るので、行にスヌーズの目印が出たことで確かめる
       // (もうスヌーズ中の行では、画面がエラーなしで閉じたことだけで見る。目印は日付だけのことがあり、同じ日の別の時刻では変わらない)
-      const done = leaves ? await waitFor(() => !el.isConnected || !shown(el), 3000) : await waitRows([id], snoozeText);
+      const done = leaves ? await waitFor(() => !el.isConnected || !shown(el), 3000) : (await waitRows([id], snoozeText)) === true;
       return done ? true : t('snoozeNotGone');
     });
   }
@@ -4031,7 +4071,7 @@
     if (!got || typeof got === 'string') return got === null ? null : got || t('noForwardItem');
     const hit = await waitFor(() => item(got.menu), 1000);
     if (!hit) return state.cancel ? null : t('noForwardItem');
-    if (checkedIds().sort().join('\n') !== [...ids].sort().join('\n')) return t('checkMismatch');
+    if (!sameChecked(ids)) return t('checkMismatch');
     const alerts = () => shownDialogs().filter((d) => d.getAttribute('role') === 'alertdialog');
     const before = new Set(alerts());
     const ms = Math.min(30000, 10000 + ids.length * 1000);

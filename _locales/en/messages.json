@@ -396,6 +396,20 @@
       }
     }
   },
+  "promptRefileNoDefault": {
+    "message": "Refile to ($DESTS$): ",
+    "placeholders": {
+      "dests": {
+        "content": "$1"
+      }
+    }
+  },
+  "refileNoDest": {
+    "message": "Type where to refile"
+  },
+  "spamMarks": {
+    "message": "In %spam only o to %inbox, O, F and * work"
+  },
   "trashMarks": {
     "message": "In %trash only o to %inbox or a label, O, F and * work"
   },
