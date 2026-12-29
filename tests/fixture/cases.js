@@ -637,19 +637,33 @@
         await until(() => nums().join() === from(1), 2000, () => nums().join());
       },
     })),
-    {
-      name: 'summary: without the split view, the numbers stay while a mail is open',
+    ...[1, 51].map((first) => ({
+      name: `summary: without the split view, the numbers stay while a mail is open (from ${first})`,
       query: 'nosplit=1',
       async run() {
-        const nums = () => $$('.exm-summary-buf .exm-num').map((e) => e.textContent.trim()).join();
-        const before = nums();
-        keys('n');
+        const nums = () => $$('.exm-summary-buf .exm-num').map((e) => e.textContent.trim());
+        const mode = () => $('.exm-summary .exm-mode').textContent;
+        const n = nums().length;
+        if (first > 1) {
+          location.hash = '#inbox/p2';
+          await until(() => mode().includes('p2') && nums().length === n, 3000, 'page 2');
+          window.FX.setPager(String(first), '–', String(first + n - 1), ' / ', '1,284');
+          await until(() => nums()[0] === String(first), 2000, () => nums().join());
+        }
+        const before = nums().join();
+        const unread = () => $('.exm-summary-buf .exm-cur').classList.contains('exm-unread');
+        // 未読のメールを開くと、既読になって一覧を描き直す
+        let row = 0;
+        for (; !unread() && row < n; row++) keys('n');
+        ok(unread(), 'an unread mail');
         keys('SPC');
-        await until(() => $('.exm-message-buf .exm-hdr'), 3000, 'open');
+        await until(() => $('.exm-message-buf .exm-hdr') && !unread(), 3000, 'open');
         await sleep(300);
-        eq(nums(), before, 'the pager of the mail (3 / 1,284) is not used');
+        eq($('.Dj').textContent, '3 / 1,284', 'the pager of the mail');
+        eq(nums().join(), before, 'is not used');
+        ok(mode().includes(`  L${first + row}`), mode());
       },
-    },
+    })),
     {
       name: 'summary: a row without a date keeps the columns aligned (ja)',
       query: 'nodate=1',
