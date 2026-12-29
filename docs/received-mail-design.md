@@ -27,7 +27,9 @@ Wanderlust の `H`、`,`、`m f` と同じキー。添付は、Wanderlust では
   - 2 通のスレッドの行では、`.eml` は 1 つで、中身は最後の 1 通だけだった (前のメールの添付も入らない)。
   - メニューの項目は、座標のない `press()` では動かない。`mouseover` に続けて、項目の中央の `clientX` / `clientY` を付けた mousedown / mouseup / click を送ると動く。
 
-確かめていないこと: 英語の画面の文言 (`Forward as attachment` と推定)、`msg-a:` のメール、とても長い原文。
+英語の画面の文言は `Forward as attachment` (2026-12-29 に確かめた)。
+
+確かめていないこと: `msg-a:` のメール、とても長い原文。
 
 ## 添付 (`y` / `v`)
 

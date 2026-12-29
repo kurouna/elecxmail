@@ -99,11 +99,32 @@ elecxmail のキーではなく、`moveTo` と同じ手順をページの中で�
   - `#all` `#starred`: `e`、`o %inbox`、`Z`。`#all` では、アーカイブ済みの行の `e` (約 2.5 秒)、スヌーズ中の行の `e` と `o %inbox` も
   - `#sent`: `e`、`o %inbox`。検索: `e`、`o %inbox`、`Z`
   - `#trash`: `O`、`F` (ラベルを外す)、`o` でラベルへ、`o` の空の答えで受信トレイへ。`d` は断られた
-- 確かめていない: `#imp`、`#spam` での elecxmail のキー (`d` が断られることだけ見た)、`#drafts` (メールがなかった)、`#scheduled`、複数のメール、行にラベルが出ない設定での `#snoozed` の `o`、英語の画面の「Move to Inbox」と「Not spam」の文言。
+- 確かめていない: `#imp`、`#spam` での elecxmail のキー (`d` が断られることだけ見た)、`#drafts` (メールがなかった)、`#scheduled`、複数のメール、行にラベルが出ない設定での `#snoozed` の `o`。
+
+### 英語の画面で確かめたこと (2026-12-29)
+
+言語の設定を `English (US)` にして、行にチェックを入れ、メニューとダイアログを開いて読んだ (何も選んでいない)。その後、テスト用のメール 1 通で elecxmail のキーを試した。URL の `?hl=en` では英語にならない。`gmail-read.js` の `LABEL` のうち、見たものはすべて一致した。
+
+- 行のボタン: `Archive` `Delete` `Mark as read` `Mark as unread` `Snooze` (`#trash` と `#spam` でも `Delete`)。スターは `Starred` と `Not starred`。
+- ツールバー: `Archive` `Delete` `Move to` `Move to Inbox` (`#all`) `Not spam` (`#spam`) `More` (`aria-label` は `More email options`)、ラベルの一覧では `Remove label "名前"`。
+- 「More」: `Label as►` `Forward as attachment`。「Label as」と「Move to」の新規作成の項目は `"名前" (create new)`。「Move to」の受信トレイは `Inbox`、カテゴリは `Social` `Updates` `Forums` `Promotions`。
+- 「New label」のダイアログ: `[role=alertdialog]`、ボタンは `Cancel` `Create`。「ネスト」は `input[type=checkbox]` で、外れている。
+- スヌーズのメニュー: 最後の 2 つは `Pick date & time` と `Unsnooze`。日時の欄は `Dec 30, 2026` と `8:00 AM` (AM の前は U+202F)、ボタンは `Cancel` `Save`。行の目印は `Snoozed until`。
+- 行の「受信トレイ」のラベルは `Inbox`。
+- 日付の `title`: 一覧は `Fri, Sep 16, 2011, 11:26 PM`、スレッドは `Oct 27, 2026, 10:16 AM` (どちらも PM / AM の前は U+202F)。`Date:` は正しく出た。
+- スレッド: `Expand all` と `Collapse all` は入れ替わり、elecxmail の `E` で切り替わった。返信のボタンは `Reply` `Forward`。
+- 前のメールと中身が同じメールは、開いても本文 (`.a3s`) が `display: none` のままで、`.ajR` (`Show trimmed content`) だけが出る (言語によらないはず)。elecxmail では「折りたたみ中」と出る。
+- **elecxmail のキー** (どれも行の表示が期待どおりに変わり、印は残らなかった):
+  - `#inbox`: `Z` (年をまたぐ日時)、`d`、`$`
+  - `#snoozed`: `Z` で日時の変更、`o` でラベルへ、`o` の空の答えで受信トレイへ、`e`
+  - `#all`: `e`、`o %inbox`、`Z`。検索と `#starred`: `e`、`o %inbox`
+  - ラベルの一覧: `Z`、`o %inbox`、`e`
+  - `#trash`: `O`、`F` (ラベルを外す)、`o` でラベルへ、`o` の空の答えで受信トレイへ。`d` は断られた
+- スターを外すと、行の表示が変わるまで 1.5〜2.5 秒かかった (付けるときはすぐ)。elecxmail の行もそのとき変わる。
+- 見ていない: `Reply all` (宛先が 1 人のメールだけを見た)、`#spam` での `o %inbox` (`Not spam` の文言だけを見た)、複数のメール。
 
 ### まだ確かめていないこと
 
-- 英語の画面での文言 (「Move to」「Label as」、トーストなど)。言語の設定を変える必要があるので、まだ見ていない。
 - 詳細なツールバーでの「ラベル」ボタン (こちらには「適用」があるかもしれない)。
 - ラベルの付いた行と付いていない行が混ざったときの `aria-checked` (複数行のトーストは、日本語では「2 件のスレッドを [X] に移動しました。」)。
 - 分割表示で行をチェックしたとき、プレビューの欄がどうなるか。
@@ -336,7 +357,7 @@ elecxmail のキーではなく、`moveTo` と同じ手順をページの中で�
 - **行の表示**: 印は `o` / `O` のまま (サマリの行に行き先は出ないので、`%foo+` のような表示はしない)。y と答えたときに、エコー欄で「x の時になければ作ります」と知らせる。
 - **`x` の時** (`moveTo` / `copyTo` に `create` を渡す):
   1. 今までどおり絞り込み、`pickItem` で合う項目があればそれを使う (作らない)。
-  2. なくて `create` なら、新規作成の項目を探す: `[role=menuitem].J-JK` のうち、文字が `"名前"` で始まるもの (`"` は全角・半角の両方を見る。英語の画面の文字は確かめていないので、名前を引用符で囲んだものが入っていることだけを見る)。なければ失敗。
+  2. なくて `create` なら、新規作成の項目を探す: `[role=menuitem].J-JK` のうち、文字が `"名前"` で始まるもの (`"` は全角・半角の両方を見る。英語の画面では `"名前" (create new)`。名前を引用符で囲んだものが入っていることだけを見る)。なければ失敗。
      - 「移動」: その項目が選ばれている (`J-JK-JT`) ときだけ Enter。選ばれていなければ ↓ で選ぶ。それでもだめなら失敗。
      - 「ラベルを付ける」: その項目を押す。
   3. ダイアログ (`[role=alertdialog]` で、`input[type=text]` があるもの) を待つ (3 秒)。名前の欄がちょうど `名前` であることを確かめる (違えば「キャンセル」を押して失敗)。
@@ -429,10 +450,7 @@ askCreate、createOnExec (エコー欄)、askCreateMany (`F`)、createFailed (�
 
 ## まだ実際の Gmail で確かめていないこと
 
-- 英語の画面の文言 (「More」「Move to」「Label as」は前方一致で見ている)。
 - 分割表示で行をチェックしたときのプレビューの欄。
-- 英語の画面の「新規作成」の項目とダイアログ (`"name" (create new)`、`Create` / `Cancel` と見込んでいる)。
-- ダイアログの「次の下位にネスト」のチェックが `input[type=checkbox]` か (違えば、チェックが入っていても気付けない)。
 
 ## テスト
 
