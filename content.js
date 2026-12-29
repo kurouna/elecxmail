@@ -301,6 +301,7 @@
     resizeRepeat: false, // 欄の大きさを変えた直後 ({ } ^ を続けて押せる)
     total: '*', // 一覧の全数 (Gmail の表示から)
     lastPage: false, // 一覧の最後のページか
+    first: 1, // 最初の行の番号 (2 ページ目なら 51 など)
     returning: false, // スレッドから一覧に戻っている途中か (showList)
     unread: 0, // 一覧のフォルダの未読の数 (listUnread)
     listPage: 1, // サマリに出している一覧のページ
@@ -712,7 +713,7 @@
           const parts = [
             // Wanderlust の既定の書式 "%n%T%P%M/%D(%W)%h:%m %t%[%17(%c %f%) %] %s" に合わせる。
             // %T は一時的な印 (d o *)、%P は持続する印 ($ が U より優先)、%c はスレッドの残りの数 (+2:)
-            span('exm-num', String(i + 1).padStart(5)),
+            span('exm-num', String(state.first + i).padStart(5)),
             span('exm-tmark', mk || ' '),
             span('exm-mark', r.starred ? '$' : r.unread ? 'U' : ' '),
             span('exm-date', formatDate(r.date)),
@@ -742,7 +743,7 @@
     //  全数 (%a) は Gmail の「1–50 / 1,234」の件数。分からないときは *
     const { page } = parseHash();
     const threaded = state.rows.some((r) => r.count > 1) ? 'T' : 'S';
-    const where = state.rows.length ? `L${state.rowCur + 1}` : 'L0';
+    const where = state.rows.length ? `L${state.first + state.rowCur}` : 'L0';
     modeline(
       ui.summary.mode,
       'Summary',
@@ -1256,14 +1257,17 @@
     } else if (loading) {
       state.total = folders.find((f) => f.hash === folder)?.all || '*';
       state.lastPage = false;
+      state.first = 1;
     } else if (rowEls.length) {
-      const { end, all } = pagerNums();
+      const { start, end, all } = pagerNums();
       state.total = String(all || '*');
       state.lastPage = !!end && !!all && end >= all;
+      state.first = start && start <= end ? start : 1;
     } else if (!hidden) {
       // 空の一覧では、Gmail は件数を出さない。2 ページ目より後なら、前のページの数は分からない。スレッドを開くところなら、一覧が空かも分からない
       state.total = hash.page > 1 || hash.thread ? '*' : '0';
       state.lastPage = true;
+      state.first = 1;
     }
     if (!loading && !hidden && folders.some((f) => f.hash === folder)) {
       if (state.total !== '*') seenTotals.set(folder, state.total);
@@ -1291,7 +1295,7 @@
       }
     } else if (!keep) {
       const rows = loading ? [] : rowEls.map(readRow);
-      const key = (loading ? '...' : '') + folder + hash.page + state.total + rows.map((r) => r.id + (r.unread ? 'U' : '') + (r.starred ? '$' : '') + r.subject).join('|');
+      const key = (loading ? '...' : '') + folder + `${hash.page}/${state.first}/${state.total}` + rows.map((r) => r.id + (r.unread ? 'U' : '') + (r.starred ? '$' : '') + r.subject).join('|');
       if (force || key !== state.rowsKey) {
         rowsChanged = true;
         const cursor = state.rows[state.rowCur];

@@ -351,7 +351,7 @@ Start your screen recording, then click the window to start (about 70 seconds). 
 - HTML mail is a copy of the body Gmail displays. Gmail's buttons inside the body (such as "…" to show trimmed quotes) do not work there; press `` ` `` to use them in Gmail.
 - Gmail clips long messages and shows a "View entire message" link. Press `.` or click that link to load the linked page (Gmail's print view) and show the whole message. `H` and `,` load Gmail's "Show original" page. These three keys are the only times the extension loads a page from Gmail (mail.google.com).
 - Mail without formatting is shown as terminal text even in the HTML view.
-- The summary lists only the page Gmail shows (usually 50 conversations). Press `]` for the next page.
+- The summary lists only the page Gmail shows (usually 50 conversations). Press `]` for the next page. Line numbers count from the top of the whole list, so the second page starts at 51.
 
 ## Changelog
 

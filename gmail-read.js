@@ -104,11 +104,11 @@ const exmGmail = (() => {
     return `${wd}, ${d.getDate()} ${mon} ${d.getFullYear()} ${pad2(d.getHours())}:${pad2(d.getMinutes())} ${tz}`;
   }
 
-  // Gmail の「1–50 / 1,234 行」の数 (最後の行の番号と全数)。分からなければ 0
+  // Gmail の「1–50 / 1,234 行」の数 (最初と最後の行の番号と全数)。分からなければ 0
   function pagerNums() {
     const ts = firstShown('.Dj')?.querySelectorAll('.ts');
     const num = (i) => Number(ts?.[i]?.textContent.replace(/\D/g, '')) || 0;
-    return { end: num(1), all: num(2) };
+    return { start: num(0), end: num(1), all: num(2) };
   }
 
   // 本体の一覧 (見えているもの)。分割表示でない Gmail でスレッドを開くと一覧は隠れるので、空になる

@@ -609,6 +609,47 @@
         ok(head.some((s) => s.includes(` ${day}, `)), `${day}: ${head}`);
       },
     })),
+    ...['多数', '1,284'].map((total) => ({
+      name: `summary: the numbers go on from the page before (of ${total})`,
+      async run() {
+        const nums = () => $$('.exm-summary-buf .exm-num').map((e) => e.textContent);
+        const mode = () => $('.exm-summary .exm-mode').textContent;
+        const n = nums().length;
+        const from = (first) => Array.from({ length: n }, (_, i) => String(first + i).padStart(5)).join();
+        eq(nums().join(), from(1), 'the first page');
+        ok(mode().includes('  L1  '), mode());
+        location.hash = '#inbox/p2';
+        await until(() => mode().includes('p2') && nums().length === n, 3000, 'page 2');
+        // 件数の表示だけが後から変わっても、番号を描き直す
+        window.FX.setPager('51', '–', String(50 + n), ' / ', total);
+        await until(() => nums().join() === from(51), 2000, () => nums().join());
+        ok(mode().includes('  L51  p2'), mode());
+        keys('n');
+        ok(mode().includes('  L52  p2'), mode());
+        // 読めないときは 1 から
+        window.FX.setPager('多数');
+        await until(() => nums().join() === from(1), 2000, () => nums().join());
+        window.FX.setPager('1,001', '–', String(1000 + n), ' / ', total);
+        await until(() => nums().join() === from(1001), 2000, () => nums().join());
+        location.hash = '#all';
+        await until(() => mode().includes('%all') && nums().length === n, 3000, 'another list');
+        window.FX.setPager('1', '–', String(n), ' / ', total);
+        await until(() => nums().join() === from(1), 2000, () => nums().join());
+      },
+    })),
+    {
+      name: 'summary: without the split view, the numbers stay while a mail is open',
+      query: 'nosplit=1',
+      async run() {
+        const nums = () => $$('.exm-summary-buf .exm-num').map((e) => e.textContent.trim()).join();
+        const before = nums();
+        keys('n');
+        keys('SPC');
+        await until(() => $('.exm-message-buf .exm-hdr'), 3000, 'open');
+        await sleep(300);
+        eq(nums(), before, 'the pager of the mail (3 / 1,284) is not used');
+      },
+    },
     {
       name: 'summary: a row without a date keeps the columns aligned (ja)',
       query: 'nodate=1',
