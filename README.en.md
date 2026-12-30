@@ -355,6 +355,11 @@ Start your screen recording, then click the window to start (about 70 seconds). 
 
 ## Changelog
 
+- **1.5.1** (2026-12-30):
+  - Line numbers in the summary now run through all the pages, so the second page starts at 51.
+  - Mails whose text Gmail hides because it repeats the previous mail now show their text instead of being marked as folded.
+  - Pressing `E` again on an expanded thread now folds it.
+  - Weekdays in dates are now always in English (such as `Wed`), also when the screen is in Japanese.
 - **1.5.0** (2026-12-29):
   - Marked lines now show the destination of `o` and `O` or the time of `z` at the right end. The year is added when it is not this year.
   - `e`, `o` and `z` now work in `%snoozed`. `o %inbox` and `e` unsnooze the mail.
