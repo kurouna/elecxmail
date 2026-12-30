@@ -227,6 +227,7 @@
         date: li.querySelector('.g3[title]')?.getAttribute('title') || '',
         body: text,
         el: open ? body : null, // HTML で表示するときに複製する本文の要素
+        trimmed,
         snippet: textOf(li.querySelector('.iA.g6, .g6')).trim(),
         files: open ? receivedFiles(li) : [],
         ...(full && { body: full.text, el: full.el }),
@@ -757,8 +758,10 @@
 
   // Gmail が表示した本文の要素を複製して、メッセージ欄に置く (innerHTML は使わない)。
   // Gmail の操作に使う属性やボタンは外し、リンクは新しいタブで開く
-  function htmlBody(src) {
+  function htmlBody(src, trimmed) {
     const clone = cleanHtml(src.cloneNode(true));
+    // Gmail が隠した本文 (readThread の trimmed) は、Gmail の CSS (.h5 を隠す) が複製にもかからないようにする
+    if (trimmed) for (const e of clone.querySelectorAll('.h5')) e.classList.remove('h5');
     // Gmail の本文の枠の class (.a3s など) は外す。Gmail の CSS (小さい文字、はみ出しを隠す) がかからないように
     clone.removeAttribute('class');
     // リンクは新しいタブで開く (http(s) / mailto / tel 以外のリンクは cleanHtml で外してある)
@@ -869,7 +872,7 @@
       // Gmail の HTML メールを文字にすると空行が続くので、本文の先頭と末尾の空行は除き、続く空行は 1 行にまとめる
       lines.push(h('div', { class: 'exm-blank' }, ' '));
       if (htmlMode() && m.el && isRich(m.el)) {
-        lines.push(htmlBody(m.el));
+        lines.push(htmlBody(m.el, m.trimmed));
         state.htmlShown = true;
       } else {
         for (const line of tidyBody(m.body)) {

@@ -1021,13 +1021,15 @@
     if (q.get('trimmed')) {
       const li = items.at(-1);
       li.querySelector('.a3s, .g6')?.remove();
-      const body = el('div', { class: 'a3s' }, el('div', { text: 'trimmed one' }), el('div', { text: 'trimmed two' }));
-      if (q.get('trimmed') === 'rich') body.append(el('table', { bgcolor: '#eeeeee' }, el('tr', {}, el('td', {}, el('img', { src: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=', width: '40', height: '40' })))));
+      // 実際の Gmail は、中身を .h5 で包み、画面全体に効く CSS で隠す (複製した本文にも効く)
+      const inner = el('div', { class: 'h5' }, el('div', { text: 'trimmed one' }), el('div', { text: 'trimmed two' }));
+      const body = el('div', { class: 'a3s' }, el('div', {}, el('div', { class: 'HOEnZb' }, el('div', { class: 'adm' }), inner)));
+      if (q.get('trimmed') === 'rich') inner.append(el('table', { bgcolor: '#eeeeee' }, el('tr', {}, el('td', {}, el('img', { src: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=', width: '40', height: '40' })))));
       const dots = el('div', { class: 'ajR', role: 'button', 'aria-label': 'Show trimmed content', text: '…' });
       const ii = el('div', { class: 'ii gt adP' }, body);
       dots.addEventListener('click', () => ii.classList.toggle('adP'));
       // 実際の Gmail と同じく、要素の style ではなく CSS で隠す
-      li.append(el('div', {}, el('style', { text: '.ii.adP > .a3s { display: none }' }), el('div', { class: 'ajV' }, dots), ii));
+      li.append(el('div', {}, el('style', { text: '.ii.adP > .a3s, .h5 { display: none }' }), el('div', { class: 'ajV' }, dots), ii));
     }
     let foldBtn = null;
     if (q.get('foldbtn') === '1' && items.length > 1) {
