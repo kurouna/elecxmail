@@ -558,6 +558,53 @@
       }
     }
   },
+  "replaceFrom": {
+    "message": "置き換える文字: "
+  },
+  "replaceTo": {
+    "message": "$TEXT$ を次の文字に (空なら削除): ",
+    "placeholders": {
+      "text": {
+        "content": "$1"
+      }
+    }
+  },
+  "replaced": {
+    "message": "$N$ 箇所を置き換えました",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      }
+    }
+  },
+  "replacedHeads": {
+    "message": "$N$ 箇所を置き換えました (うちヘッダーが $H$ 箇所)",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      },
+      "h": {
+        "content": "$2"
+      }
+    }
+  },
+  "replaceNone": {
+    "message": "置き換えるところがありません: $TEXT$",
+    "placeholders": {
+      "text": {
+        "content": "$1"
+      }
+    }
+  },
+  "replaceNoRegion": {
+    "message": "範囲を選んでください"
+  },
+  "replaceDraftOnly": {
+    "message": "下書きを書いているときだけ使えます"
+  },
+  "help_replace": {
+    "message": "文字を置き換える: カーソルから後ろ (選んでいればその中) / 全体 / 選んだ範囲"
+  },
   "help_help": {
     "message": "キーの一覧をメッセージ欄に出す"
   },

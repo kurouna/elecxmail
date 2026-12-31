@@ -525,7 +525,7 @@
   async function setOn(on) {
     if (!ui) {
       ui = buildUi();
-      minibuffer = exmMinibuffer({ el: ui.echo, t, echo, mini: () => state.mini, setMini, focus: focusHome, ready: alive });
+      minibuffer = exmMinibuffer({ el: ui.echo, t, echo, mini: () => state.mini, setMini, focus: focusHome, ready: alive, draft: paneDraft });
     }
     if (state.switching) return; // 下書きを書き写して閉じる途中 (ツールバーのボタンを続けて押したときなど)
     // 続き待ちを捨てたら、エコー欄の C-c- なども消す
@@ -1546,12 +1546,6 @@
   const learnLabels = (names) => {
     for (const n of names) if (n) state.knownLabels.add(n.toLowerCase());
   };
-  // 補完の候補 c に共通する先頭 (大文字・小文字は区別しない。綴りは最初の候補のもの)
-  function commonPrefix(c) {
-    let p = c[0];
-    for (const n of c) while (!n.toLowerCase().startsWith(p.toLowerCase())) p = p.slice(0, -1);
-    return p;
-  }
   const inTrash = () => state.listFolder === '#trash';
   // 削除が「完全に削除」や「下書きを破棄」になることがある一覧。行の削除ボタンの文言は、ゴミ箱や迷惑メールの一覧でも「削除」のことがあり
   // (実際の Gmail で確かめた)、押す前の文言の確かめでは止まらないので、一覧で見分ける。
@@ -1743,7 +1737,7 @@
         // g と同じく、大文字・小文字は区別しない (綴りは候補のものにする)
         const c = names.filter((n) => n.toLowerCase().startsWith(withPct(v).toLowerCase()));
         if (!c.length) return { value: v, hint: '' };
-        const p = commonPrefix(c);
+        const p = exmCommonPrefix(c);
         return { value: p.length >= withPct(v).length ? p : v, hint: c.slice(0, 8).join('  ') };
       },
       onDone(v) {
@@ -2617,7 +2611,7 @@
         const part = bare(v.slice(i + 1).trimStart());
         const c = got.names.filter((n) => n.toLowerCase().startsWith(part.toLowerCase()));
         if (!c.length) return { value: v, hint: '' };
-        const p = commonPrefix(c);
+        const p = exmCommonPrefix(c);
         return { value: head + (p.length >= part.length ? p : part), hint: c.slice(0, 8).join('  ') };
       },
       onDone(v) {
@@ -3737,10 +3731,21 @@
 
   // 下書きの start..end を text に置き換える (元に戻す (Ctrl+Z) の履歴にも残るように、入力として入れる)
   function replaceRange(start, end, text) {
+    // 空の範囲を消すことはない (execCommand('delete') は、選択が空だと前の 1 文字を消してしまう)
+    if (start === end && !text) return;
     const ta = state.draft.ta;
     ta.focus({ preventScroll: true });
     ta.setSelectionRange(start, end);
-    if (!document.execCommand('insertText', false, text)) ta.setRangeText(text, start, end, 'end');
+    if (document.execCommand(text ? 'insertText' : 'delete', false, text)) return;
+    ta.setRangeText(text, start, end, 'end');
+    ta.dispatchEvent(new Event('input'));
+  }
+
+  // 画面内で書いている下書き (exmMinibuffer の draft)。専用ウィンドウの下書きは、そのウィンドウの M-x で変える
+  function paneDraft() {
+    const d = state.view === 'draft' && state.draft;
+    if (!d || d.link || !d.ta?.isConnected) return null;
+    return { ta: d.ta, plain: d.plain, busy: d.ta.readOnly || d.busy || d.sending || d.completing, put: replaceRange };
   }
 
   // Gmail に宛先の候補を聞く
@@ -4239,7 +4244,7 @@
       complete(v) {
         const c = names.filter((n) => n.toLowerCase().startsWith(v.toLowerCase()));
         if (!c.length) return { value: v };
-        const p = commonPrefix(c);
+        const p = exmCommonPrefix(c);
         return { value: p.length > v.length ? p : v, hint: c.slice(0, 8).join('  ') };
       },
       onDone(v) {

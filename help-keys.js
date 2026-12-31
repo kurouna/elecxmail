@@ -219,6 +219,7 @@ const EXM_HELP = [
   ['help_back', ['back-to-gmail']],
   ['help_complete', ['complete']],
   ['help_attach', ['attach']],
+  ['help_replace', [{ keys: 'M-x replace-string' }, { keys: 'M-x replace-string-buffer' }, { keys: 'M-x replace-string-region' }]],
   ['help_gotoField', ['goto-to', 'goto-cc', 'goto-bcc', 'goto-subject'], 'draftWindow'],
   ['help_gotoBody', ['goto-body'], 'draftWindow'],
   ['help_editMove', ['beginning-of-line', 'end-of-line', 'forward-char', 'backward-char', 'next-line', 'previous-line'], 'draftWindow'],

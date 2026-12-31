@@ -101,6 +101,13 @@ Windows / Linux の Chrome では、ふつうのタブだと **Ctrl+N / Ctrl+W /
 | C-c w | own-window | 2.2 |
 | C-g | quit | 見せているリージョンもやめる |
 
+`M-x` の置き換え (`replace-string`、`replace-string-buffer`、`replace-string-region`) は、画面内の下書きでも使う (`exmDraft.replace`)。
+
+- 大文字を含まない文字は、大文字・小文字を区別せずに探す (Emacs の case-fold-search)。入れる文字は書いたとおり (case-replace はしない)。
+- 区切り行、添付のタグ、ヘッダーの項目名と折り返した行の頭の空白は変えない。`to` を置き換えて `To:` が消えると、宛先のないまま送れてしまうため。
+- マークは、置き換えた所の間にあっても同じ文字の所に残す (`replaceIn` の `move`)。
+- 1 回で元に戻せるように、最初の所から最後の所までを 1 回の `insertText` で入れる。Chrome の `insertText` は行の数の 2 乗に近い時間がかかる (1000 行で 0.8 秒、2026-12-31 に測った)。`insertHTML` は速いが、Gmail のタブでは Trusted Types に止められるので使わない。
+
 見送ったもの:
 
 - C-v / M-v (C-v は貼り付けのまま)。

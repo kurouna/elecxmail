@@ -90,7 +90,7 @@ These are the keys for the mail list and messages. For drafts, see [Drafts](#dra
 | `?` | Show the keys |
 | `C-?` | Keep the keys open in a separate window (press again to close) |
 | `` ` `` / `Q` | Hide the terminal screen (`` ` `` shows it again) |
-| `M-x` | Run a command by name (`Tab` completes). `M-x version` (`M-x wl-version`) shows the elecxmail version. Works in drafts too |
+| `M-x` | Run a command by name (`Tab` completes). `M-x version` (`M-x wl-version`) shows the elecxmail version. Works in drafts too (`M-x replace-string` replaces text in [drafts](#replacing-text)) |
 | `C-c o` | Open the options (`C-c` copies when text is selected) |
 | `C-O` | Hide the terminal screen and open the Gmail settings (Ctrl+Shift+O; leaving the settings, with Cancel for example, brings the terminal screen back. Chrome also uses this key for the Bookmark Manager; while the terminal screen is shown, `C-O` wins) |
 | `C-x }` `C-x {` | Make the current pane wider / narrower |
@@ -212,6 +212,21 @@ Sounds good. See you on Tuesday!
 - If you went back to Gmail with an unfinished draft and changed the body there, you are asked before the draft overwrites it.
 - The body is copied as plain text. Set Gmail's compose to "Plain text mode" to send exactly what you see.
 - Going back to Gmail with `` C-c ` `` (`` ` `` outside the draft buffer) first copies your draft into the compose window. If that fails, it stops and tells you; press it again to go back anyway and check the recipients and body in the compose window. Gmail's own keyboard shortcuts are blocked while the terminal screen is shown.
+
+### Replacing text
+
+Type `M-x` and the name of a command (`Tab` completes), then answer with the text to look for and the text to put in its place. It works in both the draft window and the draft on the page.
+
+| Command | Where it replaces |
+|---|---|
+| `M-x replace-string` | From the cursor to the end, or only in the selection if there is one |
+| `M-x replace-string-buffer` | The whole draft, including the addresses and the subject, wherever the cursor or the selection is |
+| `M-x replace-string-region` | Only in the selection |
+
+- Everything is replaced at once without asking, and the number is shown (also how many were in the headers). One undo brings all of it back.
+- Press `Enter` with nothing typed as the new text to delete the matches.
+- Text in small letters matches capital letters too. Text with a capital letter matches only as typed. Spaces at either end count. Line breaks cannot be searched for.
+- Header names such as `To:`, the `--text follows this line--` line and the tag lines of attachments are never changed.
 
 ### Draft window and Emacs editing keys
 

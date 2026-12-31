@@ -188,6 +188,78 @@ const exmDraft = (() => {
     return { to: addrs(hd.to), cc: addrs(hd.cc), bcc: addrs(hd.bcc), subject: hd.subject.map((s) => s.trim()).filter(Boolean).at(-1) || '', body: lines.slice(sep + 1).filter((l) => !isTag(l, plain)).join('\n') };
   }
 
+  // ---------- 文字の置き換え (M-x replace-string など) ----------
+  //  v の [s, e) にある from をすべて to にする。from は書いたとおりの文字 (正規表現ではない)。Emacs と同じく、
+  //  大文字を含まなければ、大文字・小文字を区別しない。to は書いたとおりに入れる (元の文字の大文字・小文字には合わせない)。
+  //  区切り行、添付のタグ、ヘッダーの項目名 (To: など) と折り返した行の頭の空白は変えない。変わると、宛先が抜けたまま送れてしまう。
+  //  返すもの: [s, e) を text にすると済む範囲 (元に戻すのが 1 回で済むように、まとめて 1 つ)、count (数)、heads (そのうちヘッダーの数)、
+  //  move(p) (位置 p の行き先。置き換えた所の中なら、その始まり)、why (してはいけないなら、わけの文言のキー)
+  function replaceIn(v, [s, e], from, to, plain) {
+    const body = startPos(v, 'reply');
+    const kept = [
+      ...v.slice(0, body).matchAll(/^(?:[A-Za-z-]+:|[ \t])/gm),
+      ...v.matchAll(new RegExp(TAG_IN, 'g')),
+      ...v.matchAll(new RegExp(`^${SEP}$`, 'gm')),
+    ].map((m) => [m.index, m.index + m[0].length]);
+    const re = new RegExp(from.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), from === from.toLowerCase() ? 'giu' : 'gu');
+    const area = v.slice(s, e);
+    const found = []; // 置き換える範囲
+    for (let m; from && (m = re.exec(area)); ) {
+      const a = s + m.index;
+      const b = a + m[0].length;
+      const at = kept.find(([x, y]) => a < y && b > x);
+      if (at) re.lastIndex = at[1] - s; // 変えない所の後ろから探し直す
+      else found.push([a, b]);
+    }
+    const move = (p) => {
+      let by = 0;
+      for (const [a, b] of found) {
+        if (p <= a) break;
+        if (p < b) return a + by;
+        by += to.length - (b - a);
+      }
+      return p + by;
+    };
+    if (!found.length) return { s, e: s, text: '', count: 0, heads: 0, move, why: '' };
+    const [first, last] = [found[0][0], found.at(-1)[1]];
+    let text = '';
+    let p = first;
+    for (const [a, b] of found) {
+      text += v.slice(p, a) + to;
+      p = b;
+    }
+    // 置き換えた結果が、区切り行やタグ行になってもいけない
+    const next = v.slice(0, first) + text + v.slice(last);
+    const seps = (x) => x.split('\n').filter((l) => l === SEP).length;
+    const why = seps(next) !== seps(v) ? 'readOnly' : tagLines(next, plain).join('\n') !== tagLines(v, plain).join('\n') ? 'tagLine' : '';
+    return { s: first, e: last, text, count: found.length, heads: found.filter(([a]) => a < body).length, move, why };
+  }
+
+  // 置き換える範囲。scope は 'rest' (カーソルから後ろ。選んでいれば、その中。Emacs の replace-string と同じ)、'buffer' (全体)、
+  // 'region' (選んでいる範囲。なければ null)
+  function replaceScope(ta, scope) {
+    const { selectionStart: s, selectionEnd: e, value } = ta;
+    if (scope === 'buffer') return [0, value.length];
+    if (s !== e) return [s, e];
+    return scope === 'region' ? null : [s, value.length];
+  }
+
+  // 下書き ({ ta, plain, put(s, e, text), done(move): カーソルを置いた後に呼ぶ (move は replaceIn のもの) }) の文字を置き換え、カーソルを置く。{ count, heads, why } を返す。
+  // カーソルは最後に置き換えた所の後ろへ (Emacs と同じ)。全体を置き換えるときは、書いていた所のまま
+  function replace({ ta, plain, put, done }, scope, from, to) {
+    const range = replaceScope(ta, scope);
+    if (!range) return { count: 0, heads: 0, why: 'replaceNoRegion' };
+    const r = replaceIn(ta.value, range, from, to, plain);
+    if (r.why || !r.count) return r;
+    const { selectionStart, selectionEnd, selectionDirection, scrollTop } = ta;
+    const point = scope === 'buffer' ? r.move(selectionDirection === 'backward' ? selectionStart : selectionEnd) : r.s + r.text.length;
+    if (ta.value.slice(r.s, r.e) !== r.text) put(r.s, r.e, r.text); // 同じ文なら「変更あり」にしない
+    ta.setSelectionRange(point, point);
+    if (scope === 'buffer') ta.scrollTop = scrollTop;
+    done?.(r.move);
+    return r;
+  }
+
   // 1 行に収めるために、長い一覧の終わりを省く (絵文字などの途中では切らない)
   function short(list) {
     const chars = [...list];
@@ -249,8 +321,12 @@ const exmDraft = (() => {
     return `${n} <${email}>`;
   };
 
-  // 最初のカーソルの位置。新しいメールと転送は To: の行末、返信は本文の先頭
-  const startPos = (text, kind) => (kind === 'new' || kind === 'forward' ? text.indexOf('\n') : text.indexOf(SEP) + SEP.length + 1);
+  // 最初のカーソルの位置。新しいメールと転送は To: の行末、返信は本文の先頭 (区切り行は行全体で探す。件名に同じ文字があるかもしれない)
+  function startPos(text, kind) {
+    if (kind === 'new' || kind === 'forward') return text.indexOf('\n');
+    const lines = text.split('\n');
+    return lines.slice(0, lines.indexOf(SEP) + 1).reduce((n, l) => n + l.length + 1, 0);
+  }
 
   // 区切り行 (--text follows this line--) と添付のタグ行は Emacs の読み取り専用の文字のように、変えたり消したりできなくする。
   //  入力の前に、入力後の内容を計算して区切り行が崩れるなら止める。計算できない入力 (日本語の変換など) は、
@@ -484,5 +560,5 @@ const exmDraft = (() => {
   const question = (t, reason, images) =>
     reason === 'changed' ? t('askOverwrite') : reason === 'images' ? t('askDropImages', String(images)) : '';
 
-  return { plainTags, makeTag, tagPlace, sortFiles, tagTrouble, autoTags, filesHold, filesMark, filesNote, damage, SEP, FAILED, MAX_ATTACH, pickFiles, onDropFiles, question, ADDRESS_FIELDS, parse, short, checkSend, startPos, fieldPlace, protect, completer };
+  return { plainTags, makeTag, tagPlace, sortFiles, tagTrouble, autoTags, filesHold, filesMark, filesNote, damage, SEP, FAILED, MAX_ATTACH, pickFiles, onDropFiles, question, ADDRESS_FIELDS, parse, short, checkSend, startPos, fieldPlace, protect, replaceIn, replaceScope, replace, completer };
 })();

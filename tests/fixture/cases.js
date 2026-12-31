@@ -7832,6 +7832,302 @@
       },
     },
 
+    // ---------- M-x replace-string ----------
+    {
+      name: 'replace: parts: what is replaced, and what is kept',
+      async run() {
+        const D = (await loadParts()).eval('exmDraft');
+        const T = '--[[text/plain; name="to.txt"][base64]]';
+        const H = `To: Tom <tom@example.com>\nCc: \nSubject: to do\n${SEP}\n`;
+        // text の [ ] の中 (なければ全体) で from を to にする
+        const go = (text, from, to, plain) => {
+          const s = text.indexOf('⟦');
+          const v = text.replace(/[⟦⟧]/g, '');
+          const range = s < 0 ? [0, v.length] : [s, text.indexOf('⟧') - 1];
+          const r = D.replaceIn(v, range, from, to, plain);
+          return r.why || `${v.slice(0, r.s) + r.text + v.slice(r.e)}|${r.count}|${r.heads}`;
+        };
+        const cases = [
+          ['small letters match both', 'Foo foo FOO', 'foo', 'bar', 'bar bar bar|3|0'],
+          ['a capital letter matches only itself', 'Foo foo FOO', 'Foo', 'bar', 'bar foo FOO|1|0'],
+          ['signs are plain text', 'a.b axb (a.b)', 'a.b', '$&$1\\', '$&$1\\ axb ($&$1\\)|2|0'],
+          ['spaces', 'a  b  c', '  ', ' ', 'a b c|2|0'],
+          ['nothing deletes', 'xaxbx', 'x', '', 'ab|3|0'],
+          ['what was put in is not looked at again', 'aaa', 'a', 'aa', 'aaaaaa|3|0'],
+          ['not found', 'abc', 'z', 'y', 'abc|0|0'],
+          ['Japanese and emoji', '来週😀来週', '😀来', '🎉再', '来週🎉再週|1|0'],
+          ['half of an emoji is not matched', '😀', '\ud83d', 'x', '😀|0|0'],
+          ['only in the range', 'aa⟦aa⟧aa', 'a', 'b', 'aabbaa|2|0'],
+          ['a match across the end of the range is left', 'ab⟦ab a⟧b', 'ab', 'x', 'abx ab|1|0'],
+          ['names of the headers are kept, what is in them is not', `${H}go to Tom`, 'to', 'at', `To: atm <atm@example.com>\nCc: \nSubject: at do\n${SEP}\ngo at atm|5|3`],
+          ['a name is kept when the match goes on after it', `${H}x`, 'subject: to', 'z', `${H}x|0|0`],
+          ['the same in the body is replaced', `${H}Subject: x`, 'subject', 'z', `${H}z: x|1|0`],
+          ['the separator', `${H}text follows`, 'text follows', 'z', `${H}z|1|0`],
+          ['tag lines', `${H}to\n${T}\nto`, 'to', 'at', H.replace('Tom <tom', 'atm <atm').replace('to do', 'at do') + `at\n${T}\nat|5|3`],
+          ['an emoji in a tag line', `${H}📎\n--[[text/plain; name="📎📎.txt"][base64]]\n📎`, '📎', 'x', `${H}x\n--[[text/plain; name="📎📎.txt"][base64]]\nx|2|0`],
+          ['a tag inside a line, but not the rest of it', `${H}xx${T}xx`, 'xx', '', `${H}${T}`, true],
+          ['a line that only looks like a tag stays the same', `${H}>${T}`, 'txt', 'doc', `${H}>${T}|0|0`, false, [`>${T}`]],
+          ['text cannot become a separator', `${H}abc`, 'abc', SEP, 'readOnly'],
+          ['text cannot become a tag line', `${H}abc`, 'abc', T, 'tagLine'],
+        ];
+        for (const [label, text, from, to, want, tag, plain] of cases) eq(go(text, from, to, plain), tag ? 'tagLine' : want, label);
+        // カーソルとマークの行き先 (置き換えた所の中にあれば、その始まり)
+        const r = D.replaceIn('foo a foo b foo c', [0, 17], 'foo', 'x');
+        eq([0, 1, 3, 4, 7, 9, 17].map(r.move).join(), '0,0,1,2,4,5,11', 'move');
+        // 折り返した行の頭の空白が消えると、前の項目の続きでなくなり、宛先が抜けたまま送れてしまう
+        const F = `To: a@example.com,\n b@example.com,\n\tc@example.com\n${SEP}\n b`;
+        eq(go(F, ' ', ''), `${F.replace('To: ', 'To:').slice(0, -2)}b|2|1`, 'folded lines');
+        eq(D.replaceIn('abc', [0, 3], '', 'x').count, 0, 'nothing to look for');
+        // 件名に区切り行と同じ文字があっても、そこを区切り行と間違えない
+        const S = `To: a@example.com\nSubject: Re: ${SEP}\nCc: cc@example.com\n${SEP}\ncc`;
+        eq(go(S, 'cc', 'z'), `${S.replace('cc@', 'z@').slice(0, -2)}z|2|1`, 'the separator in the subject');
+      },
+    },
+    {
+      name: 'replace: parts: the body starts after the separator line, not after the same text in the subject',
+      async run() {
+        const D = (await loadParts()).eval('exmDraft');
+        const H = `To: a@example.com\nSubject: Re: ${SEP}\nCc: \n${SEP}\n`;
+        eq(D.startPos(`${H}body`, 'reply'), H.length, 'startPos');
+        eq(D.startPos(`To: \n${SEP}\n> ${SEP}\n${SEP}\n`, 'reply'), `To: \n${SEP}\n`.length, 'the first line');
+        const T = '--[[text/plain; name="a.txt"][base64]]';
+        const { at } = D.tagPlace(`${H}body`, H.indexOf('Cc'), [T]);
+        ok(at >= H.length, `a tag line goes to the body: ${at}`);
+      },
+    },
+    {
+      name: 'replace: parts: the draft is checked before every question and before the change',
+      async run() {
+        const w = await loadParts();
+        const el = w.document.createElement('div');
+        const area = w.document.createElement('textarea');
+        w.document.body.append(el, area);
+        area.value = 'foo';
+        let mini = null;
+        let said = '';
+        let d;
+        const m = w.eval('exmMinibuffer')({ el, t: (k) => k, echo: (s) => (said = s), mini: () => mini, setMini: (v) => (mini = v), focus() {}, draft: () => d });
+        const answer = (v) => {
+          const input = el.querySelector('input');
+          input.value = v;
+          input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        };
+        const good = { ta: area, plain: [], busy: false, put: () => ok(false, 'changed') };
+        const bad = [['busy', { ...good, busy: true }, 'draftBusy'], ['closed', null, 'replaceDraftOnly'], ['another draft', { ...good, ta: w.document.createElement('textarea') }, 'replaceDraftOnly']];
+        const steps = ['replace-string', 'foo', 'bar'];
+        for (const [label, state, why] of bad) {
+          // i 番目に答える前に、下書きの様子が変わる (別の下書きは、始める前なら変わったことにならない)
+          for (let i = label === 'another draft' ? 1 : 0; i < steps.length; i++) {
+            d = good;
+            said = '';
+            m.executeCommand();
+            for (const v of steps.slice(0, i)) answer(v);
+            d = state;
+            answer(steps[i]);
+            eq(`${said}|${!!el.querySelector('input')}`, `${why}|false`, `${label}, answer ${i}`);
+          }
+        }
+      },
+    },
+    ...['', 'dw=1'].map((query) => ({
+      name: `replace: ${query ? 'window' : 'screen'}: Tab on an empty header line and C-g keep the text`,
+      query,
+      async run() {
+        const area = query ? await editDraft(`${HEAD}|`) : await newDraft();
+        const text = `To: a@example.com\n\nSubject: hi\n${SEP}\n`;
+        area.value = text;
+        area.dispatchEvent(new (query ? W() : window).Event('input'));
+        area.focus();
+        area.setSelectionRange(18, 18);
+        key('Tab', {}, area);
+        await until(() => (query ? wecho() : echo()) === t('completionsHelp'), 2000, 'candidates');
+        key('g', { ctrlKey: true }, area);
+        eq(area.value, text, 'text');
+      },
+    })),
+    ...['', 'dw=1'].flatMap((mode) => {
+      const win = !!mode;
+      const w = () => (win ? W() : window);
+      const say = () => (win ? wecho() : echo());
+      const prompt = (label) => until(() => { const i = w().document.querySelector('.exm-echo input'); return i && w().document.querySelector('.exm-prompt').textContent === label && i; }, 1500, () => `${label} (${say()})`);
+      const answer = (input, v, k = 'Enter') => {
+        input.value = v;
+        key(k, {}, input);
+      };
+      // | はカーソル、⟦ ⟧ は選んだ範囲
+      const draft = async (text) => {
+        if (win) await editDraft(`${HEAD}|`);
+        else (await newDraft()).focus();
+        const area = win ? wta() : ta();
+        const s = text.search(/[|⟦]/);
+        const e = text.includes('⟦') ? text.indexOf('⟧') - 1 : s;
+        area.value = text.replace(/[|⟦⟧]/g, '');
+        area.dispatchEvent(new (w().Event)('input'));
+        area.focus();
+        area.setSelectionRange(s, e);
+        return area;
+      };
+      const mx = async (area, name) => {
+        M('x', area);
+        answer(await prompt('M-x '), name);
+      };
+      const run = async (area, name, from, to) => {
+        await mx(area, name);
+        answer(await prompt(t('replaceFrom')), from);
+        answer(await prompt(t('replaceTo', from)), to);
+      };
+      const shown = (area) => (area.selectionStart === area.selectionEnd ? `${area.value.slice(0, area.selectionStart)}|${area.value.slice(area.selectionStart)}` : 'selected');
+      const add = (name, fn, query = '') => ({ name: `replace: ${win ? 'window' : 'screen'}: ${name}`, query: [mode, query].filter(Boolean).join('&'), run: fn });
+      return [
+        add('replace-string goes from the cursor to the end, and one undo brings it back', async () => {
+          const area = await draft(`${HEAD}foo |foo\nfoo end`);
+          const before = area.value;
+          await run(area, 'replace-string', 'foo', 'bars');
+          eq(shown(area), `${HEAD}foo bars\nbars| end`, 'text');
+          eq(say(), t('replaced', '2'), 'told');
+          ok(w().document.activeElement === area, 'focus');
+          w().document.execCommand('undo');
+          eq(area.value, before, 'undo');
+        }),
+        add('replace-string stays in a selection', async () => {
+          const area = await draft(`${HEAD}foo ⟦foo foo⟧ foo`);
+          await run(area, 'replace-string', 'foo', 'x');
+          eq(shown(area), `${HEAD}foo x x| foo`, 'text');
+        }),
+        add('replace-string-buffer does all of it and keeps the place', async () => {
+          const area = await draft(`To: a@example.com\nSubject: foo\n${SEP}\nfoo a|b foo`);
+          await run(area, 'replace-string-buffer', 'foo', 'x');
+          eq(shown(area), `To: a@example.com\nSubject: x\n${SEP}\nx a|b x`, 'text');
+          eq(say(), t('replacedHeads', '3', '1'), 'told');
+        }),
+        add('replace-string-buffer ignores the selection', async () => {
+          const area = await draft(`${HEAD}foo ⟦foo⟧ foo`);
+          await run(area, 'replace-string-buffer', 'foo', 'x');
+          eq(area.value, `${HEAD}x x x`, 'text');
+        }),
+        add('replace-string-region needs a selection', async () => {
+          const area = await draft(`${HEAD}foo |foo`);
+          await mx(area, 'replace-string-region');
+          eq(say(), t('replaceNoRegion'), 'told');
+          ok(!w().document.querySelector('.exm-echo input'), 'not asked');
+          area.setSelectionRange(HEAD.length, HEAD.length + 3);
+          await run(area, 'replace-string-region', 'foo', '');
+          eq(shown(area), `${HEAD}| foo`, 'deleted');
+        }),
+        add('spaces are used as they are', async () => {
+          const area = await draft(`${HEAD}|a  b`);
+          await run(area, 'replace-string', '  ', ' - ');
+          eq(area.value, `${HEAD}a - b`, 'text');
+        }),
+        add('C-g, nothing typed and nothing found change nothing', async () => {
+          const area = await draft(`${HEAD}foo ⟦foo⟧`);
+          const before = area.value;
+          await mx(area, 'replace-string');
+          key('g', { ctrlKey: true }, await prompt(t('replaceFrom')));
+          eq(say(), t('quit'), 'C-g');
+          await mx(area, 'replace-string');
+          answer(await prompt(t('replaceFrom')), '');
+          eq(say(), t('quit'), 'empty');
+          await mx(area, 'replace-string');
+          answer(await prompt(t('replaceFrom')), 'foo');
+          key('Escape', {}, await prompt(t('replaceTo', 'foo')));
+          eq(say(), t('quit'), 'Escape');
+          await run(area, 'replace-string', 'zzz', 'y');
+          eq(say(), t('replaceNone', 'zzz'), 'not found');
+          eq(area.value, before, 'text');
+          eq(area.selectionEnd - area.selectionStart, 3, 'still selected');
+        }),
+        add('the separator and the names of headers are safe', async () => {
+          const area = await draft(`${HEAD}to follows|`);
+          await run(area, 'replace-string-buffer', 'to', 'x');
+          ok(area.value.startsWith('To: ') && area.value.includes(`\n${SEP}\n`), area.value);
+          await run(area, 'replace-string-buffer', 'x follows', SEP);
+          eq(say(), t('readOnly'), 'refused');
+        }),
+        add('a long draft', async () => {
+          const area = await draft(`${HEAD}|${'foo bar\n'.repeat(1000)}`); // Chrome の insertText は、行の数の 2 乗に近い時間がかかる (1000 行で 1 秒ほど)
+          await run(area, 'replace-string', 'foo', 'x');
+          eq(area.value, `${HEAD}${'x bar\n'.repeat(1000)}`, 'text');
+          eq(say(), t('replaced', '1000'), 'told');
+        }),
+        add('English', async () => {
+          const area = await draft(`${HEAD}|foo foo`);
+          await run(area, 'replace-string', 'foo', 'x');
+          eq(say(), 'Replaced 2 occurrence(s)', 'told');
+        }, 'lang=en'),
+      ];
+    }),
+    {
+      name: 'replace: window: a region set with C-SPC, and the mark goes with the text',
+      query: 'dw=1',
+      async run() {
+        const area = await editDraft(`${HEAD}|foo foo\nfoo`);
+        C(' ', area, { code: 'Space' });
+        C('e', area);
+        M('x', area);
+        const ask = (label) => until(() => w$('.exm-prompt')?.textContent === label && w$('.exm-echo input'), 1500, label);
+        const say = (i, v) => { i.value = v; key('Enter', {}, i); };
+        say(await ask('M-x '), 'replace-string-region');
+        say(await ask(t('replaceFrom')), 'foo');
+        say(await ask(t('replaceTo', 'foo')), 'ba');
+        eq(area.value, `${HEAD}ba ba\nfoo`, 'text');
+        C('x', area);
+        C('x', area);
+        eq(at(area), JSON.stringify([HEAD.length, HEAD.length + 5]), 'the mark is at the start');
+        // 置き換えた所の間にあるマークも、同じ文字の所に残る
+        area.value = `${HEAD}foo a foo b foo`;
+        area.dispatchEvent(new (W().Event)('input'));
+        const mark = HEAD.length + 10;
+        area.setSelectionRange(mark, mark);
+        C(' ', area, { code: 'Space' });
+        C('g', area);
+        area.setSelectionRange(0, 0);
+        M('x', area);
+        say(await ask('M-x '), 'replace-string-buffer');
+        say(await ask(t('replaceFrom')), 'foo');
+        say(await ask(t('replaceTo', 'foo')), 'x');
+        eq(area.value, `${HEAD}x a x b x`, 'all');
+        C('x', area);
+        C('x', area);
+        eq(at(area), JSON.stringify([0, HEAD.length + 6]), 'the mark is still before b');
+        area.value = `${HEAD}ba ba\nfoo`;
+        area.dispatchEvent(new (W().Event)('input'));
+        area.setSelectionRange(HEAD.length, HEAD.length + 5);
+        // 同じ文字にしても、選ぶのをやめる
+        M('x', area);
+        say(await ask('M-x '), 'replace-string');
+        say(await ask(t('replaceFrom')), 'ba');
+        say(await ask(t('replaceTo', 'ba')), 'ba');
+        eq(wecho(), t('replaced', '2'), 'told');
+        C('f', area);
+        eq(area.selectionStart, area.selectionEnd, 'not selected any more');
+      },
+    },
+    {
+      name: 'replace: only in a draft, and Tab completes the common part',
+      async run() {
+        const ask = async () => {
+          M('x');
+          return until(() => $('.exm-echo input'), 1000, 'prompt');
+        };
+        for (const name of ['replace-string', 'replace-string-buffer', 'replace-string-region']) {
+          const input = await ask();
+          input.value = name;
+          key('Enter', {}, input);
+          eq(echo(), t('replaceDraftOnly'), name);
+          ok(!$('.exm-echo input'), 'not asked');
+        }
+        const input = await ask();
+        input.value = 're';
+        key('Tab', {}, input);
+        eq(input.value, 'replace-string', 'the common part');
+        ok($('.exm-hint').textContent.includes('replace-string-region'), 'candidates');
+        input.value = 'replace-string-b';
+        key('Tab', {}, input);
+        eq(input.value, 'replace-string-buffer', 'one');
+      },
+    },
+
     // ---------- To と Cc を分けて出す ----------
     ...(() => {
       const ME = () => (window.FX.lang === 'ja' ? '山田 太郎 <taro@example.com>' : 'Taro Example <taro@example.com>');

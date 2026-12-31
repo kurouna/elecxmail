@@ -558,6 +558,53 @@
       }
     }
   },
+  "replaceFrom": {
+    "message": "Replace string: "
+  },
+  "replaceTo": {
+    "message": "Replace $TEXT$ with (empty deletes it): ",
+    "placeholders": {
+      "text": {
+        "content": "$1"
+      }
+    }
+  },
+  "replaced": {
+    "message": "Replaced $N$ occurrence(s)",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      }
+    }
+  },
+  "replacedHeads": {
+    "message": "Replaced $N$ occurrence(s), $H$ of them in the headers",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      },
+      "h": {
+        "content": "$2"
+      }
+    }
+  },
+  "replaceNone": {
+    "message": "Nothing to replace: $TEXT$",
+    "placeholders": {
+      "text": {
+        "content": "$1"
+      }
+    }
+  },
+  "replaceNoRegion": {
+    "message": "Select a region first"
+  },
+  "replaceDraftOnly": {
+    "message": "Only available while writing a draft"
+  },
+  "help_replace": {
+    "message": "Replace text: from the cursor on (or in the selection) / everywhere / in the selection"
+  },
   "help_help": {
     "message": "Show the key list in the message pane"
   },

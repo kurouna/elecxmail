@@ -81,11 +81,19 @@ const exmKeys = (() => {
   return { isModifier, isPending, reset, run };
 })();
 
+// 補完の候補 c に共通する先頭 (大文字・小文字は区別しない。綴りは最初の候補のもの)
+function exmCommonPrefix(c) {
+  let p = c[0];
+  for (const n of c) while (!n.toLowerCase().startsWith(p.toLowerCase())) p = p.slice(0, -1);
+  return p;
+}
+
 // ミニバッファ (エコー欄での入力)。
 //  el: エコー欄の要素、t(文言のキー)、echo(文, 種類)、
 //  setMini(しるし): 入力が始まったらその入力のしるし、終わったら null を渡す、mini(): いまのしるし、focus(): 終わった後にフォーカスを戻す、
-//  ready(): 答えを使ってよいか (拡張機能を更新した後は、答えも取り消しも伝えずに終わる)
-function exmMinibuffer({ el, t, echo, mini, setMini, focus, ready = () => true }) {
+//  ready(): 答えを使ってよいか (拡張機能を更新した後は、答えも取り消しも伝えずに終わる)、
+//  draft(): 書いている下書き { ta, plain, busy: いまは変えられないか, put, done (exmDraft.replace) } (なければ null。M-x replace-string で使う)
+function exmMinibuffer({ el, t, echo, mini, setMini, focus, ready = () => true, draft = () => null }) {
   const make = (tag, props, text) => {
     const e = document.createElement(tag);
     for (const [k, v] of Object.entries(props)) e.setAttribute(k, v);
@@ -100,7 +108,8 @@ function exmMinibuffer({ el, t, echo, mini, setMini, focus, ready = () => true }
     e.textContent = text ? `  [${text}]` : '';
   }
 
-  function prompt(label, { complete, onDone, onCancel, single, initial = '' }) {
+  // raw: 答えの前後の空白を残す
+  function prompt(label, { complete, onDone, onCancel, single, raw = false, initial = '' }) {
     const input = make('input', { class: 'exm-input', type: 'text', spellcheck: 'false', autocomplete: 'off' });
     input.value = initial;
     // 1 文字で答える確認では、日本語入力が始まらないように読み取り専用にする (キーは届く)
@@ -139,7 +148,7 @@ function exmMinibuffer({ el, t, echo, mini, setMini, focus, ready = () => true }
       if (e.isComposing) return;
       if (e.key === 'Enter') {
         e.preventDefault(); // フォーカスが下書きに戻ってから、改行が入らないように
-        finish(input.value.trim());
+        finish(raw ? input.value : input.value.trim());
       } else if (exmQuitKey(e)) {
         e.preventDefault();
         quit();
@@ -195,15 +204,47 @@ function exmMinibuffer({ el, t, echo, mini, setMini, focus, ready = () => true }
 
   // M-x: 名前で動かすコマンド (version は elecxmail の版。wl-version は Wanderlust での名前)
   const showVersion = () => chrome.runtime?.id && echo(`elecxmail ${chrome.runtime.getManifest().version}`); // 拡張機能を更新した後の古いタブでは使えない
+  // 下書きの文字を置き換える。scope は exmDraft.replaceScope と同じ
+  const replaceString = (scope) => () => {
+    const { ta } = draft() || {};
+    const refuse = (why, ...subs) => echo(t(why, ...subs), 'exm-warn');
+    // 聞いている間に、下書きが閉じたり、書き写しが始まったりすることがあるので、答えるたびに確かめる
+    const trouble = () => {
+      const d = draft();
+      return !d || d.ta !== ta ? 'replaceDraftOnly' : d.busy ? 'draftBusy' : exmDraft.replaceScope(ta, scope) ? '' : 'replaceNoRegion';
+    };
+    if (trouble()) return refuse(trouble());
+    prompt(t('replaceFrom'), {
+      raw: true,
+      onDone(from) {
+        if (!from) return echo(t('quit'));
+        if (trouble()) return refuse(trouble());
+        prompt(t('replaceTo', exmDraft.short(from)), {
+          raw: true,
+          onDone(to) {
+            if (trouble()) return refuse(trouble());
+            const { count, heads, why } = exmDraft.replace(draft(), scope, from, to);
+            if (why) refuse(why);
+            else if (!count) refuse('replaceNone', exmDraft.short(from));
+            else echo(heads ? t('replacedHeads', String(count), String(heads)) : t('replaced', String(count)));
+          },
+        });
+      },
+    });
+  };
   const EXTENDED = new Map([
     ['version', showVersion],
     ['wl-version', showVersion],
+    ['replace-string', replaceString('rest')],
+    ['replace-string-buffer', replaceString('buffer')],
+    ['replace-string-region', replaceString('region')],
   ]);
   function executeCommand() {
     prompt('M-x ', {
       complete(v) {
         const c = [...EXTENDED.keys()].filter((n) => n.startsWith(v.trim()));
-        return c.length === 1 ? { value: c[0] } : { value: v, hint: c.join('  ') };
+        if (c.length < 2) return { value: c[0] ?? v };
+        return { value: exmCommonPrefix(c) || v, hint: c.join('  ') };
       },
       onDone(v) {
         if (!v) return;
