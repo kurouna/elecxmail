@@ -7,10 +7,10 @@
   if (document.contentType !== 'text/html' || window.top !== window || /[?&]view=/.test(location.search)) return;
 
   // 画面の状態を使わない部品 (それぞれのファイルにある)
-  const { WEEKDAYS, parseWhen, whenText, gmailDateText, gmailTimeText } = exmWhen;
+  const { WEEKDAYS, parseUntil, parseWhen, whenText, gmailDateText, gmailTimeText } = exmWhen;
   const { h, shown, firstShown, press, pressAt, setField, fit, pad2, leafTexts, textOf } = exmDom;
   const { linkify, tidyBody, isRich, cleanHtml, htmlToText, fullUrl, rawStart, rawText, parseHeaders, decodeWords } = exmHtml;
-  const { LABEL, labelOf, isLabel, labelStarts, parseHash, folderName, seenTotals, readFolders, headerDate, pagerNums, visibleRowEls, rowIds, bodyText, readRow, findRowEl, rowShown, movedRow, threadIs, receivedFiles, threadItems, messageId, permId, originalUrl, recipientEls, mailOf, readRecipients } = exmGmail;
+  const { LABEL, labelOf, isLabel, labelStarts, parseHash, folderName, seenTotals, readFolders, headerDate, pagerNums, visibleRowEls, rowIds, bodyText, snoozeText, readRow, findRowEl, rowShown, movedRow, threadIs, receivedFiles, threadItems, messageId, permId, originalUrl, recipientEls, mailOf, readRecipients } = exmGmail;
   const { editors, findUp, composeRoot, chipAddrs, chipsOf, attachedSize, chipName, chipSize, readCompose, editorText, lostImages, setBody, near, draftMismatch } = exmCompose;
 
   const html = document.documentElement;
@@ -1298,7 +1298,7 @@
       }
     } else if (!keep) {
       const rows = loading ? [] : rowEls.map(readRow);
-      const key = (loading ? '...' : '') + folder + `${hash.page}/${state.first}/${state.total}` + rows.map((r) => r.id + (r.unread ? 'U' : '') + (r.starred ? '$' : '') + r.subject).join('|');
+      const key = (loading ? '...' : '') + folder + `${hash.page}/${state.first}/${state.total}` + rows.map((r) => r.id + (r.unread ? 'U' : '') + (r.starred ? '$' : '') + (r.snooze && `z${r.snooze}/`) + r.subject).join('|');
       if (force || key !== state.rowsKey) {
         rowsChanged = true;
         const cursor = state.rows[state.rowCur];
@@ -1628,11 +1628,19 @@
   const markable = () => state.focus === 'summary' && !!state.rows[state.rowCur]?.id;
   const markOf = (r) => (marksHere() && state.marks.get(r.id)?.mark) || '';
 
-  // 印の行の右端に出す、行き先や日時 (Wanderlust と同じく、x の前に一覧で見渡せるように)。出すものがなければ null。
+  // スヌーズの期限。Gmail は、今日の期限なら時刻だけ、ほかの日なら日付だけを出す。読めない書き方なら、Gmail の文字のまま
+  function untilArg(text) {
+    const when = parseUntil(text, document.documentElement.lang);
+    const s = when ? whenText(when) : text;
+    return h('span', { class: 'exm-arg exm-until', title: t('snoozeLimit', s) }, s);
+  }
+
+  // 印の行の右端に出す、行き先や日時 (Wanderlust と同じく、x の前に一覧で見渡せるように)。
+  // 行き先や日時のない行では、スヌーズ中ならその期限。出すものがなければ null。
   // 今の一覧の印だけを見る (markOf)。別の一覧へ移った直後は、前の一覧の印がまだ残っている
   function markArg(r) {
     const mark = markOf(r);
-    if (!['o', 'O', 'z'].includes(mark)) return null;
+    if (!['o', 'O', 'z'].includes(mark)) return r.snooze ? untilArg(r.snooze) : null;
     const { dest, create } = state.marks.get(r.id);
     if (mark === 'z') return span('exm-arg', whenText(dest));
     // ラベルの一覧の %all は、アーカイブではなくそのラベルを外す
@@ -2083,10 +2091,9 @@
     return res === BY_ROW ? t('noButton') : res;
   };
 
-  // 行のラベル (受信トレイも) と、スヌーズ中の目印 (「スヌーズ期間 …」。言語によらず class で見る)
+  // 行のラベル (受信トレイも)
   const chipNames = (el) => [...el.querySelectorAll('.ar .at')].map(itemName);
   const inInbox = (el) => chipNames(el).some((n) => LABEL.inbox.includes(n));
-  const snoozeText = (el) => [...el.querySelectorAll('.by1.cL')].map((e) => e.textContent).join();
   // Gmail で決めた後に、行 ids がすべて test(行の要素, ID) を満たすか、一覧から消えるのを待つ。
   // すべてなら true。時間切れなら、満たした行だけをできたことにして、why を理由にする
   async function waitRows(ids, test, why) {

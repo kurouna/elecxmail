@@ -74,7 +74,7 @@
 //   hiddenlabel=1    フォルダ欄に出ていないラベル (隠れ / Hidden) を、メニューにだけ足す
 //   archived=t02     その行は、はじめから受信トレイにない (アーカイブ済み)
 //   nochip=1         一覧の行に、ラベルを出さない (受信トレイは出す)
-//   nozmark=1        スヌーズしても、行に「スヌーズ期間」を出さない
+//   nozmark=1        スヌーズしても、行に「スヌーズ期間」を出さない (期限が過ぎて戻ったメールの目印は出す)
 //   archiveskip=t02  行が残る一覧で、ツールバーの「アーカイブ」がその行にだけ効かない
 //   movepart=1       スヌーズ中の一覧で、ラベルへの「移動」がチェックした最初の行にだけ効く
 //   oldbar=1         前の一覧のツールバーが、画面に残っている (文言の違う同じ class のボタン。押すと fx.decoy に入る)。main なら、今の一覧の中の先頭に置く
@@ -152,6 +152,21 @@
     drawRows();
   };
   fx.boxOf = boxOf;
+  // 行の「スヌーズ期間」に出る文字。実際の Gmail では、今日なら時刻だけ、ほかの日は日付だけ (2026-12-31 に英語の画面で調べた。
+  // 今年の日付の形は、一覧の日付の形からの推定)
+  function untilText(date, time) {
+    const now = new Date();
+    if (date.toDateString() === now.toDateString()) return time;
+    return new Intl.DateTimeFormat(lang, date.getFullYear() === now.getFullYear() ? { month: 'short', day: 'numeric' } : { dateStyle: 'short' }).format(date);
+  }
+  // 行 id をスヌーズ中にする (text は目印の文字)
+  fx.snoozeUntil = (id, text) => setBox([id], false, text);
+  // 行 id を、期限が過ぎて戻ったメールにする。目印の class は同じで、中の .bzB がない
+  const woken = new Set();
+  fx.wake = (id, inbox = true) => {
+    woken.add(id);
+    setBox([id], inbox, false);
+  };
   // 行のラベル (受信トレイも。今見ている一覧のものは出ない) と、スヌーズ中の目印
   function drawRows() {
     const here = viewLabel();
@@ -163,8 +178,21 @@
       for (const e of tr.querySelectorAll('.ar, .by1')) e.remove();
       tr.querySelector('.xY').prepend(
         ...names.map((n) => el('div', { class: 'ar as' }, el('div', { class: 'at', title: n }, el('div', { class: 'au' }, el('div', { class: 'av', text: n }))))),
-        ...(z && !q.get('nozmark') ? [el('div', { class: 'by1 cL' }, el('span', { class: 'bzB', text: lang === 'ja' ? 'スヌーズ期間' : 'Snoozed until' }), String(z))] : []),
       );
+      // 目印は 2 つあり、片方は隠れている
+      const text = z === true ? untilText(new Date(new Date().getFullYear() + 1, 0, 5), '') : z;
+      for (const hidden of [false, true]) {
+        const marks =
+          z && !q.get('nozmark')
+            ? [el('div', { class: 'by1 cL' }, el('span', { class: 'bzB', text: lang === 'ja' ? 'スヌーズ期間' : 'Snoozed until' }), text)]
+            : woken.has(id)
+              ? [el('div', { class: 'by1 cL', text: lang === 'ja' ? '2 日前にスヌーズ' : 'Snoozed 2 days ago' })]
+              : [];
+        for (const m of marks) {
+          if (hidden) m.style.display = 'none';
+          tr.querySelector('.xY').prepend(m);
+        }
+      }
     }
   }
   const slow = Number(q.get('slow') || 0);
@@ -852,7 +880,7 @@
         const ms = Number(q.get('savedelay') || 0);
         const done = () => {
           dlg.remove();
-          setBox([r.id], false, date.value);
+          setBox([r.id], false, untilText(parseDate(date.value), time.value));
           if (!rowsStay() && !viewLabel() && !location.hash.startsWith('#snoozed')) tr.remove();
         };
         if (ms) setTimeout(done, ms);

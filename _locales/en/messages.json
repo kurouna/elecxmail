@@ -645,6 +645,14 @@
       }
     }
   },
+  "snoozeLimit": {
+    "message": "Snoozed until $WHEN$",
+    "placeholders": {
+      "when": {
+        "content": "$1"
+      }
+    }
+  },
   "snoozeMark": {
     "message": "Marked to snooze until $WHEN$",
     "placeholders": {

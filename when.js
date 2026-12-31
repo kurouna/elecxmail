@@ -90,5 +90,42 @@ const exmWhen = (() => {
     );
   }
 
-  return { WEEKDAYS, parseWhen, whenText, gmailDateText, gmailTimeText };
+  // Gmail が一覧の行に出す、スヌーズの期限の文字を読む ({ date, time }。時刻が分からなければ time は null。読めなければ null)。
+  // 今日なら時刻だけ (6:00 PM、18:00)、ほかの日は日付だけ (1/2/27、2027/01/02、Dec 24)。lang は画面の言語
+  function parseUntil(text, lang, now = new Date()) {
+    const s = plain(text);
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const m = s.match(/^(\d{1,2}):(\d{2})(?: ([AP])M)?$/i);
+    if (!m) {
+      const date = daysOf(lang, today).get(s);
+      return date ? { date, time: null } : null;
+    }
+    const time = { h: Number(m[1]), m: Number(m[2]) };
+    if (m[3]) {
+      if (time.h < 1 || time.h > 12) return null;
+      time.h = (time.h % 12) + (/p/i.test(m[3]) ? 12 : 0);
+    }
+    return time.h > 23 || time.m > 59 ? null : { date: today, time };
+  }
+  const plain = (s) => s.normalize('NFKC').replace(/\s+/g, ' ').trim();
+  // 今日から 3 年分の、その言語での短い日付 → 日。月と日の順は言語で違うので、文字を読み解かずに、同じ文字になる日を探す
+  let days = { key: '' };
+  function daysOf(lang, today) {
+    const key = `${lang} ${today.getTime()}`;
+    if (days.key === key) return days.map;
+    const map = new Map();
+    try {
+      const formats = [{ dateStyle: 'short' }, { month: 'short', day: 'numeric' }].map((o) => new Intl.DateTimeFormat(lang, o));
+      for (let i = 0; i < 366 * 3; i++) {
+        const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
+        for (const s of formats.map((f) => plain(f.format(d)))) if (!map.has(s)) map.set(s, d); // 年のない日付は、近い方
+      }
+    } catch {
+      // 言語が分からない (日付は読まない)
+    }
+    days = { key, map };
+    return map;
+  }
+
+  return { WEEKDAYS, parseUntil, parseWhen, whenText, gmailDateText, gmailTimeText };
 })();

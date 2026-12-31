@@ -526,6 +526,15 @@ html.exm-dragging.exm-drag-h #exm {
   max-width: 40%;
 }
 
+/* スヌーズの期限 (印の日時と見分けられるように、控えめな色)。読めずに Gmail の文字のまま出すと、長いことがある */
+.exm-until {
+  display: block;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--exm-dim);
+}
+
 /* 長いラベルは、先頭を省略して末尾 (入れ子のいちばん下の名前) を見せる */
 .exm-arg-name {
   min-width: 0;

@@ -98,7 +98,9 @@
   const draftMode = () => $$('.exm-mode').map((e) => e.textContent).find((x) => x.includes('*draft*'));
   const tmarks = () => $$('.exm-summary-buf .exm-tmark').map((e) => e.textContent);
   // 印の行の右端に出る、行き先や日時 (なければ '')
-  const margs = () => lines().map((e) => $('.exm-arg', e)?.textContent || '');
+  const margs = () => lines().map((e) => $('.exm-arg:not(.exm-until)', e)?.textContent || '');
+  // 右端に出るスヌーズの期限
+  const untils = () => lines().map((e) => $('.exm-until', e)?.textContent || '');
   // このページの今の日時を at にする (時計は進む)
   const RealDate = Date;
   function setNow(at) {
@@ -2047,6 +2049,132 @@
         eq(margs()[0], `2026/12/31(${wd[4]}) 9:00`, 'the past year is shown on the mark that is left');
       },
     })),
+    // ---------- スヌーズの期限を、行の右端に出す ----------
+    {
+      name: 'until: parts: the words on the row are read as a day or a time',
+      async run() {
+        const { parseUntil } = (await loadParts()).eval('exmWhen');
+        const now = new Date(2026, 11, 20, 13, 0);
+        const read = (s, lang) => {
+          const w = parseUntil(s, lang, now);
+          return w && `${w.date.getFullYear()}-${w.date.getMonth() + 1}-${w.date.getDate()}${w.time ? ` ${w.time.h}:${w.time.m}` : ''}`;
+        };
+        const cases = [
+          ['6:00\u202fPM', 'en', '2026-12-20 18:0'],
+          ['12:05 AM', 'en', '2026-12-20 0:5'],
+          ['12:30 PM', 'en', '2026-12-20 12:30'],
+          ['18:00', 'ja', '2026-12-20 18:0'],
+          ['1/2/27', 'en', '2027-1-2'],
+          ['1/2/27', 'en-US', '2027-1-2'],
+          ['02/01/2027', 'en-GB', '2027-1-2'],
+          ['2027/01/02', 'ja', '2027-1-2'],
+          ['Dec 24', 'en', '2026-12-24'],
+          ['24 Dec', 'en-GB', '2026-12-24'],
+          ['12月24日', 'ja', '2026-12-24'],
+          ['Jan 5', 'en', '2027-1-5'],
+          // 分からないものは読まない (月と日の順を取り違えない)
+          ['02/01/2027', 'en', null],
+          ['13:00 PM', 'en', null],
+          ['25:00', 'ja', null],
+          ['Tomorrow', 'en', null],
+          ['', 'en', null],
+          ['1/2/27', '', null],
+          ['1/2/27', 'no such language', null],
+        ];
+        for (const [s, lang, want] of cases) eq(read(s, lang), want, `${lang}: ${s}`);
+        const t0 = performance.now();
+        for (let i = 0; i < 50; i++) parseUntil(`${i}/40/27`, 'en', now);
+        ok(performance.now() - t0 < 300, `fast enough: ${performance.now() - t0}`);
+      },
+    },
+    ...['', 'lang=en'].map((query) => ({
+      name: `until: snoozed mail shows until when at the right end${query ? ' (en)' : ''}`,
+      query,
+      async run() {
+        const en = window.FX.lang === 'en';
+        setNow(new Date(2026, 11, 20, 13, 0));
+        eq(untils().join(''), '', 'nothing in the inbox');
+        await openSnoozed();
+        const set = [['t01', en ? '6:00\u202fPM' : '18:00'], ['t02', en ? '1/2/27' : '2027/01/02'], ['t03', en ? 'Dec 24' : '12月24日'], ['t04', 'someday']];
+        for (const [id, text] of set) window.FX.snoozeUntil(id, text);
+        // 期限だけが変わっても描き直す
+        await until(() => untils()[3] === 'someday', 2000, () => `drawn: ${untils().slice(0, 4)}`);
+        eq(untils().slice(0, 4).join('|'), '12/20(Sun) 18:00|2027/1/2(Sat)|12/24(Thu)|someday', 'the dates');
+        const e = $('.exm-until', lines()[1]);
+        eq(e.title, t('snoozeLimit', '2027/1/2(Sat)'), 'title');
+        ok(getComputedStyle(e).color !== getComputedStyle($('.exm-tmark', lines()[1])).color, 'not in the color of a mark');
+        // 印の行では、印の日時や行き先を出す
+        cursorTo(0);
+        keys('Z');
+        await snoozeAnswer('12/31 9:00');
+        await refile(`%${LB().work}`);
+        keys('*');
+        eq(margs().slice(0, 3).join('|'), `12/31(Thu) 9:00|%${LB().work}|`, 'marks');
+        eq(untils().slice(0, 3).join('|'), '||12/24(Thu)', 'with marks');
+        keys('m u');
+        cursorTo(0);
+        keys('u');
+        eq(untils()[0], '12/20(Sun) 18:00', 'back after u');
+      },
+    })),
+    {
+      name: 'until: other lists show it too, and not on mail that has come back',
+      async run() {
+        await openList('#all');
+        window.FX.snoozeUntil('t02', '2030/01/05');
+        window.FX.wake('t03');
+        await until(() => untils()[1], 2000, 'drawn');
+        eq(untils().map((s) => !!s).slice(0, 4).join(), 'false,true,false,false', 'only t02');
+        ok(untils()[1].startsWith('2030/'), untils()[1]);
+      },
+    },
+    {
+      name: 'until: changing the time of a snoozed mail changes what is shown',
+      async run() {
+        setNow(new Date(2026, 11, 20, 13, 0));
+        await openSnoozed();
+        cursorTo(0);
+        ok(untils()[0], 'before');
+        keys('z');
+        await snoozeAnswer('12/24 9:00');
+        await until(() => untils()[0] === '12/24(Thu)', 5000, () => `after: ${untils()[0]} (${echo()})`);
+      },
+    },
+    {
+      name: 'until: long words stay inside the pane',
+      async run() {
+        await openSnoozed();
+        window.FX.snoozeUntil('t01', 'a very long way to write a date '.repeat(6).trim());
+        await until(() => untils()[0].startsWith('a very'), 2000, 'drawn');
+        const [row, e] = [lines()[0], $('.exm-until', lines()[0])];
+        ok(e.getBoundingClientRect().right <= row.getBoundingClientRect().right + 1, 'inside');
+        ok(e.getBoundingClientRect().width <= row.getBoundingClientRect().width * 0.41, 'at most 40%');
+        eq($('.exm-from', row).getBoundingClientRect().left, $('.exm-from', lines()[1]).getBoundingClientRect().left, 'columns');
+      },
+    },
+    {
+      name: 'until: snoozing mail that has come back is not done before Gmail shows it',
+      query: 'nozmark=1',
+      async run() {
+        await openList('#all');
+        window.FX.wake('t01');
+        cursorTo(0);
+        keys('z');
+        await snoozeAnswer('0900');
+        await until(() => echo().includes(t('snoozeNotGone')), 9000, () => `told (${echo()})`);
+      },
+    },
+    {
+      name: 'until: e on mail that has come back and is archived has nothing to do',
+      async run() {
+        await openList('#all');
+        window.FX.wake('t01', false);
+        cursorTo(0);
+        keys('e x');
+        await until(() => echo().includes(t('done')), 9000, () => `done (${echo()})`);
+        ok(!tmarks()[0].trim(), 'no mark left');
+      },
+    },
     // ---------- ゴミ箱から受信トレイに戻す (o %inbox。1.1.0) ----------
     ...['', 'lang=en', 'menustay=1', 'inboxlabel=1', 'inboxlabel=1&lang=en'].map((query) => ({
       name: `restore: o %inbox in the trash and x move the mails to the inbox${query ? ` (${query})` : ''}`,

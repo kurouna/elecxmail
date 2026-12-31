@@ -150,6 +150,8 @@ In `%all`, `%sent` and searches, the row stays in the list after archiving, movi
 
 Full-width digits work too. `Tab` shows how the input is read (like `12/24(Thu) 9:00`, or `2027/12/24(Fri) 9:00` when it is not this year). The date and time are typed into Gmail's own "Pick date & time" dialog and saved, so when Gmail refuses them (a time in the past, for example) its error (like "Invalid time") is shown in the echo area and nothing is snoozed. Snooze works in most lists, but not in `%trash`, `%spam` or `%drafts` (see the table under Marks). Snoozed mail is in `%snoozed`; refiling it to `%inbox` with `o` cancels the snooze.
 
+Snoozed mail shows until when at the right end of its line, in a quiet color (in `%snoozed`, and also in `%all`, `%sent`, labels and searches). It shows only what Gmail's list has: with the time, like `12/24(Thu) 18:00`, when it is today, and only the day, like `12/24(Thu)`, otherwise. A line marked with `Z` or `o` shows the time or the destination of the mark instead.
+
 ### Display
 
 - Summary lines follow Wanderlust's default format (`%n%T%P%M/%D(%W)%h:%m [%17(%c %f%)] %s`). After the number come the temporary mark (`d` `o` `*`) and the persistent mark (`$` starred, `U` unread). A thread with several messages shows the rest as `+2:` before the sender.

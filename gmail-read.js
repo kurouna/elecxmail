@@ -139,6 +139,14 @@ const exmGmail = (() => {
     return text;
   }
 
+  // 行の「スヌーズ期間 …」の目印から、期限の文字 (時刻か日付。スヌーズ中でなければ '')。
+  // 期限が過ぎて戻ったメールの「… 前にスヌーズ」も同じ class だが、中の .bzB がない (実際の Gmail で確かめた)。
+  // 目印は 2 つあり、片方は隠れている (どちらも同じ文字)
+  function snoozeText(el) {
+    const mark = el.querySelector('.by1.cL > .bzB')?.parentElement;
+    return mark ? [...mark.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.data).join('').trim() : '';
+  }
+
   function readRow(el) {
     const who = el.querySelector('.yW');
     const from = textOf(who).replace(/\s*\(\d+\)\s*$/, '').replace(/\s+/g, ' ').trim();
@@ -153,6 +161,7 @@ const exmGmail = (() => {
       unread: el.classList.contains('zE'),
       starred: !!star && (star.classList.contains('T-KT-Jp') || isLabel(star, 'starred')),
       attach: !!el.querySelector('.brd, .yf img'),
+      snooze: snoozeText(el),
     };
   }
 
@@ -257,5 +266,5 @@ const exmGmail = (() => {
     return all.size === split.size && [...all].every((a) => split.has(a)) ? out : null;
   }
 
-  return { recipientEls, mailOf, readRecipients, LABEL, labelOf, isLabel, labelStarts, parseHash, folderName, seenTotals, readFolders, headerDate, pagerNums, visibleRowEls, rowIds, bodyText, readRow, findRowEl, rowShown, movedRow, threadIs, receivedFiles, threadItems, messageId, permId, originalUrl };
+  return { recipientEls, mailOf, readRecipients, LABEL, labelOf, isLabel, labelStarts, parseHash, folderName, seenTotals, readFolders, headerDate, pagerNums, visibleRowEls, rowIds, bodyText, snoozeText, readRow, findRowEl, rowShown, movedRow, threadIs, receivedFiles, threadItems, messageId, permId, originalUrl };
 })();
