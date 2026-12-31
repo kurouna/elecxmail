@@ -150,7 +150,7 @@
     await sleep(500);
     ok(shownRow().unread, 'unread');
   }
-  const winReady = () => until(() => wta() && !wta().readOnly && wta(), 5000, 'draft window');
+  const winReady = () => until(() => wta() && !wta().readOnly && wta(), 5000, () => `draft window (${echo()})`);
   // 新しいメールを専用ウィンドウで開いて、To を入れる
   async function winDraft(to = 'alice@example.com', open = 'w') {
     keys(open);
@@ -5483,6 +5483,7 @@
         const area = await winDraft();
         keys('/');
         await until(() => $('.exm-echo input'), 1000, 'prompt');
+        area.focus = () => {}; // 本物は別のウィンドウなので、タブの入力からフォーカスを奪わない (奪うと、質問が取り消される)
         key('x', { ctrlKey: true }, area);
         key('s', { ctrlKey: true }, area);
         await until(() => wecho() === t('draftTabBusy'), 2000, () => `busy (${wecho()})`);
@@ -5516,6 +5517,16 @@
       async run() {
         const scripts = async (u) => [...(await (await fetch(u)).text()).matchAll(/src="(?:\/ext\/)?([^"]+)"/g)].map((m) => m[1]).join();
         eq(await scripts('/draftpage.html'), await scripts('/ext/draft.html'), 'scripts');
+      },
+    },
+    {
+      name: 'fix: the fake draft window opens without waiting for the server',
+      query: 'dw=1',
+      async run() {
+        // 通信を待つと、並べて動かしたときに 3 秒を超え、画面内の下書きに切り替わることがある
+        await winDraft();
+        eq(W().performance.getEntriesByType('resource').length, 0, 'files loaded by the window');
+        eq(performance.getEntriesByType('resource').filter((e) => e.name.includes('/draftpage.html?')).length, 0, 'the page itself');
       },
     },
     {

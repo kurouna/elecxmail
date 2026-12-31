@@ -2,12 +2,12 @@
 //   node --test tests/runner.test.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { findChrome, launchChrome, openChrome } from './serve.mjs';
+import { findChrome, launchChrome, openChrome, serve } from './serve.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 // 一時フォルダを置くところを、このテストだけの空のフォルダにして fn(場所) を動かす
@@ -56,6 +56,42 @@ for (const [what, limit, act, message] of [
     }
     assert.throws(() => readdirSync(page.profile), { code: 'ENOENT' });
   });
+
+// テストの間は、同じファイルを何度も読まない (読む間はすべての返事が止まる)。デモは、直したファイルを読み込み直せる
+for (const [keep, want] of [
+  [true, 'old'],
+  [false, 'new'],
+])
+  test(`serve: keep が ${keep} なら、2 度目は${keep ? '前に読んだ' : 'いまの'}中身を返す`, () =>
+    inTemp(async (dir) => {
+      const base = join(dir, 'files');
+      mkdirSync(base);
+      const file = join(base, 'a.js');
+      const { server, origin } = await serve([['/', base]], { keep });
+      const get = async () => {
+        const res = await fetch(`${origin}/a.js`);
+        return res.ok ? res.text() : res.status;
+      };
+      try {
+        assert.equal(await get(), 404, 'ないファイルは覚えない');
+        writeFileSync(file, 'old');
+        assert.equal(await get(), 'old');
+        writeFileSync(file, 'new');
+        assert.equal(await get(), want);
+      } finally {
+        server.closeAllConnections();
+        server.close();
+      }
+    }));
+
+test('openChrome: ページは、手前のタブと同じくフォーカスを持つ', async () => {
+  const page = await openChrome(findChrome(), 'exm-runner-');
+  try {
+    assert.equal(await page.evaluate('document.hasFocus()'), true);
+  } finally {
+    await page.close();
+  }
+});
 
 test('launchChrome: 終わった後に一時プロファイルを消す', async () => {
   const { chrome, profile, exited, removeProfile } = await launchChrome(findChrome(), 'exm-runner-', ['--headless=new', '--remote-debugging-port=0', 'about:blank']);

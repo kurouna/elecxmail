@@ -18,10 +18,13 @@ const fixture = join(here, 'fixture');
 const filter = process.argv[2] || '';
 const jobs = Math.max(1, Number(process.env.EXM_JOBS) || 4);
 
-const { server, origin } = await serve([
-  ['/ext/', root],
-  ['/', fixture],
-]);
+const { server, origin } = await serve(
+  [
+    ['/ext/', root],
+    ['/', fixture],
+  ],
+  { keep: true },
+);
 
 const chromePath = findChrome();
 if (!chromePath) {

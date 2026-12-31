@@ -1366,13 +1366,30 @@
   fx.bounds = { id: 9, state: 'normal', left: 1, top: 2, width: 760, height: 720 };
   fx.sizes = [];
   fx.sizeGate = null;
+  // ウィンドウのページ (draftpage.html) は、スクリプトと CSS を中に入れた形で先に作っておき、開くときは通信を待たない。
+  // そのつど読み込むと、並べて動かしたときに 3 秒を超え、画面内の下書きに切り替わることがある
+  const winPage = q.get('dw') && (await (async () => {
+    const page = await fetch('/draftpage.html').then((r) => r.text());
+    const tags = [...page.matchAll(/<(?:script src|link rel="stylesheet" href)="\/ext\/([^"]+)">(?:<\/script>)?/g)];
+    const texts = await Promise.all(tags.map(([, p]) => get(p)));
+    return tags.reduce((s, [tag, p], i) => s.replace(tag, () => (p.endsWith('.css') ? `<style>${texts[i]}</style>` : `<script>${texts[i]}\n//# sourceURL=${p}\n</script>`)), page);
+  })());
   fx.openWindow = (key) => {
-    const f = el('iframe', { class: 'fake-win', src: `/draftpage.html?tab=1&key=${encodeURIComponent(key)}`, style: 'position:fixed;right:0;bottom:0;width:760px;height:500px;z-index:2147483647' });
+    const f = el('iframe', { class: 'fake-win', style: 'position:fixed;right:0;bottom:0;width:760px;height:500px;z-index:2147483647' });
     f.closed = false;
     f.ports = [];
     fx.wins.push(f);
     document.body.append(f);
     fx.win = f.contentWindow;
+    // 本物と同じく、少し遅れて開く
+    setTimeout(() => {
+      if (f.closed) return;
+      const doc = f.contentDocument;
+      doc.open();
+      f.contentWindow.history.replaceState(null, '', `/draftpage.html?tab=1&key=${encodeURIComponent(key)}`);
+      doc.write(winPage);
+      doc.close();
+    }, 50);
     return f;
   };
   // ウィンドウが閉じた (× を押した、window.close() した)
