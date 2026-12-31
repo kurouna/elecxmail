@@ -92,7 +92,9 @@ function exmCommonPrefix(c) {
 //  el: エコー欄の要素、t(文言のキー)、echo(文, 種類)、
 //  setMini(しるし): 入力が始まったらその入力のしるし、終わったら null を渡す、mini(): いまのしるし、focus(): 終わった後にフォーカスを戻す、
 //  ready(): 答えを使ってよいか (拡張機能を更新した後は、答えも取り消しも伝えずに終わる)、
-//  draft(): 書いている下書き { ta, plain, busy: いまは変えられないか, put, done (exmDraft.replace) } (なければ null。M-x replace-string で使う)
+//  draft(): 書いている下書き (なければ null。M-x replace-string と検索で使う)。
+//   { ta, plain, busy: いまは変えられないか, put, done (exmDraft.replace)、go(p): 検索を終えて、カーソルを p へ動かす、
+//     pass(e): 検索を終えて、そのキーのコマンドを動かす (編集のキーがある専用ウィンドウだけ) }
 function exmMinibuffer({ el, t, echo, mini, setMini, focus, ready = () => true, draft = () => null }) {
   const make = (tag, props, text) => {
     const e = document.createElement(tag);
@@ -108,8 +110,10 @@ function exmMinibuffer({ el, t, echo, mini, setMini, focus, ready = () => true, 
     e.textContent = text ? `  [${text}]` : '';
   }
 
-  // raw: 答えの前後の空白を残す
-  function prompt(label, { complete, onDone, onCancel, single, raw = false, initial = '' }) {
+  // raw: 答えの前後の空白を残す。
+  // live: 打っている間も動くもの (検索)。input(文字): 文字が変わった (変換中は呼ばない)、key(e, { input, finish }): キーを使ったら真、
+  //  end(): 入力が終わった (答えを使えないときも、onDone / onCancel の前に必ず呼ぶ)
+  function prompt(label, { complete, onDone, onCancel, single, raw = false, initial = '', live = null }) {
     const input = make('input', { class: 'exm-input', type: 'text', spellcheck: 'false', autocomplete: 'off' });
     input.value = initial;
     // 1 文字で答える確認では、日本語入力が始まらないように読み取り専用にする (キーは届く)
@@ -121,6 +125,7 @@ function exmMinibuffer({ el, t, echo, mini, setMini, focus, ready = () => true, 
       setMini(null);
       if (el.contains(input)) el.replaceChildren(); // 画面を片づけるときに出した文は消さない
       focus();
+      live?.end();
       if (!ready()) return;
       if (value != null) onDone(value);
       else onCancel?.();
@@ -146,7 +151,9 @@ function exmMinibuffer({ el, t, echo, mini, setMini, focus, ready = () => true, 
         return;
       }
       if (e.isComposing) return;
-      if (e.key === 'Enter') {
+      if (live?.key(e, { input, finish })) {
+        e.preventDefault();
+      } else if (e.key === 'Enter') {
         e.preventDefault(); // フォーカスが下書きに戻ってから、改行が入らないように
         finish(raw ? input.value : input.value.trim());
       } else if (exmQuitKey(e)) {
@@ -160,6 +167,10 @@ function exmMinibuffer({ el, t, echo, mini, setMini, focus, ready = () => true, 
       }
     });
     input.addEventListener('keypress', (e) => e.stopPropagation());
+    if (live) {
+      input.addEventListener('input', (e) => e.isComposing || live.input(input.value));
+      input.addEventListener('compositionend', () => live.input(input.value));
+    }
     // 欄からフォーカスが外れたら取り消す (すぐ後に別の入力が始まっていたら、そちらは取り消さない)
     input.addEventListener('blur', () => {
       const mine = mini();
@@ -232,12 +243,138 @@ function exmMinibuffer({ el, t, echo, mini, setMini, focus, ready = () => true, 
       },
     });
   };
+
+  // C-s / C-r (M-x isearch-forward / isearch-backward)。Emacs と同じく、打つたびに次に見つかる所へ移る。
+  //  C-s / C-r: 次 / 前へ (向きを変えた最初の 1 回は、同じ所のまま)。見つからなくなってからもう一度押すと、反対の端から探す。
+  //   何も入れていなければ、前に探した文字を使う
+  //  Enter: 見つけた所で終える。C-g: 始めた所に戻る (見つからなくなっていれば、まず最後に見つかったときに戻る)
+  //  Backspace: C-s / C-r を 1 回ずつ取り消し、取り消すものがなければ 1 文字消す。C-w: 続きの単語を足す
+  //  ほかの編集のキーは、見つけた所で終えてから、そのキーの仕事をする (専用ウィンドウだけ)
+  let lastSearch = '';
+  const SEARCH_IGNORE = new Set(['Tab', 'S-Tab', 'C-i', 'C-j', 'C-y', 'M-y']); // フォーカスを動かすキーと、探す文字に使えないキー
+  function isearch(dir) {
+    const { ta } = draft() || {};
+    if (!ta) return echo(t('replaceDraftOnly'), 'exm-warn');
+    const start = exmEdit.point(ta);
+    const { scrollTop } = ta;
+    const light = exmEdit.highlighter(ta);
+    // いまの様子。hit: 最後に見つけた所、from と to: 次に文字を変えたときに探す範囲 (exmDraft.find)、good: 最後に見つかっていたときの様子
+    let now = { dir, text: '', from: start, to: start, hit: null, failed: false, wrapped: false };
+    now.good = now;
+    const steps = []; // C-s / C-r を押す前の様子
+    const set = (next) => {
+      now = { ...now, ...next };
+      if (!now.failed) now.good = now;
+    };
+    const point = () => (now.hit ? (now.dir > 0 ? now.hit.e : now.hit.s) : now.from);
+    const label = (d) => t(d > 0 ? 'isearch' : 'isearchBackward');
+
+    function show() {
+      const key = now.dir > 0 ? 'C-s' : 'C-r';
+      el.querySelector('.exm-prompt').textContent = label(now.dir);
+      hint(now.failed ? t('isearchFailed', key) : now.wrapped ? t('isearchWrapped') : '');
+      exmEdit.reveal(ta, false, point());
+      light.show(now.hit);
+    }
+    // 打った文字が変わった
+    function type(text) {
+      const hit = exmDraft.find(ta.value, text, now.dir, now.from, now.to);
+      set({ text, hit: hit || (text ? now.hit : null), failed: !hit && !!text });
+      show();
+    }
+    function again(d, input) {
+      const turned = d !== now.dir;
+      const p = point();
+      if (!now.text) {
+        if (turned) set({ dir: d, from: p, to: p });
+        if (!lastSearch) {
+          show();
+          return hint(t('isearchNone'));
+        }
+        input.value = lastSearch;
+        return type(lastSearch);
+      }
+      steps.push(now);
+      const end = ta.value.length;
+      const wrap = !turned && now.failed;
+      const from = wrap ? (d > 0 ? 0 : end) : p;
+      const hit = exmDraft.find(ta.value, now.text, d, from, from);
+      const wrapped = wrap || (now.wrapped && !turned);
+      if (hit) set({ dir: d, hit, from: hit.s, to: wrap ? end : turned ? p : now.to, failed: false, wrapped });
+      else set({ dir: d, failed: true, wrapped });
+      show();
+    }
+    function back(state, input) {
+      now = state;
+      input.value = now.text;
+      show();
+    }
+
+    function key(e, { input, finish }) {
+      const name = exmKeyName(e, { ime: true });
+      const { selectionStart: s, selectionEnd: end } = input;
+      if (name === 'C-s' || name === 'C-r') again(name === 'C-s' ? 1 : -1, input);
+      else if (exmQuitKey(e)) {
+        if (!now.failed) return false;
+        const i = steps.indexOf(now.good);
+        if (i >= 0) steps.length = i;
+        back(now.good, input);
+      } else if (name === 'Backspace' || name === 'C-h') {
+        if (steps.at(-1)?.text === input.value && s === end) back(steps.pop(), input);
+        else if (name === 'Backspace') return false;
+        else {
+          input.setRangeText('', s === end ? exmEdit.prevChar(input.value, s) : s, end, 'end');
+          type(input.value);
+        }
+      } else if (name === 'C-w') {
+        const p = now.hit ? now.hit.e : now.from;
+        const word = ta.value.slice(p, Math.min(exmEdit.forwardWord(ta.value, p), exmEdit.lineEnd(ta.value, p)));
+        if (now.failed || !word) return true;
+        // 小文字だけで探しているときは、足す文字も小文字にする (大文字・小文字を区別しないまま)
+        input.value += now.text === now.text.toLowerCase() ? word.toLowerCase() : word;
+        set({ to: ta.value.length });
+        type(input.value);
+      } else if (name === 'C-m') finish(input.value);
+      else if (SEARCH_IGNORE.has(name)) return true;
+      else {
+        const { pass } = draft() || {};
+        if (!pass || !Object.hasOwn(EXM_KEYMAP.draftWindow, name)) return false;
+        finish(input.value);
+        pass(e);
+      }
+      return true;
+    }
+
+    prompt(label(dir), {
+      raw: true,
+      live: {
+        input: type,
+        key,
+        end() {
+          light.end();
+          if (now.text) lastSearch = now.text;
+        },
+      },
+      onDone() {
+        // 探している間に、下書きが閉じることがある
+        const d = draft();
+        if (now.hit && d?.ta === ta) d.go(point());
+      },
+      onCancel() {
+        // 下書きをクリックしてやめたときは、クリックした所のまま
+        if (exmEdit.point(ta) === start) ta.scrollTop = scrollTop;
+      },
+    });
+  }
+
   const EXTENDED = new Map([
     ['version', showVersion],
     ['wl-version', showVersion],
     ['replace-string', replaceString('rest')],
     ['replace-string-buffer', replaceString('buffer')],
     ['replace-string-region', replaceString('region')],
+    ['isearch-forward', () => isearch(1)],
+    ['isearch-backward', () => isearch(-1)],
   ]);
   function executeCommand() {
     prompt('M-x ', {
@@ -255,5 +392,5 @@ function exmMinibuffer({ el, t, echo, mini, setMini, focus, ready = () => true, 
     });
   }
 
-  return { prompt, ask, hint, executeCommand };
+  return { prompt, ask, hint, executeCommand, isearch };
 }

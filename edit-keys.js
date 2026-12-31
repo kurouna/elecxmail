@@ -1,4 +1,4 @@
-// 下書きの専用ウィンドウ (textarea) の Emacs 風の編集の部品。draft.js の COMMANDS から呼ぶ。
+// 下書き (textarea) の Emacs 風の編集の部品。専用ウィンドウの draft.js の COMMANDS と、両方の下書きの検索 (keymap.js) から呼ぶ。
 // 位置の計算 (論理行の端、C-k の範囲、単語の端) は DOM を使わない。
 // C-n / C-p だけは getSelection().modify に任せる (textarea の中でも効き、折り返した見た目の行で動く。
 // Emacs の line-move-visual と同じ。続けて押す間の横の位置も Chrome が覚えている)
@@ -91,24 +91,31 @@ const exmEdit = (() => {
     else ta.setSelectionRange(a, p, 'forward');
   }
 
-  // カーソル (point) が見えるように textarea をスクロールする。
-  // Chrome は setSelectionRange では textarea をスクロールしないので、同じ幅・同じ書式の見えない要素に
-  // point までの文字を入れて、point の行の高さの位置を測る。
-  // 測る要素は毎回新しく作り、中身と書式をページの外で整えてから textarea の隣に置き、測ったらすぐ外す
-  // center なら、見えていても point の行を中央に出す (C-l)
-  function reveal(ta, center = false) {
-    const cs = getComputedStyle(ta);
+  // textarea と同じ幅・同じ書式の要素 (中身は空)。textarea の中の文字の位置を、同じ所で折り返す文で知るために使う
+  function mirrorOf(ta, cs) {
     const mirror = document.createElement('div');
     mirror.setAttribute('aria-hidden', 'true');
-    mirror.style.cssText = 'position:absolute;top:0;left:-9999px;visibility:hidden;overflow:hidden;height:auto';
+    mirror.style.cssText = 'position:absolute;overflow:hidden';
     for (const k of ['boxSizing', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'borderStyle', 'font', 'letterSpacing', 'lineHeight', 'tabSize', 'whiteSpace', 'overflowWrap', 'wordBreak', 'textIndent']) {
       mirror.style[k] = cs[k];
     }
     // スクロールバーの幅だけ狭い (折り返しの位置を textarea に合わせる)
     mirror.style.width = `${ta.clientWidth + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth)}px`;
+    return mirror;
+  }
+
+  // 位置 p (なければ point) が見えるように textarea をスクロールする。
+  // Chrome は setSelectionRange では textarea をスクロールしないので、見えない mirrorOf に
+  // p までの文字を入れて、p の行の高さの位置を測る。
+  // 測る要素は毎回新しく作り、中身と書式をページの外で整えてから textarea の隣に置き、測ったらすぐ外す
+  // center なら、見えていても p の行を中央に出す (C-l)
+  function reveal(ta, center = false, p = point(ta)) {
+    const cs = getComputedStyle(ta);
+    const mirror = mirrorOf(ta, cs);
+    Object.assign(mirror.style, { top: '0', left: '-9999px', visibility: 'hidden', height: 'auto' });
     const mark = document.createElement('span');
     mark.textContent = '\u200b';
-    mirror.replaceChildren(document.createTextNode(ta.value.slice(0, point(ta))), mark);
+    mirror.replaceChildren(document.createTextNode(ta.value.slice(0, p)), mark);
     ta.parentNode.append(mirror);
     const pad = parseFloat(cs.paddingTop) || 0;
     const h = parseFloat(cs.lineHeight) || mark.offsetHeight || 16;
@@ -120,6 +127,43 @@ const exmEdit = (() => {
     if (center) ta.scrollTop = Math.max(0, top + h / 2 - ta.clientHeight / 2);
     else if (top - pad < ta.scrollTop) ta.scrollTop = Math.max(0, top - pad);
     else if (top + h > ta.scrollTop + ta.clientHeight) ta.scrollTop = top + h - ta.clientHeight + (parseFloat(cs.paddingBottom) || 0);
+  }
+
+  // textarea の中の範囲を光らせる (検索で見つけた所)。フォーカスがほかにある間、Chrome は textarea の選択を見せないので、
+  // 文字を透明にした mirrorOf を textarea の裏に置いて、その範囲だけに色を付ける。
+  // show({ s, e }) で光らせ (null なら消す)、end() で片づける
+  function highlighter(ta) {
+    let range = null;
+    let layer = null;
+    const scroll = () => layer && (layer.scrollTop = ta.scrollTop);
+    function draw() {
+      layer?.remove();
+      layer = null;
+      if (!range || !ta.isConnected) return;
+      layer = mirrorOf(ta, getComputedStyle(ta));
+      layer.className = 'exm-isearch';
+      Object.assign(layer.style, { top: `${ta.offsetTop}px`, left: `${ta.offsetLeft}px`, height: `${ta.offsetHeight}px` });
+      const mark = document.createElement('mark');
+      mark.textContent = ta.value.slice(range.s, range.e);
+      layer.append(ta.value.slice(0, range.s), mark, `${ta.value.slice(range.e)}\u200b`);
+      ta.parentNode.append(layer);
+      scroll();
+    }
+    const resized = new ResizeObserver(draw); // 欄の大きさが変わると、折り返す所が変わる
+    resized.observe(ta);
+    ta.addEventListener('scroll', scroll);
+    return {
+      show(r) {
+        range = r;
+        draw();
+      },
+      end() {
+        range = null;
+        draw();
+        resized.disconnect();
+        ta.removeEventListener('scroll', scroll);
+      },
+    };
   }
 
   // 値が old から now に変わったときの、位置 p の行き先 (Emacs のマーカーと同じく、編集に合わせて動かす)。
@@ -135,5 +179,5 @@ const exmEdit = (() => {
     return a;
   }
 
-  return { lineStart, lineEnd, killLineEnd, nextChar, prevChar, forwardWord, backwardWord, wordPair, forwardParagraph, backwardParagraph, blankLines, point, select, reveal, shift };
+  return { lineStart, lineEnd, killLineEnd, nextChar, prevChar, forwardWord, backwardWord, wordPair, forwardParagraph, backwardParagraph, blankLines, point, select, reveal, highlighter, shift };
 })();

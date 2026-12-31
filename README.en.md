@@ -90,7 +90,7 @@ These are the keys for the mail list and messages. For drafts, see [Drafts](#dra
 | `?` | Show the keys |
 | `C-?` | Keep the keys open in a separate window (press again to close) |
 | `` ` `` / `Q` | Hide the terminal screen (`` ` `` shows it again) |
-| `M-x` | Run a command by name (`Tab` completes). `M-x version` (`M-x wl-version`) shows the elecxmail version. Works in drafts too (`M-x replace-string` replaces text in [drafts](#replacing-text)) |
+| `M-x` | Run a command by name (`Tab` completes). `M-x version` (`M-x wl-version`) shows the elecxmail version. Works in drafts too (`M-x replace-string` [replaces text](#replacing-text) and `M-x isearch-forward` [searches](#searching) in drafts) |
 | `C-c o` | Open the options (`C-c` copies when text is selected) |
 | `C-O` | Hide the terminal screen and open the Gmail settings (Ctrl+Shift+O; leaving the settings, with Cancel for example, brings the terminal screen back. Chrome also uses this key for the Bookmark Manager; while the terminal screen is shown, `C-O` wins) |
 | `C-x }` `C-x {` | Make the current pane wider / narrower |
@@ -230,6 +230,28 @@ Type `M-x` and the name of a command (`Tab` completes), then answer with the tex
 - Text in small letters matches capital letters too. Text with a capital letter matches only as typed. Spaces at either end count. Line breaks cannot be searched for.
 - Header names such as `To:`, the `--text follows this line--` line and the tag lines of attachments are never changed.
 
+### Searching
+
+As in Emacs, the draft is searched while you type. Start with `C-s` / `C-r` in the draft window, or with `M-x` in the draft on the page (there, `C-r` still reloads the page).
+
+| Key | Action |
+|---|---|
+| `C-s` (`M-x isearch-forward`) | Search down from the cursor |
+| `C-r` (`M-x isearch-backward`) | Search up from the cursor |
+
+While searching, these keys work in both the draft window and the draft on the page.
+
+| Key | Action |
+|---|---|
+| `C-s` / `C-r` | Next / previous match. When nothing more is found, press it again to go on from the other end. With nothing typed, the last search is used again |
+| `Enter` | Stop at the match (in the draft window, the mark is left where you started, so `C-x C-x` goes back) |
+| `C-g` | Quit and go back to where you started. If the text is not found, it first goes back to the last match |
+| `Backspace` | Take back one `C-s` / `C-r`, or delete a letter if there is none |
+| `C-w` | Add the rest of the word to the search (not for the draft on the page in a normal tab, where Chrome closes the tab with `C-w`) |
+
+- In the draft window, any other editing key such as `C-a` or `C-k` ends the search at the match and does its work.
+- Capital and small letters are treated as in replacing text. Line breaks cannot be searched for. With an input method, the search runs when the text is committed.
+
 ### Draft window and Emacs editing keys
 
 Drafts open in a window without tabs, where these keys work. Turn off "Open drafts in their own window, with the Emacs editing keys" in the [options](#options) (`C-c o`) to keep drafts on the screen and edit them with the usual browser keys (in a normal tab, Chrome keeps `C-n` and `C-w` for itself).
@@ -245,6 +267,7 @@ Drafts open in a window without tabs, where these keys work. Turn off "Open draf
 | `C-c C-f C-t` / `C-c C-f C-c` / `C-c C-f C-b` / `C-c C-f C-s` | Go to `To:` / `Cc:` / `Bcc:` / `Subject:` (the line is added if missing) |
 | `C-c C-t` | Start of the body |
 | `C-l` | Scroll the cursor line to the middle |
+| `C-s` `C-r` | [Search](#searching) down / up |
 | `C-SPC` (`C-@`) `C-x C-x` `C-x h` | Set the mark / swap cursor and mark / select all |
 | `C-w` `C-k` `M-d` `M-DEL` | Kill the region / to the end of the line / a word / the word before (kills in a row join into one) |
 | `M-w` | Copy the region |
@@ -325,9 +348,10 @@ Click the toolbar button on a non-Gmail tab, or press `C-c o` on the terminal sc
 | `background.js` | Toolbar button, and opening the options, the key list window and the draft window |
 | `defaults.js` | Default settings and the ranges of numeric settings |
 | `help-keys.js` | Keymaps (key sequences kept as a tree, like Emacs) and the key list built from them (shared by the `?` screen and the `C-?` window) |
-| `keymap.js` | Reading key sequences (`C-x` and so on, `C-u` numbers) and the minibuffer |
+| `keymap.js` | Reading key sequences (`C-x` and so on, `C-u` numbers) and the minibuffer (the `M-x` commands and the search) |
 | `draft-text.js` | Reading and writing the draft text, protecting the separator, `Tab` completion |
-| `draft.html` / `draft.js` / `edit-keys.js` | The draft window and the Emacs editing keys |
+| `draft.html` / `draft.js` | The draft window and the Emacs editing keys |
+| `edit-keys.js` | Positions and scrolling in the draft, and showing the match of a search |
 | `draft-link.js` | The link between the draft window and the Gmail tab (the tab's side) |
 | `help.html` / `help.js` | Key list window (when Picture-in-Picture cannot be used) |
 | `tests/` | Tests (see below) |

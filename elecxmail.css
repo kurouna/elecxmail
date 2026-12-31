@@ -127,6 +127,18 @@ html.exm-on.exm-drafting [role='dialog']:not(:has(input[name='subjectbox'])) {
   padding: 0;
 }
 
+/* 検索 (C-s / C-r) で見つけた所。下書き (背景は透明) の裏に、文字を透明にした同じ文を置いて、見つけた所だけに色を付ける (edit-keys.js の highlighter) */
+.exm-isearch {
+  z-index: -1;
+  pointer-events: none;
+  color: transparent;
+}
+
+.exm-isearch mark {
+  background: color-mix(in srgb, var(--exm-mark) 45%, transparent);
+  color: inherit;
+}
+
 /* 下書きの専用ウィンドウ (draft.html)。補完の候補は、下書きの上に出す */
 .exm-draft-pane {
   flex: 1;

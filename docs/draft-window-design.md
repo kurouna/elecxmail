@@ -293,7 +293,7 @@ kill ring は専用ウィンドウのメモリに持ち、閉じると消える�
 | ファイル | 役目 |
 | --- | --- |
 | `draft.html` `draft.js` (新) | 専用ウィンドウ。Emacs の編集コマンド、kill ring、マーク、補完の一覧、ミニバッファ、キーを止める処理、タブと自分を手前に出す処理 |
-| `edit-keys.js` | 位置の計算 (今のまま)。draft.html だけで読む |
+| `edit-keys.js` | 位置の計算 (今のまま)。draft.html だけで読む (検索を足したときから、Gmail のタブでも読む) |
 | `draft-text.js` (新) | タブとウィンドウの両方で使う処理: 区切り行、`parseDraft`、`splitAddrs`、`fieldAt`、`formatAddr`、区切り行の保護 |
 | `keymap.js` (新) | `runKeymap` と `resetKeys`。エコー欄、コマンドの表、止める Ctrl のキー (`BROWSER_CTRL`) は、使う側が渡す |
 | `help-keys.js` | キーマップを `draft` (v0.10.0 と同じ) と `draftWindow` に分ける。`draftWindow` は `draft` + 編集のキーから、欄の大きさの C-x { } ^ を除いたもの。編集のキーの行は、設定が ON のときだけ一覧に出す |

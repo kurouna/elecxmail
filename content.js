@@ -3752,7 +3752,12 @@
   function paneDraft() {
     const d = state.view === 'draft' && state.draft;
     if (!d || d.link || !d.ta?.isConnected) return null;
-    return { ta: d.ta, plain: d.plain, busy: d.ta.readOnly || d.busy || d.sending || d.completing, put: replaceRange };
+    const { ta } = d;
+    const go = (p) => {
+      ta.setSelectionRange(p, p);
+      exmEdit.reveal(ta);
+    };
+    return { ta, plain: d.plain, busy: ta.readOnly || d.busy || d.sending || d.completing, put: replaceRange, go };
   }
 
   // Gmail に宛先の候補を聞く

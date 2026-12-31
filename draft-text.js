@@ -188,6 +188,27 @@ const exmDraft = (() => {
     return { to: addrs(hd.to), cc: addrs(hd.cc), bcc: addrs(hd.bcc), subject: hd.subject.map((s) => s.trim()).filter(Boolean).at(-1) || '', body: lines.slice(sep + 1).filter((l) => !isTag(l, plain)).join('\n') };
   }
 
+  // ---------- 文字を探す (C-s、M-x isearch-forward、M-x replace-string など) ----------
+  // 書いたとおりの文字を探す正規表現。大文字を含まなければ、大文字・小文字を区別しない (Emacs の case-fold-search と同じ)
+  const literal = (text) => new RegExp(text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), text === text.toLowerCase() ? 'giu' : 'gu');
+
+  // v の中の text を 1 つ探して { s, e } を返す (なければ null)。
+  //  dir が 1: from かその後ろで始まる最初のもの。-1: from かその前で始まり、to までに終わる最後のもの
+  function find(v, text, dir, from, to) {
+    if (!text) return null;
+    const re = literal(text);
+    let hit = null;
+    if (dir > 0) re.lastIndex = from;
+    for (let m; (m = re.exec(v)); ) {
+      const e = m.index + m[0].length;
+      if (dir > 0) return { s: m.index, e };
+      if (m.index > from || e > to) break;
+      hit = { s: m.index, e };
+      re.lastIndex = m.index + (v.codePointAt(m.index) > 0xffff ? 2 : 1); // 重なるものも見る
+    }
+    return hit;
+  }
+
   // ---------- 文字の置き換え (M-x replace-string など) ----------
   //  v の [s, e) にある from をすべて to にする。from は書いたとおりの文字 (正規表現ではない)。Emacs と同じく、
   //  大文字を含まなければ、大文字・小文字を区別しない。to は書いたとおりに入れる (元の文字の大文字・小文字には合わせない)。
@@ -201,7 +222,7 @@ const exmDraft = (() => {
       ...v.matchAll(new RegExp(TAG_IN, 'g')),
       ...v.matchAll(new RegExp(`^${SEP}$`, 'gm')),
     ].map((m) => [m.index, m.index + m[0].length]);
-    const re = new RegExp(from.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), from === from.toLowerCase() ? 'giu' : 'gu');
+    const re = literal(from);
     const area = v.slice(s, e);
     const found = []; // 置き換える範囲
     for (let m; from && (m = re.exec(area)); ) {
@@ -560,5 +581,5 @@ const exmDraft = (() => {
   const question = (t, reason, images) =>
     reason === 'changed' ? t('askOverwrite') : reason === 'images' ? t('askDropImages', String(images)) : '';
 
-  return { plainTags, makeTag, tagPlace, sortFiles, tagTrouble, autoTags, filesHold, filesMark, filesNote, damage, SEP, FAILED, MAX_ATTACH, pickFiles, onDropFiles, question, ADDRESS_FIELDS, parse, short, checkSend, startPos, fieldPlace, protect, replaceIn, replaceScope, replace, completer };
+  return { plainTags, makeTag, tagPlace, sortFiles, tagTrouble, autoTags, filesHold, filesMark, filesNote, damage, SEP, FAILED, MAX_ATTACH, pickFiles, onDropFiles, question, ADDRESS_FIELDS, parse, short, checkSend, startPos, fieldPlace, protect, find, replaceIn, replaceScope, replace, completer };
 })();

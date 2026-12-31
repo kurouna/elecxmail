@@ -602,6 +602,32 @@
   "replaceDraftOnly": {
     "message": "下書きを書いているときだけ使えます"
   },
+  "isearch": {
+    "message": "検索: "
+  },
+  "isearchBackward": {
+    "message": "上へ検索: "
+  },
+  "isearchFailed": {
+    "message": "見つかりません (もう一度 $KEY$ で反対の端から)",
+    "placeholders": {
+      "key": {
+        "content": "$1"
+      }
+    }
+  },
+  "isearchWrapped": {
+    "message": "反対の端から検索"
+  },
+  "isearchNone": {
+    "message": "前に検索した文字がありません"
+  },
+  "isearchMark": {
+    "message": "検索を始めた所にマークを置きました (Mark set)"
+  },
+  "help_isearch": {
+    "message": "下書きの中を、打つたびに検索する: 下へ / 上へ"
+  },
   "help_replace": {
     "message": "文字を置き換える: カーソルから後ろ (選んでいればその中) / 全体 / 選んだ範囲"
   },

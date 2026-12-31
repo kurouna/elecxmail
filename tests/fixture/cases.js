@@ -8277,6 +8277,446 @@
       },
     },
 
+    // ---------- C-s / C-r と M-x isearch-forward / isearch-backward ----------
+    ...(() => {
+      const PLACES = {
+        win: { query: 'dw=1', doc: () => W().document, say: wecho, open: editDraft },
+        pane: {
+          query: '',
+          doc: () => document,
+          say: echo,
+          async open(text) {
+            const area = await newDraft();
+            const pos = text.indexOf('|');
+            area.value = text.replace('|', '');
+            area.dispatchEvent(new Event('input'));
+            area.focus();
+            area.setSelectionRange(pos, pos);
+            return area;
+          },
+        },
+      };
+      const use = (place) => {
+        const u = PLACES[place];
+        const input = () => u.doc().querySelector('.exm-echo input');
+        const o = {
+          ...u,
+          input,
+          type(v) {
+            input().value = v;
+            input().dispatchEvent(new Event('input', { bubbles: true }));
+          },
+          s: () => C('s', input()),
+          r: () => C('r', input()),
+          enter: () => key('Enter', {}, input()),
+          label: () => u.doc().querySelector('.exm-prompt')?.textContent,
+          hint: () => u.doc().querySelector('.exm-hint')?.textContent.trim() || '',
+          // 光らせている所の、本文の先頭からの位置と文字 (なければ '')
+          hit() {
+            const m = u.doc().querySelector('.exm-isearch mark');
+            return m ? `${m.previousSibling.textContent.length - HEAD.length}:${m.textContent}` : '';
+          },
+          async mx(area, name) {
+            M('x', area);
+            const i = await until(input, 1000, 'M-x');
+            i.value = name;
+            key('Enter', {}, i);
+          },
+        };
+        return o;
+      };
+      const failed = (k) => `[${t('isearchFailed', k)}]`;
+      const at0 = (area) => [area.selectionStart, area.selectionEnd].map((p) => p - HEAD.length).join();
+      const each = (name, run) => ['win', 'pane'].map((place) => ({ name: `isearch: ${name} (${place})`, query: PLACES[place].query, run: () => run(use(place)) }));
+      const win = (name, run) => ({ name: `isearch: window: ${name}`, query: 'dw=1', run: () => run(use('win')) });
+      return [
+        ...each('M-x isearch-forward finds while typing, repeats, wraps and ends at the match', async (u) => {
+          const area = await u.open(`${HEAD}foo bar |Foo\nbaz foo`);
+          const before = area.value;
+          await u.mx(area, 'isearch-forward');
+          eq(u.label(), t('isearch'), 'label');
+          ok(u.doc().activeElement === u.input(), 'focus in the prompt');
+          u.type('f');
+          eq(u.hit(), '8:F', 'f');
+          u.type('foo');
+          eq(u.hit(), '8:Foo', 'foo');
+          ok(u.s().defaultPrevented, 'C-s is taken');
+          eq(u.hit(), '16:foo', 'next');
+          u.s();
+          eq([u.hit(), u.hint()].join(), `16:foo,${failed('C-s')}`, 'no more');
+          u.s();
+          eq([u.hit(), u.hint()].join(), `0:foo,[${t('isearchWrapped')}]`, 'wrapped');
+          u.s();
+          eq(u.hit(), '8:Foo', 'again');
+          u.enter();
+          eq(at0(area), '11,11', 'after the match');
+          ok(u.doc().activeElement === area, 'focus');
+          ok(!u.doc().querySelector('.exm-isearch'), 'nothing left');
+          eq(area.value, before, 'text');
+        }),
+        ...each('M-x isearch-backward goes up and ends before the match', async (u) => {
+          const area = await u.open(`${HEAD}foo bar foo| foo`);
+          await u.mx(area, 'isearch-backward');
+          eq(u.label(), t('isearchBackward'), 'label');
+          u.type('foo');
+          eq(u.hit(), '8:foo', 'the one that ends at the cursor');
+          ok(u.r().defaultPrevented, 'C-r is taken');
+          eq(u.hit(), '0:foo', 'up');
+          u.r();
+          eq(u.hint(), failed('C-r'), 'no more');
+          u.r();
+          eq(u.hit(), '12:foo', 'from the end');
+          u.enter();
+          eq(at0(area), '12,12', 'before the match');
+        }),
+        ...each('C-g goes back to where the search began', async (u) => {
+          const area = await u.open(`${HEAD}|${'line\n'.repeat(200)}target`);
+          const top = area.scrollTop;
+          await u.mx(area, 'isearch-forward');
+          u.type('target');
+          const m = u.doc().querySelector('.exm-isearch mark').getBoundingClientRect();
+          const a = area.getBoundingClientRect();
+          ok(area.scrollTop > top, 'scrolled');
+          ok(m.top >= a.top - 1 && m.bottom <= a.bottom + 1 && m.height > 0, `the match is in sight: ${m.top}-${m.bottom} in ${a.top}-${a.bottom}`);
+          // 光らせる場所が、下書きの文字の行と合っているか
+          const cs = getComputedStyle(area);
+          const bottom = a.bottom - parseFloat(cs.paddingBottom) + (area.scrollHeight - area.clientHeight - area.scrollTop);
+          ok(Math.abs(bottom - m.bottom) < parseFloat(cs.lineHeight) / 2, `on the last line: ${m.bottom} ${bottom}`);
+          C('g', u.input());
+          eq(at0(area), '0,0', 'cursor');
+          eq(area.scrollTop, top, 'scroll');
+          eq(u.say(), t('quit'), 'told');
+          ok(!u.doc().querySelector('.exm-isearch'), 'nothing left');
+          ok(u.doc().activeElement === area, 'focus');
+        }),
+        ...each('leaving the prompt gives up the search and keeps the cursor', async (u) => {
+          const area = await u.open(`${HEAD}|one two`);
+          await u.mx(area, 'isearch-forward');
+          u.type('two');
+          area.setSelectionRange(HEAD.length + 2, HEAD.length + 2); // 下書きをクリックした
+          u.input().dispatchEvent(new FocusEvent('blur'));
+          await until(() => !u.input(), 1000, 'closed');
+          eq(at0(area), '2,2', 'the clicked place');
+          ok(!u.doc().querySelector('.exm-isearch'), 'nothing left');
+        }),
+        {
+          name: 'isearch: only in a draft, and C-s / C-r stay as they were in the Gmail tab',
+          async run() {
+            const u = use('pane');
+            for (const name of ['isearch-forward', 'isearch-backward']) {
+              await u.mx(window, name);
+              eq(echo(), t('replaceDraftOnly'), name);
+              ok(!u.input(), 'not asked');
+            }
+            ok(!C('r', window).defaultPrevented, 'C-r reloads');
+            C('s', window);
+            eq(echo(), t('undefinedKey', 'C-s'), 'C-s');
+            const area = await u.open(`${HEAD}|a`);
+            ok(!C('r', area).defaultPrevented, 'C-r reloads from the draft too');
+            C('s', area);
+            ok(!u.input(), 'C-s does not search');
+            M('x', area);
+            const input = await until(u.input, 1000, 'prompt');
+            input.value = 'is';
+            key('Tab', {}, input);
+            eq(input.value, 'isearch-', 'completion');
+          },
+        },
+        win('C-s and C-r begin, turn around, and leave the mark where it began', async (u) => {
+          const area = await u.open(`${HEAD}a1 a2 |a3 a4`);
+          ok(C('s', area).defaultPrevented, 'taken');
+          u.type('a');
+          eq(u.hit(), '6:a', 'forward');
+          u.s();
+          eq(u.hit(), '9:a', 'next');
+          u.r();
+          eq([u.hit(), u.label()].join(), `9:a,${t('isearchBackward')}`, 'turned, the same match');
+          u.r();
+          eq(u.hit(), '6:a', 'up');
+          u.r();
+          eq(u.hit(), '3:a', 'over the start');
+          u.enter();
+          eq(at0(area), '3,3', 'cursor');
+          eq(u.say(), t('isearchMark'), 'told');
+          C('x', area);
+          C('x', area);
+          eq(at0(area), '3,6', 'the mark');
+          C('g', area);
+          ok(C('r', area).defaultPrevented, 'C-r is taken');
+          eq(u.label(), t('isearchBackward'), 'C-r');
+          C('g', u.input());
+          ok(!w$('.exm-mode').textContent.includes('**'), 'not changed');
+        }),
+        win('the last text is used again with C-s C-s, also after C-g', async (u) => {
+          const area = await u.open(`${HEAD}|foo foo foo`);
+          C('s', area);
+          u.s();
+          eq([u.input().value, u.hint()].join(), `,[${t('isearchNone')}]`, 'nothing yet');
+          u.type('foo');
+          C('g', u.input());
+          C('s', area);
+          u.s();
+          eq([u.input().value, u.hit()].join(), 'foo,0:foo', 'again');
+          u.s();
+          eq(u.hit(), '4:foo', 'next');
+          u.enter();
+          C('r', area);
+          u.r();
+          eq(u.hit(), '4:foo', 'the other way');
+          u.enter();
+          eq(at0(area), '4,4', 'cursor');
+          // 何も入れずに Enter なら動かない
+          C('s', area);
+          u.enter();
+          eq(at0(area), '4,4', 'empty');
+        }),
+        win('Backspace undoes a repeat first, then deletes a letter', async (u) => {
+          const area = await u.open(`${HEAD}|foo fox foo`);
+          C('s', area);
+          u.type('fo');
+          u.s();
+          u.s();
+          eq(u.hit(), '8:fo', 'third');
+          ok(key('Backspace', {}, u.input()).defaultPrevented, 'taken');
+          eq([u.input().value, u.hit()].join(), 'fo,4:fo', 'second');
+          u.type('fox');
+          eq(u.hit(), '4:fox', 'longer from here');
+          ok(!key('Backspace', {}, u.input()).defaultPrevented, 'a letter');
+          u.type('fo');
+          eq(u.hit(), '4:fo', 'still the second');
+          C('h', u.input());
+          eq([u.input().value, u.hit()].join(), 'fo,0:fo', 'C-h: first');
+          C('h', u.input());
+          eq([u.input().value, u.hit()].join(), 'f,0:f', 'C-h: a letter');
+          C('h', u.input());
+          eq([u.input().value, u.hit()].join(), ',', 'empty');
+          C('g', u.input());
+          eq(at0(area), '0,0', 'cursor');
+        }),
+        win('C-g takes back what was not found, and the next one quits', async (u) => {
+          const area = await u.open(`${HEAD}|one foo`);
+          C('s', area);
+          u.type('foo');
+          u.type('foox');
+          eq([u.hit(), u.hint()].join(), `4:foo,${failed('C-s')}`, 'the last match stays');
+          C('g', u.input());
+          eq([u.input().value, u.hit(), u.hint()].join(), 'foo,4:foo,', 'back to foo');
+          u.s();
+          eq(u.hint(), failed('C-s'), 'no more');
+          C('g', u.input());
+          eq([u.input().value, u.hit(), u.hint()].join(), 'foo,4:foo,', 'back to the match');
+          C('g', u.input());
+          ok(!u.input(), 'quit');
+          eq(at0(area), '0,0', 'cursor');
+          // 見つからないまま Enter なら、最後に見つかった所
+          C('s', area);
+          u.type('foo');
+          u.type('foox');
+          u.enter();
+          eq(at0(area), '7,7', 'the last match');
+        }),
+        win('other keys end the search and do their work', async (u) => {
+          const area = await u.open(`${HEAD}|one two\nthree`);
+          C('s', area);
+          u.type('two');
+          C('a', u.input());
+          ok(!u.input(), 'ended');
+          eq(at0(area), '0,0', 'C-a from the match');
+          C('s', area);
+          u.type('one');
+          C('k', u.input());
+          eq(area.value, `${HEAD}one\nthree`, 'C-k');
+          C('s', area);
+          u.type('three');
+          C('c', u.input());
+          eq(u.say(), 'C-c-', 'a prefix');
+          C('g', area);
+          const before = area.value;
+          C('r', area);
+          u.type('one');
+          C('m', u.input());
+          ok(!u.input(), 'C-m ends');
+          eq([area.value === before, at0(area)].join(), 'true,0,0', 'C-m puts no newline');
+          // 文が変わる、またはフォーカスが動くキーは、検索の間は何もしない
+          C('s', area);
+          u.type('one');
+          for (const press of [() => key('Tab', {}, u.input()), () => C('i', u.input()), () => C('j', u.input()), () => C('y', u.input()), () => M('y', u.input())]) {
+            ok(press().defaultPrevented, 'taken');
+            ok(u.input(), 'still searching');
+          }
+          eq(area.value, before, 'text');
+        }),
+        win('C-w adds the rest of the word', async (u) => {
+          const area = await u.open(`${HEAD}|x Hello World\nnext Hello World`);
+          C('s', area);
+          u.type('he');
+          C('w', u.input());
+          eq([u.input().value, u.hit()].join(), 'hello,2:Hello', 'word');
+          C('w', u.input());
+          eq([u.input().value, u.hit()].join(), 'hello world,2:Hello World', 'next word');
+          C('w', u.input());
+          eq(u.input().value, 'hello world', 'not over the line');
+          u.s();
+          eq(u.hit(), '19:Hello World', 'repeat');
+          C('g', u.input());
+          C('e', area);
+          C('r', area);
+          u.type('wor');
+          C('w', u.input());
+          eq([u.input().value, u.hit()].join(), 'world,8:World', 'backward, up to the cursor');
+          C('g', u.input());
+          ok(area.value.includes('Hello World\nnext'), 'nothing is cut');
+        }),
+        win('the region follows when the mark is active', async (u) => {
+          const area = await u.open(`${HEAD}a|b cd ef`);
+          C(' ', area, { code: 'Space' });
+          C('s', area);
+          u.type('cd');
+          u.enter();
+          eq(at0(area), '1,5', 'region');
+          C('w', area);
+          eq(area.value, `${HEAD}a ef`, 'cut');
+        }),
+        win('Japanese input: looks when the text is fixed, and C-s works with the input on', async (u) => {
+          const area = await u.open(`${HEAD}|予定 会議 予定`);
+          C('s', area);
+          const i = u.input();
+          i.value = 'よてい';
+          i.dispatchEvent(new (W().InputEvent)('input', { bubbles: true, isComposing: true }));
+          eq([u.hit(), u.hint()].join(), ',', 'not while composing');
+          key('Enter', { isComposing: true }, i);
+          ok(u.input(), 'Enter fixes the text only');
+          i.value = '予定';
+          i.dispatchEvent(new (W().CompositionEvent)('compositionend', { bubbles: true, data: '予定' }));
+          eq(u.hit(), '0:予定', 'fixed');
+          key('Process', { ctrlKey: true, code: 'KeyS' }, i);
+          eq(u.hit(), '6:予定', 'C-s');
+          key('Process', { ctrlKey: true, code: 'KeyR' }, i);
+          key('Process', { ctrlKey: true, code: 'KeyR' }, i);
+          eq(u.hit(), '0:予定', 'C-r');
+          u.enter();
+          eq(at0(area), '0,0', 'cursor');
+        }),
+        win('capital letters, signs and emoji', async (u) => {
+          const area = await u.open(`${HEAD}|foo Foo a.b 😀x (`);
+          for (const [text, want] of [['Foo', '4:Foo'], ['foo', '0:foo'], ['a.b', '8:a.b'], ['.', '9:.'], ['(', '16:('], ['😀', '12:😀'], ['\ud83d', ''], [' ', '3: ']]) {
+            C('s', area);
+            u.type(text);
+            eq(u.hit(), want, text);
+            while (u.input()) C('g', u.input());
+          }
+        }),
+        ...each('nothing found: Enter stays, and the other direction can find it', async (u) => {
+          const area = await u.open(`${HEAD}foo fox |bar`);
+          await u.mx(area, 'isearch-forward');
+          u.type('fo');
+          eq([u.hit(), u.hint()].join(), `,${failed('C-s')}`, 'not below');
+          u.r();
+          eq([u.hit(), u.hint()].join(), '4:fo,', 'above');
+          u.type('foo');
+          eq(u.hit(), '0:foo', 'longer, further up');
+          u.type('foz');
+          u.s();
+          eq([u.hit(), u.hint()].join(), `0:foo,${failed('C-s')}`, 'nowhere');
+          C('g', u.input());
+          C('g', u.input());
+          eq(at0(area), '8,8', 'cursor');
+          await u.mx(area, 'isearch-forward');
+          u.type('zzz');
+          u.enter();
+          eq(at0(area), '8,8', 'Enter');
+          ok(!u.doc().querySelector('.exm-isearch'), 'no light');
+        }),
+        ...each('C-h deletes where the cursor is in the prompt, like Backspace', async (u) => {
+          const area = await u.open(`${HEAD}|fo foo bar 😀b`);
+          await u.mx(area, 'isearch-forward');
+          const press = (s, e = s) => {
+            u.input().setSelectionRange(s, e);
+            ok(C('h', u.input()).defaultPrevented, 'taken');
+            return [u.input().value, u.input().selectionStart, u.input().selectionEnd, u.hit()].join();
+          };
+          u.type('foxo');
+          eq(press(3), 'foo,2,2,3:foo', 'in the middle');
+          eq(press(0), 'foo,0,0,3:foo', 'nothing before the cursor');
+          eq(press(1, 3), 'f,1,1,0:f', 'the selection');
+          u.type('😀b');
+          eq(press(2), 'b,0,0,7:b', 'an emoji is one letter');
+          // 選んでいるときは、C-s を取り消すのではなく、選んだ文字を消す
+          u.type('fo');
+          u.s();
+          eq(press(1, 2), 'f,1,1,3:f', 'the selection after C-s');
+          eq(press(0, 1), ',0,0,', 'all');
+          eq(press(0), ',0,0,', 'empty');
+          C('g', u.input());
+          eq(at0(area), '0,0', 'cursor');
+        }),
+        ...each('the light moves with the draft when it is scrolled or resized', async (u) => {
+          const area = await u.open(`${HEAD}|${'line\n'.repeat(200)}target\n${'line\n'.repeat(200)}`);
+          await u.mx(area, 'isearch-forward');
+          u.type('target');
+          const light = () => u.doc().querySelector('.exm-isearch');
+          const y = () => light().querySelector('mark').getBoundingClientRect().top;
+          const [top, y0] = [area.scrollTop, y()];
+          area.scrollTop = top + 40;
+          await until(() => Math.abs(y() - (y0 - 40)) < 1, 1000, () => `scrolled together: ${y0} ${y()}`);
+          const width = () => light().getBoundingClientRect().width;
+          const w0 = width();
+          area.style.width = '300px';
+          await until(() => width() < w0 && width() <= 300, 1000, () => `resized together: ${w0} ${width()}`);
+          area.style.width = '';
+          u.enter();
+          ok(!light(), 'nothing left');
+        }),
+        {
+          name: 'isearch: parts: the light goes even when the answer cannot be used, and a changed draft is left alone',
+          async run() {
+            const w = await loadParts();
+            const el = w.document.createElement('div');
+            const area = w.document.createElement('textarea');
+            w.document.body.append(el, area);
+            area.value = 'one two';
+            area.setSelectionRange(0, 0);
+            let mini = null;
+            let ready = true;
+            let d = { ta: area, go: (p) => area.setSelectionRange(p, p) };
+            const m = w.eval('exmMinibuffer')({ el, t: (k) => k, echo() {}, mini: () => mini, setMini: (v) => (mini = v), focus() {}, ready: () => ready, draft: () => d });
+            const begin = () => {
+              m.isearch(1);
+              const input = el.querySelector('input');
+              input.value = 'two';
+              input.dispatchEvent(new w.Event('input'));
+              ok(w.document.querySelector('.exm-isearch mark'), 'light');
+              return input;
+            };
+            ready = false;
+            key('Enter', {}, begin());
+            ok(!w.document.querySelector('.exm-isearch'), 'gone');
+            eq(area.selectionStart, 0, 'not moved');
+            ready = true;
+            const input = begin();
+            d = null;
+            key('Enter', {}, input);
+            eq(area.selectionStart, 0, 'the draft was closed');
+            ok(!w.document.querySelector('.exm-isearch'), 'gone too');
+          },
+        },
+        {
+          name: 'isearch: parts: which match is found',
+          async run() {
+            const { find } = (await loadParts()).eval('exmDraft');
+            const s = (r) => (r ? `${r.s}-${r.e}` : '');
+            eq(s(find('aaaa', 'aa', 1, 1)), '1-3', 'forward');
+            eq(s(find('aaaa', 'aa', 1, 3)), '', 'too late');
+            eq(s(find('aaaa', 'aa', -1, 4, 4)), '2-4', 'backward');
+            eq(s(find('aaaa', 'aa', -1, 1, 4)), '1-3', 'begins at 1 or before');
+            eq(s(find('aaaa', 'aa', -1, 4, 3)), '1-3', 'ends at 3 or before');
+            eq(s(find('abc', '', 1, 0)), '', 'nothing to look for');
+            eq(s(find('', 'a', -1, 0, 0)), '', 'an empty draft');
+          },
+        },
+      ];
+    })(),
+
     // ---------- To と Cc を分けて出す ----------
     ...(() => {
       const ME = () => (window.FX.lang === 'ja' ? '山田 太郎 <taro@example.com>' : 'Taro Example <taro@example.com>');

@@ -97,6 +97,7 @@ Windows / Linux の Chrome では、ふつうのタブだと **Ctrl+N / Ctrl+W /
 | C-o | open-line | |
 | C-j | newline | |
 | C-/ / C-_ / C-x u | undo-edit | `execCommand('undo')`。サマリの `undo` (Gmail の取り消し) とは別の名前 |
+| C-s / C-r | isearch-forward / isearch-backward | 下の「検索」 |
 | C-u | universal-argument | 移動・C-k・C-d・C-o は n 回。C-u のあとの文字は n 個打つ (C-u 4 a) |
 | C-c w | own-window | 2.2 |
 | C-g | quit | 見せているリージョンもやめる |
@@ -111,7 +112,16 @@ Windows / Linux の Chrome では、ふつうのタブだと **Ctrl+N / Ctrl+W /
 見送ったもの:
 
 - C-v / M-v (C-v は貼り付けのまま)。
-- C-s、C-t (予約キー)。
+- C-t (予約キー)。
+
+検索 (`C-s`、`C-r`、`M-x isearch-forward`、`M-x isearch-backward`) は、ミニバッファ (`keymap.js` の `isearch`) で動かし、画面内の下書きでも `M-x` で使う。
+
+- `C-s` と `C-r` で始められるのは専用ウィンドウだけ。Gmail のタブの `C-r` は、ブラウザの再読み込みのままにする。検索の間は、どちらでも `C-s` と `C-r` で次や前へ移る。
+- 日本語入力を使えるように、キーを横取りするのではなく、入力欄に打つ。変換中は探さず、確定したときに探す。
+- 入力欄にフォーカスがある間、Chrome は textarea の選択を見せない。裏に同じ文 (文字は透明) を置いて、見つけた所だけに色を付ける (`highlighter`)。
+- `C-w` は続きの単語を足す (Emacs と同じ)。ふつうのタブでは Chrome がタブを閉じるので届かないが、届いたときにタブが閉じないように、画面内の下書きでも同じように扱う。`C-k` などのほかの編集のキーは、検索を終えてから働く。
+  - `C-y`、`M-y`、`C-i`、`C-j`、Tab は何もしない。終えてから働かせると、探すつもりで下書きを変えてしまうため。貼り付けは `C-v`。
+- 正規表現の検索 (`C-M-s`) と、ほかの一致の色付けは入れていない。
 
 キーの名前 (`exmKeyName`) の直し:
 

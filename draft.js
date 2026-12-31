@@ -491,7 +491,7 @@
     ta.dispatchEvent(new Event('input'));
   }
 
-  // M-x replace-string で変える下書き (exmMinibuffer の draft)
+  // M-x replace-string で変え、C-s で探す下書き (exmMinibuffer の draft)
   function replaceTarget() {
     const { mark } = d;
     // 置き換えた後は、リージョンを見せるのをやめて、カーソルを見える所に出す。
@@ -501,7 +501,15 @@
       d.markActive = false;
       exmEdit.reveal(ta);
     };
-    return { ta, plain, busy: locked(), put: replaceText, done };
+    // 検索を終えたら、リージョンを見せていなければ、始めた所にマークを置く (Emacs と同じ)
+    const go = (p) => {
+      if (!d.markActive && p !== exmEdit.point(ta)) {
+        d.mark = exmEdit.point(ta);
+        echo(t('isearchMark'));
+      }
+      gotoPoint(p);
+    };
+    return { ta, plain, busy: locked(), put: replaceText, done, go, pass: onKey };
   }
 
   // point を p へ動かす。リージョンを見せていれば、マークから p までを選ぶ
@@ -883,6 +891,8 @@
       return ls + v.slice(ls).match(/^[ \t]*/)[0].length;
     }),
     recenter: () => exmEdit.reveal(ta, true),
+    'isearch-forward': () => minibuffer.isearch(1),
+    'isearch-backward': () => minibuffer.isearch(-1),
     'beginning-of-buffer': bufferEdge(false),
     'end-of-buffer': bufferEdge(true),
     'goto-to': gotoField('to'),

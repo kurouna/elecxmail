@@ -602,6 +602,32 @@
   "replaceDraftOnly": {
     "message": "Only available while writing a draft"
   },
+  "isearch": {
+    "message": "I-search: "
+  },
+  "isearchBackward": {
+    "message": "I-search backward: "
+  },
+  "isearchFailed": {
+    "message": "not found; $KEY$ again wraps around",
+    "placeholders": {
+      "key": {
+        "content": "$1"
+      }
+    }
+  },
+  "isearchWrapped": {
+    "message": "wrapped"
+  },
+  "isearchNone": {
+    "message": "No previous search"
+  },
+  "isearchMark": {
+    "message": "Mark set where the search started"
+  },
+  "help_isearch": {
+    "message": "Search the draft as you type: down / up"
+  },
   "help_replace": {
     "message": "Replace text: from the cursor on (or in the selection) / everywhere / in the selection"
   },
