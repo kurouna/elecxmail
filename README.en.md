@@ -396,6 +396,11 @@ Start your screen recording, then click the window to start (about 70 seconds). 
 
 ## Changelog
 
+- **1.6.0** (2026-12-31):
+  - Drafts can now be [searched](#searching) as you type, with `C-s` / `C-r` in the draft window, or `M-x isearch-forward` / `M-x isearch-backward` in the draft on the page.
+  - Text in drafts can now be [replaced](#replacing-text) with `M-x replace-string` (from the cursor on), `M-x replace-string-buffer` (everywhere) and `M-x replace-string-region` (in the selection).
+  - Lines of snoozed mail now show at the right end until when it is snoozed.
+  - Fixed mail that has come back from snooze being taken for snoozed mail: `z` could report success too early, and `e` could fail.
 - **1.5.1** (2026-12-30):
   - Line numbers in the summary now run through all the pages, so the second page starts at 51.
   - Mails whose text Gmail hides because it repeats the previous mail now show their text instead of being marked as folded.
