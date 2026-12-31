@@ -75,6 +75,7 @@
 //   archived=t02     その行は、はじめから受信トレイにない (アーカイブ済み)
 //   nochip=1         一覧の行に、ラベルを出さない (受信トレイは出す)
 //   nozmark=1        スヌーズしても、行に「スヌーズ期間」を出さない (期限が過ぎて戻ったメールの目印は出す)
+//   zform=x          「スヌーズ期間」の作りが違う。span なら期限の文字が別の要素の中、whole なら文がまるごと .bzB の中 (実際の Gmail では見ていない)
 //   archiveskip=t02  行が残る一覧で、ツールバーの「アーカイブ」がその行にだけ効かない
 //   movepart=1       スヌーズ中の一覧で、ラベルへの「移動」がチェックした最初の行にだけ効く
 //   oldbar=1         前の一覧のツールバーが、画面に残っている (文言の違う同じ class のボタン。押すと fx.decoy に入る)。main なら、今の一覧の中の先頭に置く
@@ -159,6 +160,11 @@
     if (date.toDateString() === now.toDateString()) return time;
     return new Intl.DateTimeFormat(lang, date.getFullYear() === now.getFullYear() ? { month: 'short', day: 'numeric' } : { dateStyle: 'short' }).format(date);
   }
+  function untilMark(text) {
+    const label = lang === 'ja' ? 'スヌーズ期間' : 'Snoozed until';
+    if (q.get('zform') === 'whole') return el('div', { class: 'by1 cL' }, el('span', { class: 'bzB', text: `${label} ${text}` }));
+    return el('div', { class: 'by1 cL' }, el('span', { class: 'bzB', text: label }), q.get('zform') === 'span' ? el('span', { text }) : text);
+  }
   // 行 id をスヌーズ中にする (text は目印の文字)
   fx.snoozeUntil = (id, text) => setBox([id], false, text);
   // 行 id を、期限が過ぎて戻ったメールにする。目印の class は同じで、中の .bzB がない
@@ -184,7 +190,7 @@
       for (const hidden of [false, true]) {
         const marks =
           z && !q.get('nozmark')
-            ? [el('div', { class: 'by1 cL' }, el('span', { class: 'bzB', text: lang === 'ja' ? 'スヌーズ期間' : 'Snoozed until' }), text)]
+            ? [untilMark(text)]
             : woken.has(id)
               ? [el('div', { class: 'by1 cL', text: lang === 'ja' ? '2 日前にスヌーズ' : 'Snoozed 2 days ago' })]
               : [];

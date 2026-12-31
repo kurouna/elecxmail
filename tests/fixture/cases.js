@@ -2140,6 +2140,27 @@
         await until(() => untils()[0] === '12/24(Thu)', 5000, () => `after: ${untils()[0]} (${echo()})`);
       },
     },
+    // 目印の作りが違っても、スヌーズ中かどうかの判定 (z の完了、e) は変わらない
+    ...['span', 'whole'].map((form) => ({
+      name: `until: z and e work when the marker is built in another way (${form})`,
+      query: `zform=${form}`,
+      async run() {
+        setNow(new Date(2026, 11, 20, 13, 0));
+        await openList('#all');
+        cursorTo(0);
+        keys('z');
+        await snoozeAnswer('12/24 9:00');
+        await until(() => /12\/24\(Thu\) 9:00/.test(echo()) || echo().includes(t('snoozeNotGone')), 9000, () => `z (${echo()})`);
+        eq(echo(), t('snoozedUntil', '12/24(Thu) 9:00'), 'snoozed');
+        await until(() => untils()[0], 2000, 'shown');
+        eq(untils()[0], form === 'span' ? '12/24(Thu)' : 'スヌーズ期間 12月24日', 'until when');
+        cursorTo(0);
+        keys('e x');
+        await until(() => echo().includes(t('done')), 9000, () => `e (${echo()})`);
+        eq(window.FX.bulk.join(' '), 'archive:t01', 'archived');
+        await until(() => !untils()[0], 2000, 'not snoozed any more');
+      },
+    })),
     {
       name: 'until: long words stay inside the pane',
       async run() {

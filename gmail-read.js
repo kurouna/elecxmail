@@ -141,10 +141,13 @@ const exmGmail = (() => {
 
   // 行の「スヌーズ期間 …」の目印から、期限の文字 (時刻か日付。スヌーズ中でなければ '')。
   // 期限が過ぎて戻ったメールの「… 前にスヌーズ」も同じ class だが、中の .bzB がない (実際の Gmail で確かめた)。
-  // 目印は 2 つあり、片方は隠れている (どちらも同じ文字)
+  // 目印は 2 つあり、片方は隠れている (どちらも同じ文字)。
+  // スヌーズ中かどうかの判定にも使うので、.bzB の外に文字がなければ目印の文字をすべて返し、スヌーズ中なら空にしない
   function snoozeText(el) {
-    const mark = el.querySelector('.by1.cL > .bzB')?.parentElement;
-    return mark ? [...mark.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.data).join('').trim() : '';
+    const head = el.querySelector('.by1.cL > .bzB');
+    if (!head) return '';
+    const rest = [...head.parentElement.childNodes].filter((n) => n !== head);
+    return rest.map((n) => n.textContent).join('').trim() || head.textContent.trim();
   }
 
   function readRow(el) {
